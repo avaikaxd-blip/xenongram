@@ -117,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_quote_box.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -1386,12 +1387,38 @@ void AddTopMessageActions(
 	AddViewStatisticsAction(menu, request, list);
 }
 
+void AddCreateQuoteAction(
+		not_null<Ui::PopupMenu*> menu,
+		const ContextMenuRequest &request,
+		not_null<ListWidget*> list) {
+	auto ids = (request.overSelection && !request.selectedItems.empty())
+		? ExtractIdsList(request.selectedItems)
+		: MessageIdsList();
+	if (ids.empty()
+		&& request.item
+		&& !request.item->isEmpty()
+		&& !IsAnchoredEphemeral(request.item)) {
+		ids.push_back(request.item->fullId());
+	}
+	if (ids.empty()) {
+		return;
+	}
+	const auto controller = list->controller();
+	menu->addAction(
+		QString::fromUtf8("Создать квоту"),
+		crl::guard(controller, [=, ids = std::move(ids)]() mutable {
+			Xenongram::ShowQuoteBox(controller, std::move(ids));
+		}),
+		&st::menuIconStickers);
+}
+
 void AddMessageActions(
 		not_null<Ui::PopupMenu*> menu,
 		const ContextMenuRequest &request,
 		not_null<ListWidget*> list) {
 	AddPostLinkAction(menu, request, list);
 	AddForwardAction(menu, request, list);
+	AddCreateQuoteAction(menu, request, list);
 	AddOfferAction(menu, request, list);
 	AddSendNowAction(menu, request, list);
 	AddDeleteAction(menu, request, list);

@@ -1,0 +1,85 @@
+name: Xenongram Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - dev
+      - main
+      - xenongram
+
+jobs:
+  build-linux:
+    name: Build Xenongram (Linux x86_64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Free runner disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
+        with:
+          tool-cache: true
+
+      - name: Pull prebuilt tdesktop centos_env image
+        run: |
+          docker pull ghcr.io/telegramdesktop/tdesktop/centos_env:latest
+          docker tag ghcr.io/telegramdesktop/tdesktop/centos_env:latest tdesktop:centos_env
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/.ccache
+          key: xenongram-linux-ccache-${{ hashFiles('Telegram/CMakeLists.txt') }}
+          restore-keys: |
+            xenongram-linux-ccache-
+
+      - name: Build Xenongram Release
+        env:
+          API_ID: ${{ secrets.TDESKTOP_API_ID }}
+          API_HASH: ${{ secrets.TDESKTOP_API_HASH }}
+        run: |
+          set -euo pipefail
+          if [ -z "$API_ID" ] || [ -z "$API_HASH" ]; then
+            echo "Missing TDESKTOP_API_ID or TDESKTOP_API_HASH secrets!"
+            exit 1
+          fi
+          mkdir -p "${{ runner.temp }}/.ccache"
+          docker run --rm \
+            -u "$(id -u):$(id -g)" \
+            -v "$PWD:/usr/src/tdesktop" \
+            -v "${{ runner.temp }}/.ccache:/var/cache/ccache" \
+            -e CONFIG=Release \
+            -e CCACHE_DIR=/var/cache/ccache \
+            -e CCACHE_SLOPPINESS=pch_defines,time_macros \
+            tdesktop:centos_env \
+            env -u CCACHE_DISABLE bash -c "
+              set -e
+              cd /usr/src/tdesktop/Telegram
+              ./configure.sh \
+                -D TDESKTOP_API_ID=${API_ID} \
+                -D TDESKTOP_API_HASH=${API_HASH} \
+                -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
+                -D DESKTOP_APP_ENABLE_LTO=OFF
+              cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) Telegram
+            "
+
+      - name: Package Xenongram artifact
+        run: |
+          set -euo pipefail
+          mkdir -p out/Release/artifact
+          cp out/Release/Telegram out/Release/artifact/Xenongram
+          chmod +x out/Release/artifact/Xenongram
+          cp Telegram/Resources/art/icon512.png out/Release/artifact/xenongram.png
+          ls -lh out/Release/artifact/
+
+      - name: Upload Xenongram artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Xenongram-Linux-x86_64
+          path: out/Release/artifact/
+          retention-days: 7
