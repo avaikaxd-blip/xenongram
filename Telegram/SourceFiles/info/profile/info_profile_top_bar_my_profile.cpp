@@ -73,6 +73,14 @@ void TopBar::setupMyProfileActions(
 		controller->showSettings(::Settings::InformationId());
 	});
 
+	const auto moreButton = add(
+		tr::lng_profile_action_short_more(),
+		st::infoProfileTopBarActionMore);
+	_actionMore = moreButton;
+	moreButton->setClickedCallback([=] {
+		showTopBarMenu(controller, false);
+	});
+
 	finalizeActions(buttons);
 }
 

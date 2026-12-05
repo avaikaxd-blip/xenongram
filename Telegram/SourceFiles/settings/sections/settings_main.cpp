@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_box.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -705,6 +706,14 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 			[=] { showOther(InformationId()); },
 			&st::menuIconEdit);
 	}
+	addAction(
+		QStringLiteral("Локальный профиль"),
+		[=] {
+			Xenongram::ShowLocalProfileBox(
+				controller(),
+				controller()->session().user());
+		},
+		&st::menuIconProfile);
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),

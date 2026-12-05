@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_session.h"
 #include "data/data_download_manager.h"
+#include "data/data_wall_paper.h"
 #include "base/battery_saving.h"
 #include "base/event_filter.h"
 #include "base/invoke_queued.h"
@@ -80,6 +81,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/system_media_controls_manager.h"
 #include "window/notifications_manager.h"
 #include "window/themes/window_theme.h"
+#include "window/themes/window_themes_embedded.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
 #include "ui/text/text_options.h"
@@ -575,6 +577,36 @@ void Application::startDomain() {
 void Application::startSettingsAndBackground() {
 	Local::rewriteSettingsIfNeeded();
 	Window::Theme::Background()->start();
+	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v2"_q;
+	if (!QFileInfo::exists(xenonThemeMarker)) {
+		QDir().mkpath(cWorkingDir() + u"tdata"_q);
+		if (auto file = QFile(xenonThemeMarker); file.open(QIODevice::WriteOnly)) {
+			file.write("1");
+		}
+		const auto bg = Window::Theme::Background();
+		const auto currentPath = bg ? bg->themeObject().pathAbsolute : QString();
+		if (Window::Theme::IsEmbeddedTheme(currentPath)) {
+			settings().setSystemDarkModeEnabled(false);
+			settings().themesAccentColors().clear(
+				Window::Theme::EmbeddedType::Night);
+			settings().themesAccentColors().clear(
+				Window::Theme::EmbeddedType::NightGreen);
+			if (Window::Theme::IsNightMode()) {
+				Window::Theme::ApplyDefaultWithPath(
+					Window::Theme::NightThemePath());
+			} else {
+				Window::Theme::ToggleNightMode(
+					Window::Theme::NightThemePath());
+			}
+			Window::Theme::KeepApplied();
+			if (bg && (Data::IsThemeWallPaper(bg->paper())
+				|| Data::IsDefaultWallPaper(bg->paper())
+				|| Data::IsLegacy1DefaultWallPaper(bg->paper()))) {
+				bg->set(Data::ThemeWallPaper());
+			}
+			Local::writeSettings();
+		}
+	}
 	checkSystemDarkMode();
 	Ui::SetScreenReaderModeDisabled(
 		settings().readPref<bool>(kScreenReaderModeDisabledKey));

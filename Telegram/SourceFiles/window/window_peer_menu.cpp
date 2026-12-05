@@ -132,6 +132,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu_contact.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_box.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -361,6 +362,7 @@ private:
 	void addBoostChat();
 	void addToggleFee();
 	void addSetPersonalChannel();
+	void addXenonLocalProfile();
 
 	[[nodiscard]] bool skipCreateActions() const;
 	[[nodiscard]] SendMenu::Details createSendMenuDetails() const;
@@ -2036,6 +2038,7 @@ void Filler::fillProfileActions() {
 	addStoryArchive();
 	addManageChat();
 	addSetPersonalChannel();
+	addXenonLocalProfile();
 	addTopicLink();
 	addManageTopic();
 	addToggleTopicClosed();
@@ -2254,6 +2257,20 @@ void Filler::addSetPersonalChannel() {
 		UrlClickHandler::Open(u"internal:edit_personal_channel:"_q
 			+ QString::number(channel->id.value));
 	}, &st::menuIconProfile);
+}
+
+void Filler::addXenonLocalProfile() {
+	if (const auto user = _peer ? _peer->asUser() : nullptr) {
+		if (user->isNotificationsUser()
+			|| user->isSupport()
+			|| user->isRepliesChat()
+			|| user->isVerifyCodes()) {
+			return;
+		}
+		_addAction(QStringLiteral("Локальный профиль"), [=] {
+			Xenongram::ShowLocalProfileBox(_controller, user);
+		}, &st::menuIconEdit);
+	}
 }
 
 } // namespace

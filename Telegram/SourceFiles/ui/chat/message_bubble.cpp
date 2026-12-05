@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/torn_edge.h"
 #include "ui/image/image_prepare.h"
 #include "ui/cached_round_corners.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -352,6 +353,14 @@ void PaintBubble(QPainter &p, const SimpleBubble &args) {
 	} else {
 		PaintSolidBubble(p, args);
 	}
+	Xenongram::Theme::PaintGlassBubbleRim(
+		p,
+		args.geometry,
+		args.rounding,
+		BubbleRadiusSmall(),
+		BubbleRadiusLarge(),
+		args.outbg,
+		args.selected);
 }
 
 void PaintBubble(QPainter &p, const ComplexBubble &args) {
@@ -393,6 +402,14 @@ void PaintBubble(QPainter &p, const ComplexBubble &args) {
 			false,
 			true);
 	}
+	Xenongram::Theme::PaintGlassBubbleRim(
+		p,
+		args.simple.geometry,
+		args.simple.rounding,
+		BubbleRadiusSmall(),
+		BubbleRadiusLarge(),
+		args.simple.outbg,
+		args.simple.selected);
 }
 
 void PaintBubble(QPainter &p, const BubbleWithGaps &args) {

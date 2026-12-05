@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_own_card.h"
 #include "wallet/wallet_session.h"
 #include "window/notifications_manager.h"
+#include "xenongram/xenongram_profile_store.h"
 
 namespace {
 
@@ -397,6 +398,9 @@ MsgId UserData::personalChannelMessageId() const {
 }
 
 void UserData::setPersonalChannel(ChannelId channelId, MsgId messageId) {
+	if (Xenongram::InterceptServerPersonalChannel(this, channelId, messageId)) {
+		return;
+	}
 	if (_personalChannelId != channelId
 		|| _personalChannelMessageId != messageId) {
 		_personalChannelId = channelId;
@@ -456,6 +460,14 @@ void UserData::setName(
 		const QString &newLastName,
 		const QString &newPhoneName,
 		const QString &newUsername) {
+	if (Xenongram::InterceptServerName(
+			this,
+			newFirstName,
+			newLastName,
+			newPhoneName,
+			newUsername)) {
+		return;
+	}
 	bool changeName = !newFirstName.isEmpty() || !newLastName.isEmpty();
 
 	if (changeName && newFirstName.trimmed().isEmpty()) {
@@ -472,6 +484,9 @@ void UserData::setName(
 }
 
 void UserData::setUsernames(const Data::Usernames &newUsernames) {
+	if (Xenongram::InterceptServerUsernames(this, newUsernames)) {
+		return;
+	}
 	const auto wasUsername = username();
 	const auto wasUsernames = usernames();
 	_username.setUsernames(newUsernames);
@@ -493,6 +508,9 @@ void UserData::setUsername(const QString &username) {
 }
 
 void UserData::setPhone(const QString &newPhone) {
+	if (Xenongram::InterceptServerPhone(this, newPhone)) {
+		return;
+	}
 	if (_phone != newPhone) {
 		_phone = newPhone;
 	}
@@ -639,6 +657,7 @@ void UserData::setAccessHash(uint64 accessHash) {
 }
 
 void UserData::setFlags(UserDataFlags which) {
+	which = Xenongram::FilterServerFlags(this, which);
 	if (!isBot()) {
 		which &= ~Flag::Forum;
 	}

@@ -137,6 +137,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_columns.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_calls.h"
 #include "styles/style_chat.h"
@@ -399,7 +400,13 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
-		p.fillRect(rect(), st::historyComposeAreaBg);
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			this,
+			rect(),
+			true,
+			false,
+			212);
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -5879,12 +5886,15 @@ void ComposeControls::updateAttachBotsMenu() {
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 	if (_backgroundRect) {
-		auto hq = PainterHighQualityEnabler(p);
-		p.setBrush(_st.bg);
-		p.setPen(Qt::NoPen);
 		const auto r = _st.radius;
 		if (_commentsShown && !_commentsShown->isHidden()) {
-			p.drawRoundedRect(_commentsShown->geometry(), r, r);
+			Xenongram::Theme::PaintFrostedRoundedSurface(
+				p,
+				_wrap.get(),
+				QRectF(_commentsShown->geometry()),
+				r,
+				false,
+				212);
 			full.setLeft(full.left()
 				+ _commentsShown->width()
 				+ _st.commentsSkip);
@@ -5894,9 +5904,21 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 				- _starsReaction->width()
 				- _st.starsSkip);
 		}
-		p.drawRoundedRect(full, _st.radius, _st.radius);
+		Xenongram::Theme::PaintFrostedRoundedSurface(
+			p,
+			_wrap.get(),
+			QRectF(full),
+			r,
+			false,
+			212);
 	} else {
-		p.fillRect(clip, _st.bg);
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			_wrap.get(),
+			clip,
+			true,
+			false,
+			214);
 	}
 }
 

@@ -19,6 +19,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_app_config.h"
 #include "main/main_session.h"
 #include "ui/image/image_prepare.h"
+#include "xenongram/xenongram_profile_store.h"
 
 namespace Data {
 namespace {
@@ -52,6 +53,11 @@ int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
 }
 
 std::optional<QString> OnlineTextSpecial(not_null<UserData*> user) {
+	if (Xenongram::IsPeerLocallyDeleted(user)) {
+		return tr::lng_status_offline(tr::now);
+	} else if (Xenongram::IsPeerLocallyFrozen(user)) {
+		return QStringLiteral("аккаунт заморожен");
+	}
 	if (user->isNotificationsUser()) {
 		return tr::lng_status_service_notifications(tr::now);
 	} else if (user->isSupport()) {
@@ -545,7 +551,9 @@ QString OnlineTextFull(not_null<UserData*> user, TimeId now) {
 }
 
 bool OnlineTextActive(not_null<UserData*> user, TimeId now) {
-	return !user->isServiceUser()
+	return !Xenongram::IsPeerLocallyDeleted(user)
+		&& !Xenongram::IsPeerLocallyFrozen(user)
+		&& !user->isServiceUser()
 		&& !user->isBot()
 		&& user->lastseen().isOnline(now);
 }

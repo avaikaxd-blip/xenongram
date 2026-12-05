@@ -309,6 +309,7 @@ public:
 
 	[[nodiscard]] FreezeInfo frozen() const;
 	[[nodiscard]] rpl::producer<FreezeInfo> frozenValue() const;
+	void refreshXenonFreezeState();
 
 	[[nodiscard]] auto colorIndicesValue()
 		-> rpl::producer<Ui::ColorIndicesCompressed>;
@@ -378,6 +379,7 @@ private:
 	rpl::event_stream<> _windowAdded;
 	base::Timer _saveSettingsTimer;
 
+	FreezeInfo _serverFrozen;
 	rpl::variable<FreezeInfo> _frozen;
 
 	QByteArray _tmpPassword;

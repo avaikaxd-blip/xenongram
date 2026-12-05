@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
+#include "xenongram/xenongram_profile_store.h"
 
 namespace Data {
 namespace {
@@ -28,6 +29,34 @@ namespace {
 constexpr auto kReloadThreshold = 60 * crl::time(1000);
 constexpr auto kMaxGifts = 3;
 constexpr auto kMaxPinnedGifts = 6;
+
+[[nodiscard]] std::vector<Data::SavedStarGift> WithXenonGifts(
+		not_null<PeerData*> peer,
+		std::vector<Data::SavedStarGift> base,
+		bool onlyPinnedToTop) {
+	auto custom = Xenongram::CustomGifts(peer);
+	if (custom.empty()) {
+		return base;
+	}
+	const auto maxCount = onlyPinnedToTop ? kMaxPinnedGifts : kMaxGifts;
+	auto result = std::vector<Data::SavedStarGift>();
+	result.reserve(std::min(int(custom.size() + base.size()), maxCount));
+	for (auto &g : custom) {
+		if (!onlyPinnedToTop || g.pinned) {
+			result.push_back(std::move(g));
+			if (int(result.size()) >= maxCount) {
+				return result;
+			}
+		}
+	}
+	for (auto &g : base) {
+		result.push_back(std::move(g));
+		if (int(result.size()) >= maxCount) {
+			break;
+		}
+	}
+	return result;
+}
 
 } // namespace
 
@@ -63,14 +92,20 @@ void RecentSharedMediaGifts::request(
 		auto &entry = it->second;
 		if (entry.lastRequestTime
 			&& entry.lastRequestTime + kReloadThreshold > crl::now()) {
-			done(filterGifts(entry.gifts, onlyPinnedToTop));
+			done(WithXenonGifts(
+				peer,
+				filterGifts(entry.gifts, onlyPinnedToTop),
+				onlyPinnedToTop));
 			return;
 		}
 		if (entry.requestId) {
 			entry.pendingCallbacks.push_back([=] {
 				const auto it = _recent.find(peer->id);
 				if (it != _recent.end()) {
-					done(filterGifts(it->second.gifts, onlyPinnedToTop));
+					done(WithXenonGifts(
+						peer,
+						filterGifts(it->second.gifts, onlyPinnedToTop),
+						onlyPinnedToTop));
 				}
 			});
 			return;
@@ -100,7 +135,18 @@ void RecentSharedMediaGifts::request(
 			}
 		}
 
-		done(filterGifts(entry.gifts, onlyPinnedToTop));
+		done(WithXenonGifts(
+			peer,
+			filterGifts(entry.gifts, onlyPinnedToTop),
+			onlyPinnedToTop));
+		for (const auto &callback : entry.pendingCallbacks) {
+			callback();
+		}
+		entry.pendingCallbacks.clear();
+	}).fail([=] {
+		auto &entry = _recent[peer->id];
+		entry.requestId = 0;
+		done(WithXenonGifts(peer, {}, onlyPinnedToTop));
 		for (const auto &callback : entry.pendingCallbacks) {
 			callback();
 		}

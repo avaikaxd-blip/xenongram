@@ -164,6 +164,12 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 			p.drawRoundedRect(rect(), st::boxRadius, st::boxRadius);
 			p.setOpacity(progress);
 		}
+		p.setPen(QPen(QColor(255, 255, 255, _fgColor ? 38 : 26), 1.0));
+		p.setBrush(Qt::NoBrush);
+		p.drawRoundedRect(
+			QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
+			st::boxRadius - 0.5,
+			st::boxRadius - 0.5);
 		if (_dragHover) {
 			const auto border = st::infoProfileTopBarActionButtonDragBorder;
 			const auto half = border / 2.;

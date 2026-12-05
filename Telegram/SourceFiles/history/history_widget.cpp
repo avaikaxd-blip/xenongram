@@ -218,6 +218,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 #include "window/window_slide_animation.h"
 
 #include "styles/style_boxes.h"
@@ -11654,7 +11655,13 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	}
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
+	Xenongram::Theme::PaintFrostedBar(
+		p,
+		this,
+		myrtlrect(0, backy, width(), backh),
+		true,
+		false,
+		212);
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
 		? drawMsgText->media()

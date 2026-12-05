@@ -46,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge.h"
 #include "ui/unread_badge_paint.h"
 #include "ui/unread_counter_format.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_dialogs.h"
 #include "styles/style_dialogs_layout.h"
@@ -499,7 +500,16 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, bg);
+	if (context.active || context.selected) {
+		Xenongram::Theme::PaintGlassDialogRow(
+			p,
+			geometry,
+			context.active,
+			context.selected,
+			context.currentBg);
+	} else {
+		p.fillRect(geometry, bg);
+	}
 	if (!(flags & Flag::TopicJumpRipple)) {
 		auto ripple = context.active
 			? st::dialogsRippleBgActive

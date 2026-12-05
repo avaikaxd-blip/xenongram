@@ -67,6 +67,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_lock_widgets.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 
 #include "styles/style_layers.h"
 
@@ -284,11 +285,12 @@ Session::Session(
 void Session::appConfigRefreshed() {
 	const auto &config = appConfig();
 
-	_frozen = FreezeInfo{
+	_serverFrozen = FreezeInfo{
 		.since = config.get<int>(u"freeze_since_date"_q, 0),
 		.until = config.get<int>(u"freeze_until_date"_q, 0),
 		.appealUrl = config.get<QString>(u"freeze_appeal_url"_q, QString()),
 	};
+	refreshXenonFreezeState();
 
 #ifndef OS_MAC_STORE
 	_premiumPossible = !config.get<bool>(
@@ -333,6 +335,7 @@ void Session::finishLogout() {
 }
 
 Session::~Session() {
+	Xenongram::UnregisterSession(this);
 	Wallet::CloseWallet(this);
 	unlockTerms();
 	data().clear();
@@ -543,6 +546,19 @@ FreezeInfo Session::frozen() const {
 
 rpl::producer<FreezeInfo> Session::frozenValue() const {
 	return _frozen.value();
+}
+
+void Session::refreshXenonFreezeState() {
+	if (Xenongram::IsSelfLocallyFrozen(this)) {
+		const auto now = base::unixtime::now();
+		_frozen = FreezeInfo{
+			.since = now - 86400,
+			.until = now + 14 * 86400,
+			.appealUrl = u"https://t.me/SpamBot"_q,
+		};
+	} else {
+		_frozen = _serverFrozen;
+	}
 }
 
 void Session::addWindow(not_null<Window::SessionController*> controller) {

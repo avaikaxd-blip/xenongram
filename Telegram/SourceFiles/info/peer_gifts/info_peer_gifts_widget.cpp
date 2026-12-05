@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/wrap/slide_wrap.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 
 #include "styles/style_credits.h" // giftBoxPadding
 #include "styles/style_info.h"
@@ -716,6 +717,21 @@ void InnerWidget::loadMore() {
 		_loadMoreRequestId = 0;
 		_collectionsLoadedCallback = nullptr;
 		if (_entries->filter == _descriptor.current().filter) {
+			if (_offset.isEmpty()
+				&& _list->empty()
+				&& (!_entries->filter || !_entries->filter->skipUnique)) {
+				const auto custom = Xenongram::CustomGifts(_peer);
+				for (const auto &gift : custom) {
+					auto descriptor = DescriptorForGift(_peer, gift);
+					_list->push_back({
+						.gift = gift,
+						.descriptor = std::move(descriptor),
+					});
+				}
+				_entries->total = int(_list->size());
+				refreshButtons();
+				refreshAbout();
+			}
 			_entries->allLoaded = true;
 		}
 	}).send();
@@ -723,6 +739,7 @@ void InnerWidget::loadMore() {
 
 void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 	const auto &data = result.data();
+	const auto wasFirstPage = _offset.isEmpty();
 
 	_loadMoreRequestId = 0;
 	_collectionsLoadedCallback = nullptr;
@@ -736,15 +753,28 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 	}
 	const auto descriptor = _descriptor.current();
 	const auto filter = descriptor.filter;
+	const auto custom = (wasFirstPage && !filter.skipUnique && !descriptor.collectionId)
+		? Xenongram::CustomGifts(_peer)
+		: std::vector<Data::SavedStarGift>();
 	if (!filter.skipsSomething()) {
-		_entries->total = data.vcount().v;
+		_entries->total = data.vcount().v + int(custom.size());
 	}
 	if (_entries->filter != filter) {
 		_entries->filter = filter;
 		cancelDragging();
 		_list->clear();
 	}
-	_list->reserve(_list->size() + data.vgifts().v.size());
+	_list->reserve(_list->size() + custom.size() + data.vgifts().v.size());
+
+	auto hasUnique = false;
+	for (const auto &gift : custom) {
+		auto descriptorForGift = DescriptorForGift(_peer, gift);
+		_list->push_back({
+			.gift = gift,
+			.descriptor = std::move(descriptorForGift),
+		});
+		hasUnique = hasUnique || (gift.info.unique != nullptr);
+	}
 
 	const auto i = ranges::find(
 		_collections,
@@ -752,7 +782,6 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 		&Data::GiftCollection::id);
 	const auto collection = (i != end(_collections)) ? &*i : nullptr;
 
-	auto hasUnique = false;
 	for (const auto &gift : data.vgifts().v) {
 		if (auto parsed = Api::FromTL(_peer, gift)) {
 			if (collection && !collection->icon) {

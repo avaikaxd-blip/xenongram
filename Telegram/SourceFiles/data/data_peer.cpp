@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/main_window.h" // Window::LogoNoMargin.
 #include "window/notifications_manager.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 
 namespace {
 
@@ -362,11 +363,11 @@ void PeerData::updateNameDelayed(
 not_null<Ui::EmptyUserpic*> PeerData::ensureEmptyUserpic() const {
 	if (!_userpicEmpty) {
 		const auto user = asUser();
+		const auto deleted = Xenongram::IsPeerLocallyDeleted(this)
+			|| (user && user->isInaccessible());
 		_userpicEmpty = std::make_unique<Ui::EmptyUserpic>(
 			Ui::EmptyUserpic::UserpicColor(colorIndex()),
-			((user && user->isInaccessible())
-				? Ui::EmptyUserpic::InaccessibleName()
-				: name()));
+			(deleted ? Ui::EmptyUserpic::InaccessibleName() : name()));
 	}
 	return _userpicEmpty.get();
 }
@@ -414,6 +415,19 @@ void PeerData::setUserpicPhoto(const MTPPhoto &data) {
 }
 
 QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		view.cloud = nullptr;
+		view.cached = QImage();
+		return nullptr;
+	}
+	if (auto custom = Xenongram::CustomAvatarImage(this)) {
+		if (view.cloud != custom) {
+			view.cloud = std::move(custom);
+			view.cached = QImage();
+		}
+		_userpicEmpty = nullptr;
+		return view.cloud.get();
+	}
 	if (!_userpic.isCurrentView(view.cloud)) {
 		if (!_userpic.empty()) {
 			view.cloud = _userpic.createView();
@@ -466,14 +480,32 @@ void PeerData::loadUserpic() {
 }
 
 bool PeerData::hasUserpic() const {
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		return false;
+	}
+	if (Xenongram::CustomAvatarImage(this)) {
+		return true;
+	}
 	return !_userpic.empty();
 }
 
 Ui::PeerUserpicView PeerData::activeUserpicView() {
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		return {};
+	}
+	if (auto custom = Xenongram::CustomAvatarImage(this)) {
+		return { .cloud = std::move(custom) };
+	}
 	return { .cloud = _userpic.empty() ? nullptr : _userpic.activeView() };
 }
 
 Ui::PeerUserpicView PeerData::createUserpicView() {
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		return {};
+	}
+	if (auto custom = Xenongram::CustomAvatarImage(this)) {
+		return { .cloud = std::move(custom) };
+	}
 	if (_userpic.empty()) {
 		return {};
 	}
@@ -483,12 +515,25 @@ Ui::PeerUserpicView PeerData::createUserpicView() {
 }
 
 bool PeerData::useEmptyUserpic(Ui::PeerUserpicView &view) const {
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		return true;
+	}
+	if (Xenongram::CustomAvatarImage(this)) {
+		return false;
+	}
 	return !userpicCloudImage(view);
 }
 
 InMemoryKey PeerData::userpicUniqueKey(Ui::PeerUserpicView &view) const {
 	if (const auto broadcast = monoforumBroadcast()) {
 		return broadcast->userpicUniqueKey(view);
+	}
+	if (Xenongram::IsPeerLocallyDeleted(this)) {
+		return ensureEmptyUserpic()->uniqueKey();
+	}
+	uint64 rev = 0;
+	if (Xenongram::CustomAvatarImage(this, &rev)) {
+		return InMemoryKey{ uint64(0x58454E4F4E4156ULL) ^ id.value, rev };
 	}
 	return useEmptyUserpic(view)
 		? ensureEmptyUserpic()->uniqueKey()
@@ -801,6 +846,9 @@ bool PeerData::autoTranslation() const {
 }
 
 bool PeerData::setAbout(const QString &newAbout) {
+	if (Xenongram::InterceptServerAbout(this, newAbout)) {
+		return false;
+	}
 	if (_about == newAbout) {
 		return false;
 	}
@@ -1551,6 +1599,9 @@ void PeerData::setEmojiStatus(const MTPEmojiStatus &status) {
 }
 
 void PeerData::setEmojiStatus(EmojiStatusId emojiStatusId, TimeId until) {
+	if (Xenongram::InterceptServerEmojiStatus(this, emojiStatusId)) {
+		return;
+	}
 	if (_emojiStatusId != emojiStatusId) {
 		_emojiStatusId = emojiStatusId;
 		session().changes().peerUpdated(this, UpdateFlag::EmojiStatus);
@@ -2106,12 +2157,13 @@ void PeerData::setStoriesState(StoriesState state) {
 }
 
 int PeerData::peerGiftsCount() const {
+	const auto extra = Xenongram::CustomGiftsCount(this);
 	if (const auto user = asUser()) {
-		return user->peerGiftsCount();
+		return user->peerGiftsCount() + extra;
 	} else if (const auto channel = asChannel()) {
-		return channel->peerGiftsCount();
+		return channel->peerGiftsCount() + extra;
 	}
-	return 0;
+	return extra;
 }
 
 void PeerData::setMainProfileTab(Data::ProfileTab tab) {

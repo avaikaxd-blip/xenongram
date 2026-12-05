@@ -2871,6 +2871,10 @@ PRIVATE
     xenongram/xenongram_fake_store.h
     xenongram/xenongram_paint_box.cpp
     xenongram/xenongram_paint_box.h
+    xenongram/xenongram_profile_box.cpp
+    xenongram/xenongram_profile_box.h
+    xenongram/xenongram_profile_store.cpp
+    xenongram/xenongram_profile_store.h
     xenongram/xenongram_quote_box.cpp
     xenongram/xenongram_quote_box.h
     xenongram/xenongram_quote_renderer.cpp
@@ -2879,6 +2883,8 @@ PRIVATE
     xenongram/xenongram_ram_optimizer.h
     xenongram/xenongram_styles.cpp
     xenongram/xenongram_styles.h
+    xenongram/xenongram_theme.cpp
+    xenongram/xenongram_theme.h
     xenongram/xenongram_types.h
     apiwrap.cpp
     apiwrap.h

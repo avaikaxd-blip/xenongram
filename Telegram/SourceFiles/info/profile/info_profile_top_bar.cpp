@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -2131,7 +2132,12 @@ void TopBar::paintEdges(
 
 void TopBar::paintEdges(QPainter &p, const QRect &clip) const {
 	if (!_solidBg) {
-		paintEdges(p, clip, st::boxDividerBg);
+		Xenongram::Theme::PaintProfileTopBarBackdrop(
+			p,
+			rect(),
+			clip,
+			st::boxRadius,
+			clipTouchesRoundedCorners(clip));
 	} else {
 		paintEdges(p, clip, *_solidBg);
 	}

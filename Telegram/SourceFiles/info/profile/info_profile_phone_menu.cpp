@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/menu/menu_action.h"
 #include "ui/widgets/labels.h"
 #include "ui/widgets/popup_menu.h"
+#include "xenongram/xenongram_profile_store.h"
 
 #include "styles/style_chat.h" // expandedMenuSeparator.
 #include "styles/style_chat_helpers.h"
@@ -122,7 +123,8 @@ bool IsCollectiblePhone(not_null<UserData*> user) {
 }
 
 void AddPhoneMenu(not_null<Ui::PopupMenu*> menu, not_null<UserData*> user) {
-	if (user->isSelf() || !IsCollectiblePhone(user)) {
+	if ((user->isSelf() && !Xenongram::HasProfileOverride(user))
+		|| !IsCollectiblePhone(user)) {
 		return;
 	} else if (const auto url = AppConfig::FragmentLink(&user->session())) {
 		menu->addSeparator(&st::expandedMenuSeparator);

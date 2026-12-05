@@ -23,6 +23,7 @@ jobs:
       - name: Apply submodule optimization patches
         run: |
           git -C Telegram/lib_lottie apply --whitespace=nowarn "$PWD/.github/patches/lib_lottie-frame-pacing.patch"
+          git -C Telegram/lib_ui apply --whitespace=nowarn "$PWD/.github/patches/lib_ui-liquid-glass.patch"
 
       - name: Free runner disk space
         uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6
@@ -81,6 +82,12 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_quote_renderer.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_paint_box.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_quote_box.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_theme.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_profile_store.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_profile_box.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_peer.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_user.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/window_peer_menu.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_inner_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_message.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_context_menu.cpp.o

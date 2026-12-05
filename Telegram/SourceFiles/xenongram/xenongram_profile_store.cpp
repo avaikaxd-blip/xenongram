@@ -1,0 +1,987 @@
+/*
+This file is part of Xenongram (based on Telegram Desktop).
+*/
+#include "xenongram/xenongram_profile_store.h"
+
+#include "api/api_premium.h"
+#include "apiwrap.h"
+#include "base/unixtime.h"
+#include "data/components/recent_shared_media_gifts.h"
+#include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_document.h"
+#include "data/data_emoji_statuses.h"
+#include "data/data_histories.h"
+#include "data/data_peer.h"
+#include "data/data_session.h"
+#include "data/stickers/data_stickers.h"
+#include "data/stickers/data_stickers_set.h"
+#include "history/history.h"
+#include "history/history_item.h"
+#include "lang/lang_keys.h"
+#include "main/main_session.h"
+
+#include <QtCore/QMutex>
+#include <QtCore/QMutexLocker>
+
+#include <atomic>
+#include <map>
+
+namespace Xenongram {
+namespace {
+
+struct PeerOverrideKey {
+	const Main::Session *session = nullptr;
+	PeerId peerId;
+
+	friend bool operator<(
+			const PeerOverrideKey &a,
+			const PeerOverrideKey &b) {
+		if (a.session != b.session) {
+			return a.session < b.session;
+		}
+		return a.peerId.value < b.peerId.value;
+	}
+};
+
+QMutex &ProfileMutex() {
+	static QMutex mutex;
+	return mutex;
+}
+
+std::map<PeerOverrideKey, LocalProfileOverride> &ProfileMap() {
+	static std::map<PeerOverrideKey, LocalProfileOverride> entries;
+	return entries;
+}
+
+thread_local int gApplyingDepth = 0;
+
+struct ApplyingGuard final {
+	ApplyingGuard() {
+		++gApplyingDepth;
+	}
+	~ApplyingGuard() {
+		--gApplyingDepth;
+	}
+};
+
+std::atomic<uint64> gAvatarRevision{ 1 };
+std::atomic<int32> gSyntheticGiftCounter{ 1 };
+std::atomic<uint64> gSyntheticCollectibleId{ 90000000000000ULL };
+
+[[nodiscard]] Data::Usernames SnapshotUsernames(not_null<UserData*> user) {
+	auto list = Data::Usernames();
+	const auto editable = user->editableUsername();
+	for (const auto &handle : user->usernames()) {
+		if (!handle.isEmpty()) {
+			list.push_back({
+				.username = handle,
+				.active = true,
+				.editable = (handle == editable),
+			});
+		}
+	}
+	if (list.empty() && !user->username().isEmpty()) {
+		list.push_back({
+			.username = user->username(),
+			.active = true,
+			.editable = (user->username() == editable),
+		});
+	}
+	return list;
+}
+
+void EnsureSnapshotCapturedLocked(
+		LocalProfileOverride &entry,
+		not_null<UserData*> user) {
+	if (entry.original.captured) {
+		return;
+	}
+	auto &orig = entry.original;
+	orig.captured = true;
+	orig.firstName = user->firstName;
+	orig.lastName = user->lastName;
+	orig.nameOrPhone = user->nameOrPhone;
+	orig.username = user->username();
+	orig.usernames = SnapshotUsernames(user);
+	orig.phone = user->phone();
+	orig.about = user->about();
+	orig.flags = user->flags();
+	orig.emojiStatusId = user->emojiStatusId();
+	orig.personalChannelId = user->personalChannelId();
+	orig.personalChannelMessageId = user->personalChannelMessageId();
+}
+
+[[nodiscard]] QString NormalizeHandle(QString raw) {
+	auto s = raw.trimmed();
+	for (const auto &prefix : {
+			u"https://t.me/"_q,
+			u"http://t.me/"_q,
+			u"t.me/"_q,
+			u"https://telegram.me/"_q,
+			u"http://telegram.me/"_q,
+			u"telegram.me/"_q }) {
+		if (s.startsWith(prefix, Qt::CaseInsensitive)) {
+			s = s.mid(prefix.size());
+			break;
+		}
+	}
+	if (s.startsWith(u'@')) {
+		s = s.mid(1);
+	}
+	if (const auto slash = s.indexOf(u'/'); slash > 0) {
+		s = s.left(slash);
+	}
+	if (const auto qm = s.indexOf(u'?'); qm >= 0) {
+		s = s.left(qm);
+	}
+	return s.trimmed();
+}
+
+[[nodiscard]] QString NormalizeGiftSlug(QString raw) {
+	auto s = raw.trimmed();
+	for (const auto &prefix : {
+			u"https://t.me/nft/"_q,
+			u"http://t.me/nft/"_q,
+			u"t.me/nft/"_q,
+			u"https://telegram.me/nft/"_q,
+			u"t.me/gift/"_q }) {
+		if (s.startsWith(prefix, Qt::CaseInsensitive)) {
+			s = s.mid(prefix.size());
+			break;
+		}
+	}
+	if (const auto qm = s.indexOf(u'?'); qm >= 0) {
+		s = s.left(qm);
+	}
+	if (const auto slash = s.indexOf(u'/'); slash >= 0) {
+		s = s.left(slash);
+	}
+	return s.trimmed();
+}
+
+[[nodiscard]] QString NormalizePhoneDigits(const QString &raw) {
+	auto digits = QString();
+	digits.reserve(raw.size());
+	for (const auto ch : raw) {
+		if (ch.isDigit()) {
+			digits.append(ch);
+		}
+	}
+	return digits;
+}
+
+void ApplyEffectiveState(
+		not_null<UserData*> user,
+		const LocalProfileOverride &entry) {
+	const ApplyingGuard guard;
+	const auto &orig = entry.original;
+	const auto isDeleted = entry.deleted.value_or(
+		(orig.flags & UserDataFlag::Deleted) != 0);
+
+	// 1. Flags (Deleted + Premium, keeping Self flag).
+	auto targetFlags = orig.flags;
+	if (entry.deleted.has_value()) {
+		if (*entry.deleted) {
+			targetFlags |= UserDataFlag::Deleted;
+		} else {
+			targetFlags &= ~UserDataFlag::Deleted;
+		}
+	}
+	if (entry.premium.has_value()) {
+		if (*entry.premium) {
+			targetFlags |= UserDataFlag::Premium;
+		} else {
+			targetFlags &= ~UserDataFlag::Premium;
+		}
+	}
+	user->setFlags((user->flags() & UserDataFlag::Self)
+		| (targetFlags & ~UserDataFlag::Self));
+
+	// 2. Visible Name.
+	const auto effectiveFirst = isDeleted
+		? tr::lng_deleted(tr::now)
+		: entry.firstName.value_or(orig.firstName);
+	const auto effectiveLast = isDeleted
+		? QString()
+		: entry.lastName.value_or(orig.lastName);
+
+	// 3. Effective Usernames.
+	auto effectiveUsernames = Data::Usernames();
+	if (entry.nftUsernames.has_value()) {
+		for (const auto &h : *entry.nftUsernames) {
+			const auto clean = NormalizeHandle(h);
+			if (!clean.isEmpty()) {
+				effectiveUsernames.push_back({
+					.username = clean,
+					.active = true,
+					.editable = false,
+				});
+			}
+		}
+	} else if (!isDeleted) {
+		effectiveUsernames = orig.usernames;
+	}
+	user->setUsernames(effectiveUsernames);
+
+	const auto primaryUsername = effectiveUsernames.empty()
+		? QString()
+		: effectiveUsernames.front().username;
+	user->setName(
+		effectiveFirst,
+		effectiveLast,
+		entry.anonymousPhone.has_value()
+			? QString()
+			: orig.nameOrPhone,
+		primaryUsername);
+
+	// 4. Phone number.
+	const auto effectivePhone = entry.anonymousPhone.has_value()
+		? *entry.anonymousPhone
+		: (isDeleted ? QString() : orig.phone);
+	user->setPhone(effectivePhone);
+
+	// 5. Bio / About.
+	const auto effectiveAbout = entry.about.has_value()
+		? *entry.about
+		: (isDeleted ? QString() : orig.about);
+	user->setAbout(effectiveAbout);
+
+	// 6. Personal channel.
+	const auto channelId = entry.personalChannelId.has_value()
+		? *entry.personalChannelId
+		: (isDeleted ? ChannelId(0) : orig.personalChannelId);
+	const auto channelMsgId = entry.personalChannelId.has_value()
+		? entry.personalChannelMessageId
+		: (isDeleted ? MsgId(0) : orig.personalChannelMessageId);
+	user->setPersonalChannel(channelId, channelMsgId);
+
+	// 7. Emoji Status.
+	const auto effectiveStatus = entry.emojiStatusId.has_value()
+		? *entry.emojiStatusId
+		: (isDeleted ? EmojiStatusId() : orig.emojiStatusId);
+	user->setEmojiStatus(effectiveStatus, 0);
+
+	// 8. Notify observers & refresh freeze/gifts/avatar caches.
+	user->session().recentSharedGifts().clearLastRequestTime(user);
+	if (user->isSelf()) {
+		user->session().refreshXenonFreezeState();
+	}
+	using UpdateFlag = Data::PeerUpdate::Flag;
+	user->session().changes().peerUpdated(
+		user,
+		UpdateFlag::Name
+			| UpdateFlag::Photo
+			| UpdateFlag::About
+			| UpdateFlag::Username
+			| UpdateFlag::Usernames
+			| UpdateFlag::PhoneNumber
+			| UpdateFlag::OnlineStatus
+			| UpdateFlag::EmojiStatus
+			| UpdateFlag::PersonalChannel
+			| UpdateFlag::PeerGifts
+			| UpdateFlag::FullInfo);
+}
+
+template <typename Mutator>
+void UpdateOverrideAndApply(
+		not_null<UserData*> user,
+		Mutator &&mutator) {
+	auto copy = LocalProfileOverride();
+	{
+		QMutexLocker lock(&ProfileMutex());
+		const PeerOverrideKey key{ &user->session(), user->id };
+		auto &entry = ProfileMap()[key];
+		EnsureSnapshotCapturedLocked(entry, user);
+		mutator(entry);
+		copy = entry;
+		if (!entry.hasAnyOverride()) {
+			ProfileMap().erase(key);
+		}
+	}
+	ApplyEffectiveState(user, copy);
+}
+
+[[nodiscard]] MsgId LatestChannelPostId(not_null<ChannelData*> channel) {
+	if (const auto history = channel->owner().historyLoaded(channel)) {
+		if (const auto last = history->lastServerMessage()) {
+			return last->id;
+		}
+	}
+	return MsgId(0);
+}
+
+} // namespace
+
+bool LocalProfileOverride::hasAnyOverride() const {
+	return frozen.has_value()
+		|| deleted.has_value()
+		|| firstName.has_value()
+		|| lastName.has_value()
+		|| about.has_value()
+		|| anonymousPhone.has_value()
+		|| nftUsernames.has_value()
+		|| premium.has_value()
+		|| personalChannelId.has_value()
+		|| emojiStatusId.has_value()
+		|| (customAvatar && !customAvatar->isNull())
+		|| !customGifts.empty();
+}
+
+bool HasProfileOverride(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	return ProfileMap().contains({ &peer->session(), peer->id });
+}
+
+std::optional<LocalProfileOverride> GetProfileOverride(
+		not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return std::nullopt;
+	}
+	return it->second;
+}
+
+bool IsPeerLocallyFrozen(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	return (it != ProfileMap().end()) && it->second.frozen.value_or(false);
+}
+
+bool IsSelfLocallyFrozen(not_null<const Main::Session*> session) {
+	return IsPeerLocallyFrozen(session->user());
+}
+
+bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	return (it != ProfileMap().end()) && it->second.deleted.value_or(false);
+}
+
+std::shared_ptr<QImage> CustomAvatarImage(
+		not_null<const PeerData*> peer,
+		uint64 *revisionOut) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return nullptr;
+	}
+	if (it->second.deleted.value_or(false)) {
+		return nullptr;
+	}
+	if (revisionOut) {
+		*revisionOut = it->second.customAvatarRevision;
+	}
+	return it->second.customAvatar;
+}
+
+std::vector<Data::SavedStarGift> CustomGifts(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return {};
+	}
+	return it->second.customGifts;
+}
+
+int CustomGiftsCount(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return 0;
+	}
+	return int(it->second.customGifts.size());
+}
+
+void SetFrozenOverride(not_null<UserData*> user, std::optional<bool> frozen) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.frozen = frozen;
+	});
+}
+
+void SetDeletedOverride(
+		not_null<UserData*> user,
+		std::optional<bool> deleted) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.deleted = deleted;
+	});
+}
+
+void SetNameOverride(
+		not_null<UserData*> user,
+		std::optional<QString> firstName,
+		std::optional<QString> lastName) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.firstName = firstName;
+		entry.lastName = lastName;
+	});
+}
+
+void SetAboutOverride(
+		not_null<UserData*> user,
+		std::optional<QString> about) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.about = about;
+	});
+}
+
+void SetAnonymousPhoneOverride(
+		not_null<UserData*> user,
+		std::optional<QString> phone) {
+	auto normalized = std::optional<QString>();
+	if (phone.has_value()) {
+		const auto digits = NormalizePhoneDigits(*phone);
+		if (!digits.isEmpty()) {
+			normalized = digits;
+		} else {
+			normalized = QString();
+		}
+	}
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.anonymousPhone = normalized;
+	});
+}
+
+void SetNftUsernamesOverride(
+		not_null<UserData*> user,
+		std::optional<std::vector<QString>> handles) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.nftUsernames = handles;
+	});
+}
+
+void SetPremiumOverride(
+		not_null<UserData*> user,
+		std::optional<bool> premium) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.premium = premium;
+	});
+}
+
+void SetPersonalChannelOverride(
+		not_null<UserData*> user,
+		std::optional<ChannelId> channelId,
+		MsgId messageId) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.personalChannelId = channelId;
+		entry.personalChannelMessageId = channelId ? messageId : MsgId(0);
+	});
+}
+
+void SetEmojiStatusOverride(
+		not_null<UserData*> user,
+		std::optional<EmojiStatusId> statusId) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.emojiStatusId = statusId;
+	});
+}
+
+void SetCustomAvatar(not_null<UserData*> user, QImage avatar) {
+	if (avatar.isNull()) {
+		ClearCustomAvatar(user);
+		return;
+	}
+	auto prepared = (avatar.format() == QImage::Format_ARGB32_Premultiplied)
+		? std::move(avatar)
+		: std::move(avatar).convertToFormat(
+			QImage::Format_ARGB32_Premultiplied);
+	if (prepared.width() > 640 || prepared.height() > 640) {
+		prepared = prepared.scaled(
+			QSize(640, 640),
+			Qt::KeepAspectRatioByExpanding,
+			Qt::SmoothTransformation);
+	}
+	auto shared = std::make_shared<QImage>(std::move(prepared));
+	const auto rev = gAvatarRevision.fetch_add(1, std::memory_order_relaxed);
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.customAvatar = std::move(shared);
+		entry.customAvatarRevision = rev;
+	});
+}
+
+void ClearCustomAvatar(not_null<UserData*> user) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.customAvatar.reset();
+		entry.customAvatarRevision = 0;
+	});
+}
+
+void AddCustomGift(
+		not_null<UserData*> user,
+		Data::SavedStarGift gift,
+		bool wearAsStatus) {
+	if (!gift.manageId) {
+		const auto idVal = gSyntheticGiftCounter.fetch_add(
+			1,
+			std::memory_order_relaxed);
+		gift.manageId = Data::SavedStarGiftId::User(MsgId(0x60000000 + idVal));
+	}
+	gift.pinned = true;
+	gift.hidden = false;
+	gift.mine = user->isSelf();
+	if (!gift.date) {
+		gift.date = base::unixtime::now();
+	}
+	const auto statusId = (wearAsStatus && gift.info.unique)
+		? std::make_optional(
+			user->owner().emojiStatuses().fromUniqueGift(*gift.info.unique))
+		: std::nullopt;
+
+	const auto manageId = gift.manageId;
+	const auto slug = gift.info.unique ? gift.info.unique->slug : QString();
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.customGifts.insert(entry.customGifts.begin(), std::move(gift));
+		if (statusId.has_value()) {
+			entry.emojiStatusId = *statusId;
+		}
+	});
+	user->session().data().notifyGiftUpdate({
+		.id = manageId,
+		.slug = slug,
+		.action = Data::GiftUpdate::Action::Pin,
+	});
+}
+
+void RemoveCustomGift(not_null<UserData*> user, uint64 giftId) {
+	auto removedId = Data::SavedStarGiftId();
+	QString slug;
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		const auto it = ranges::find_if(
+			entry.customGifts,
+			[&](const Data::SavedStarGift &g) {
+				return g.info.id == giftId
+					|| (g.info.unique && g.info.unique->id == giftId)
+					|| uint64(g.manageId.userMessageId().bare) == giftId;
+			});
+		if (it != end(entry.customGifts)) {
+			removedId = it->manageId;
+			slug = it->info.unique ? it->info.unique->slug : QString();
+			entry.customGifts.erase(it);
+		}
+	});
+	if (removedId) {
+		user->session().data().notifyGiftUpdate({
+			.id = removedId,
+			.slug = slug,
+			.action = Data::GiftUpdate::Action::Unpin,
+		});
+	}
+}
+
+void ClearAllCustomGifts(not_null<UserData*> user) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.customGifts.clear();
+	});
+}
+
+void ResetProfileOverride(not_null<UserData*> user) {
+	auto copy = LocalProfileOverride();
+	{
+		QMutexLocker lock(&ProfileMutex());
+		const PeerOverrideKey key{ &user->session(), user->id };
+		const auto it = ProfileMap().find(key);
+		if (it == ProfileMap().end()) {
+			return;
+		}
+		copy.original = it->second.original;
+		ProfileMap().erase(it);
+	}
+	if (copy.original.captured) {
+		ApplyEffectiveState(user, copy);
+	}
+}
+
+void ResolvePersonalChannel(
+		not_null<UserData*> user,
+		const QString &usernameOrLink,
+		Fn<void(bool ok, QString message)> done) {
+	const auto clean = NormalizeHandle(usernameOrLink);
+	if (clean.isEmpty()) {
+		SetPersonalChannelOverride(user, std::nullopt, 0);
+		if (done) {
+			done(true, QStringLiteral("Личный канал сброшен."));
+		}
+		return;
+	}
+
+	const auto attachChannel = [=](not_null<ChannelData*> channel) {
+		channel->updateFull();
+		const auto channelId = peerToChannel(channel->id);
+		const auto msgId = LatestChannelPostId(channel);
+		SetPersonalChannelOverride(user, channelId, msgId);
+		if (!msgId) {
+			user->session().api().request(MTPmessages_GetHistory(
+				channel->input(),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_int(1),
+				MTP_int(0),
+				MTP_int(0),
+				MTP_long(0)
+			)).done([=](const MTPmessages_Messages &res) {
+				res.match([&](const MTPDmessages_messagesNotModified &) {
+				}, [&](const auto &d) {
+					channel->owner().processUsers(d.vusers());
+					channel->owner().processChats(d.vchats());
+					channel->owner().processMessages(
+						d.vmessages(),
+						NewMessageType::Existing);
+				});
+				if (const auto loaded = LatestChannelPostId(channel)) {
+					SetPersonalChannelOverride(user, channelId, loaded);
+				}
+			}).send();
+		}
+		if (done) {
+			done(true, QStringLiteral("Канал @%1 привязан.").arg(clean));
+		}
+	};
+
+	if (const auto existing = user->owner().peerByUsername(clean)) {
+		if (const auto channel = existing->asChannel()) {
+			attachChannel(channel);
+			return;
+		}
+	}
+
+	user->session().api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(clean),
+		MTP_string(QString())
+	)).done([=](const MTPcontacts_ResolvedPeer &result) {
+		const auto &data = result.data();
+		user->owner().processUsers(data.vusers());
+		user->owner().processChats(data.vchats());
+		const auto peer = user->owner().peerLoaded(peerFromMTP(data.vpeer()));
+		if (const auto channel = peer ? peer->asChannel() : nullptr) {
+			attachChannel(channel);
+		} else if (done) {
+			done(false, QStringLiteral("@%1 не является каналом.").arg(clean));
+		}
+	}).fail([=](const MTP::Error &error) {
+		if (done) {
+			done(false, QStringLiteral("Не удалось найти @%1 (%2)")
+				.arg(clean, error.type()));
+		}
+	}).send();
+}
+
+void AddNftGiftFromLinkOrSlug(
+		not_null<UserData*> user,
+		const QString &linkOrSlug,
+		bool setAsStatus,
+		Fn<void(bool ok, QString message)> done) {
+	const auto slug = NormalizeGiftSlug(linkOrSlug);
+	if (slug.isEmpty()) {
+		if (done) {
+			done(false, QStringLiteral("Укажите ссылку t.me/nft/... или slug."));
+		}
+		return;
+	}
+	user->session().api().request(
+		MTPpayments_GetUniqueStarGift(MTP_string(slug))
+	).done([=](const MTPpayments_UniqueStarGift &result) {
+		const auto &data = result.data();
+		user->owner().processUsers(data.vusers());
+		user->owner().processChats(data.vchats());
+		const auto parsed = Api::FromTL(&user->session(), data.vgift());
+		if (!parsed || !parsed->unique) {
+			if (done) {
+				done(false, QStringLiteral("Не удалось разобрать NFT %1.").arg(slug));
+			}
+			return;
+		}
+		auto saved = Data::SavedStarGift{
+			.info = *parsed,
+		};
+		saved.fromId = user->id;
+		saved.date = base::unixtime::now();
+		saved.giftNum = parsed->unique->number;
+		saved.pinned = true;
+		saved.mine = user->isSelf();
+		const auto displayName = Data::UniqueGiftName(*parsed->unique);
+		AddCustomGift(user, std::move(saved), setAsStatus);
+		if (done) {
+			done(true, setAsStatus
+				? QStringLiteral("NFT %1 добавлен и установлен как статус.")
+					.arg(displayName)
+				: QStringLiteral("NFT %1 добавлен в профиль.").arg(displayName));
+		}
+	}).fail([=](const MTP::Error &error) {
+		if (done) {
+			done(false, QStringLiteral("NFT \"%1\" не найден (%2).")
+				.arg(slug, error.type()));
+		}
+	}).send();
+}
+
+DocumentData *FindFallbackGiftDocument(not_null<Main::Session*> session) {
+	auto &statuses = session->data().emojiStatuses();
+	for (const auto type : {
+			Data::EmojiStatuses::Type::Recent,
+			Data::EmojiStatuses::Type::Default,
+			Data::EmojiStatuses::Type::Colored }) {
+		for (const auto &entry : statuses.list(type)) {
+			if (entry.documentId) {
+				const auto doc = session->data().document(entry.documentId);
+				if (doc && doc->sticker()) {
+					return doc;
+				}
+			}
+		}
+	}
+	for (const auto &setEntry : session->data().stickers().sets()) {
+		for (const auto doc : setEntry.second->stickers) {
+			if (doc && doc->sticker()) {
+				return doc;
+			}
+		}
+	}
+	for (const auto &[doc, usedCount] : session->data().stickers().getRecentPack()) {
+		(void)usedCount;
+		if (doc->sticker()) {
+			return doc;
+		}
+	}
+	return nullptr;
+}
+
+std::optional<Data::SavedStarGift> CreateSyntheticCustomGift(
+		not_null<UserData*> user,
+		const QString &title,
+		int number,
+		DocumentId modelDocId,
+		const QColor &centerColor,
+		const QColor &edgeColor,
+		const QColor &patternColor,
+		bool wearAsStatus) {
+	auto *doc = modelDocId
+		? user->owner().document(modelDocId).get()
+		: nullptr;
+	if (!doc || !doc->sticker()) {
+		doc = FindFallbackGiftDocument(&user->session());
+	}
+	if (!doc) {
+		return std::nullopt;
+	}
+	const auto collectibleId = gSyntheticCollectibleId.fetch_add(
+		1,
+		std::memory_order_relaxed);
+	const auto cleanTitle = title.trimmed().isEmpty()
+		? QStringLiteral("Xenon Collector")
+		: title.trimmed();
+	const auto giftNumber = std::max(1, number);
+
+	auto unique = std::make_shared<Data::UniqueGift>(Data::UniqueGift{
+		.id = collectibleId,
+		.initialGiftId = collectibleId,
+		.slug = QStringLiteral("xenon-local-%1").arg(collectibleId),
+		.title = cleanTitle,
+		.ownerName = user->name(),
+		.ownerId = user->id,
+		.number = giftNumber,
+		.model = Data::UniqueGiftModel{ { cleanTitle, 1 }, doc },
+		.pattern = Data::UniqueGiftPattern{ { QStringLiteral("Xenon"), 1 }, doc },
+		.backdrop = Data::UniqueGiftBackdrop{
+			{ QStringLiteral("Obsidian Crimson"), 1 },
+			centerColor,
+			edgeColor,
+			patternColor,
+			QColor(255, 240, 244),
+		},
+	});
+
+	auto saved = Data::SavedStarGift{
+		.info = Data::StarGift{
+			.id = collectibleId,
+			.unique = unique,
+			.document = doc,
+		},
+	};
+	saved.fromId = user->id;
+	saved.date = base::unixtime::now();
+	saved.giftNum = giftNumber;
+	saved.pinned = true;
+	saved.mine = user->isSelf();
+	AddCustomGift(user, saved, wearAsStatus);
+	return saved;
+}
+
+bool IsApplyingOverride() {
+	return gApplyingDepth > 0;
+}
+
+bool InterceptServerName(
+		not_null<UserData*> user,
+		const QString &newFirstName,
+		const QString &newLastName,
+		const QString &newPhoneName,
+		const QString &newUsername) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	const bool changeName = !newFirstName.isEmpty() || !newLastName.isEmpty();
+	if (changeName) {
+		if (newFirstName.trimmed().isEmpty()) {
+			entry.original.firstName = newLastName;
+			entry.original.lastName = QString();
+		} else {
+			entry.original.firstName = newFirstName;
+			entry.original.lastName = newLastName;
+		}
+	}
+	entry.original.nameOrPhone = newPhoneName;
+	entry.original.username = newUsername;
+	return entry.deleted.value_or(false)
+		|| entry.firstName.has_value()
+		|| entry.lastName.has_value();
+}
+
+bool InterceptServerPhone(
+		not_null<UserData*> user,
+		const QString &newPhone) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.phone = newPhone;
+	return entry.deleted.value_or(false) || entry.anonymousPhone.has_value();
+}
+
+bool InterceptServerUsernames(
+		not_null<UserData*> user,
+		const Data::Usernames &newUsernames) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.usernames = newUsernames;
+	return entry.deleted.value_or(false) || entry.nftUsernames.has_value();
+}
+
+UserDataFlags FilterServerFlags(
+		not_null<UserData*> user,
+		UserDataFlags which) {
+	if (IsApplyingOverride()) {
+		return which;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return which;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.flags = which;
+	if (entry.deleted.has_value()) {
+		if (*entry.deleted) {
+			which |= UserDataFlag::Deleted;
+		} else {
+			which &= ~UserDataFlag::Deleted;
+		}
+	}
+	if (entry.premium.has_value()) {
+		if (*entry.premium) {
+			which |= UserDataFlag::Premium;
+		} else {
+			which &= ~UserDataFlag::Premium;
+		}
+	}
+	return which;
+}
+
+bool InterceptServerPersonalChannel(
+		not_null<UserData*> user,
+		ChannelId channelId,
+		MsgId messageId) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.personalChannelId = channelId;
+	entry.original.personalChannelMessageId = messageId;
+	return entry.deleted.value_or(false) || entry.personalChannelId.has_value();
+}
+
+bool InterceptServerAbout(
+		not_null<PeerData*> peer,
+		const QString &newAbout) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	const auto user = peer->asUser();
+	if (!user) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.about = newAbout;
+	return entry.deleted.value_or(false) || entry.about.has_value();
+}
+
+bool InterceptServerEmojiStatus(
+		not_null<PeerData*> peer,
+		EmojiStatusId emojiStatusId) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	const auto user = peer->asUser();
+	if (!user) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	entry.original.emojiStatusId = emojiStatusId;
+	return entry.deleted.value_or(false) || entry.emojiStatusId.has_value();
+}
+
+void UnregisterSession(not_null<Main::Session*> session) {
+	QMutexLocker lock(&ProfileMutex());
+	auto &entries = ProfileMap();
+	for (auto it = entries.begin(); it != entries.end();) {
+		if (it->first.session == session) {
+			it = entries.erase(it);
+		} else {
+			++it;
+		}
+	}
+}
+
+} // namespace Xenongram

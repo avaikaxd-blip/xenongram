@@ -1,0 +1,21 @@
+diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
+index 6a41ea2..8697c64 100644
+--- a/ui/widgets/popup_menu.cpp
++++ b/ui/widgets/popup_menu.cpp
+@@ -275,6 +275,16 @@ void PopupMenu::updateRoundingOverlay() {
+ 		_roundRect.paint(p, _inner, RectPart::AllCorners);
+ 		if (!_grabbingForPanelAnimation) {
+ 			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
++			auto rimGrad = QLinearGradient(_inner.topLeft(), _inner.bottomLeft());
++			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 36));
++			rimGrad.setColorAt(0.5, QColor(255, 255, 255, 12));
++			rimGrad.setColorAt(1.0, QColor(208, 36, 66, 44));
++			p.setBrush(Qt::NoBrush);
++			p.setPen(QPen(QBrush(rimGrad), 1.0));
++			p.drawRoundedRect(
++				QRectF(_inner).adjusted(0.5, 0.5, -0.5, -0.5),
++				_st.radius,
++				_st.radius);
+ 			_boxShadow.paint(p, _inner, _st.radius);
+ 		}
+ 	}, _roundingOverlay->lifetime());
