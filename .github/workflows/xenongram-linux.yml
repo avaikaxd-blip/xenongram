@@ -31,11 +31,12 @@ jobs:
           docker tag ghcr.io/telegramdesktop/tdesktop/centos_env:latest tdesktop:centos_env
 
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ${{ runner.temp }}/.ccache
-          key: xenongram-linux-ccache-${{ hashFiles('Telegram/CMakeLists.txt') }}
+          key: xenongram-linux-ccache-${{ hashFiles('Telegram/CMakeLists.txt') }}-${{ github.run_id }}
           restore-keys: |
+            xenongram-linux-ccache-${{ hashFiles('Telegram/CMakeLists.txt') }}-
             xenongram-linux-ccache-
 
       - name: Build Xenongram Release
@@ -65,14 +66,35 @@ jobs:
                 -D TDESKTOP_API_HASH=${API_HASH} \
                 -D DESKTOP_APP_DISABLE_AUTOUPDATE=ON \
                 -D DESKTOP_APP_ENABLE_LTO=OFF
+              cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_styles.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_quote_renderer.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_paint_box.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_quote_box.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_context_menu.cpp.o
               cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) Telegram
             "
 
       - name: Package Xenongram artifact
         run: |
           set -euo pipefail
+          BIN_PATH=""
+          for candidate in out/Release/Telegram out/Release/bin/Telegram out/Release/Xenongram out/bin/Telegram; do
+            if [ -x "$candidate" ]; then
+              BIN_PATH="$candidate"
+              break
+            fi
+          done
+          if [ -z "$BIN_PATH" ]; then
+            BIN_PATH="$(find out -maxdepth 4 -type f \( -name Telegram -o -name Xenongram \) -executable | head -n 1 || true)"
+          fi
+          if [ -z "$BIN_PATH" ] || [ ! -x "$BIN_PATH" ]; then
+            echo "Compiled binary not found under out/!"
+            find out -maxdepth 4
+            exit 1
+          fi
           mkdir -p out/Release/artifact
-          cp out/Release/Telegram out/Release/artifact/Xenongram
+          cp "$BIN_PATH" out/Release/artifact/Xenongram
           chmod +x out/Release/artifact/Xenongram
           cp Telegram/Resources/art/icon512.png out/Release/artifact/xenongram.png
           ls -lh out/Release/artifact/
@@ -83,3 +105,10 @@ jobs:
           name: Xenongram-Linux-x86_64
           path: out/Release/artifact/
           retention-days: 7
+
+      - name: Save ccache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/.ccache
+          key: xenongram-linux-ccache-${{ hashFiles('Telegram/CMakeLists.txt') }}-${{ github.run_id }}

@@ -2226,7 +2226,7 @@ void QuoteBox::refreshPeerList() {
 		: QString();
 
 	_peerList->clear();
-	for (const auto peer : peers) {
+	for (const auto &peer : peers) {
 		const QString name = peer->name();
 		const QString uname = peer->username();
 		if (!filter.isEmpty()) {
@@ -2309,7 +2309,7 @@ QuoteSpec QuoteBox::currentSpec() const {
 			entry.avatar = QImage();
 			break;
 		}
-		if (_fakeReplyCheck && _fakeReplyCheck->checked()) {
+		if (_fakeReplyCheck && _fakeReplyCheck->isChecked()) {
 			entry.replyAuthor = _fakeReplyAuthorEdit
 				? _fakeReplyAuthorEdit->text().trimmed()
 				: QString();
