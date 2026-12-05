@@ -84,8 +84,8 @@ namespace {
 
 constexpr auto kStickersPerRow = 5;
 constexpr auto kEmojiPerRow = 8;
-constexpr auto kMinRepaintDelay = crl::time(33);
-constexpr auto kMinAfterScrollDelay = crl::time(33);
+constexpr auto kMinRepaintDelay = crl::time(48);
+constexpr auto kMinAfterScrollDelay = crl::time(110);
 constexpr auto kGrayLockOpacity = 0.3;
 constexpr auto kStickerMoveDuration = crl::time(200);
 

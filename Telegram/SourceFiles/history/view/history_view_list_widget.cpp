@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
+#include "xenongram/xenongram_fake_store.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
 #include "data/data_session.h"
@@ -3773,7 +3774,16 @@ void ListWidget::paintUserpics(
 						st::msgPhotoSize + std::abs(shift),
 						st::msgPhotoSize));
 			}
-			if (const auto from = view->displayFrom()) {
+			const auto xenFake = Xenongram::FindFakeEntry(item);
+			if (xenFake && xenFake->meta.hasCustomAvatar && !xenFake->circularAvatar.isNull()) {
+				p.drawImage(
+					QRect(
+						st::historyPhotoLeft,
+						userpicTop,
+						st::msgPhotoSize,
+						st::msgPhotoSize),
+					xenFake->circularAvatar);
+			} else if (const auto from = view->displayFrom()) {
 				Dialogs::Ui::PaintUserpic(
 					p,
 					from,

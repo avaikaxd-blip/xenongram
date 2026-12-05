@@ -103,7 +103,8 @@ QImage PrepareFrame(
 		}
 		const auto position = QPoint((outerw - framew) / (2 * factor), (outerh - frameh) / (2 * factor));
 		if (needResize) {
-			auto hq = PainterHighQualityEnabler(p);
+			const auto useSmooth = (framew > 180 || frameh > 180);
+			p.setRenderHint(QPainter::SmoothPixmapTransform, useSmooth);
 
 			const auto dst = QRect(position, QSize(framew / factor, frameh / factor));
 			const auto src = QRect(0, 0, original.width(), original.height());

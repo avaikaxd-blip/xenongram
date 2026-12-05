@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "xenongram/xenongram_fake_store.h"
 
 namespace Data {
 namespace {
@@ -175,6 +176,17 @@ not_null<History*> Histories::findOrCreate(PeerId peerId) {
 
 void Histories::unloadAll() {
 	for (const auto &[peerId, history] : _map) {
+		history->clear(History::ClearType::Unload);
+	}
+}
+
+void Histories::unloadInactiveExcept(PeerId keepPeerId) {
+	for (const auto &[peerId, history] : _map) {
+		if (peerId == keepPeerId
+			|| history->isEmpty()
+			|| history->latestSendingMessage() != nullptr) {
+			continue;
+		}
 		history->clear(History::ClearType::Unload);
 	}
 }
@@ -1027,6 +1039,8 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 			if (item->isRegular()) {
 				history->rememberDeletedMessage(itemId.msg);
 				idsByPeer[history].push_back(MTP_int(itemId.msg));
+			} else if (Xenongram::IsLocalFakeMessage(item)) {
+				Xenongram::EraseFakeSessionItem(item);
 			}
 		}
 	}

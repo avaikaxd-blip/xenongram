@@ -43,6 +43,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat_participant_status.h"
 #include "data/data_document.h"
 #include "data/data_file_click_handler.h"
+#include "xenongram/xenongram_fake_store.h"
+#include "xenongram/xenongram_quote_box.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
 #include "data/data_message_reaction_id.h"
@@ -418,6 +420,7 @@ HistoryInner::HistoryInner(
 , _scrollDateCheck([this] { scrollDateCheck(); })
 , _scrollDateHideTimer([this] { scrollDateHideByTimer(); }) {
 	hide();
+	Xenongram::EnsureFakeMessagesLoaded(_history);
 	_history->delegateMixin()->setCurrent(this);
 	if (_migrated) {
 		_migrated->delegateMixin()->setCurrent(this);
@@ -1759,7 +1762,16 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 						st::msgPhotoSize + std::abs(shift),
 						st::msgPhotoSize));
 			}
-			if (const auto from = item->displayFrom()) {
+			const auto xenFake = Xenongram::FindFakeEntry(item);
+			if (xenFake && xenFake->meta.hasCustomAvatar && !xenFake->circularAvatar.isNull()) {
+				p.drawImage(
+					QRect(
+						st::historyPhotoLeft,
+						userpicTop,
+						st::msgPhotoSize,
+						st::msgPhotoSize),
+					xenFake->circularAvatar);
+			} else if (const auto from = item->displayFrom()) {
 				Dialogs::Ui::PaintUserpic(
 					p,
 					from,
@@ -3959,6 +3971,24 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				leaderOrSelf,
 				poll);
 		}
+	}
+
+	{
+		const auto targetItem = _dragStateItem
+			? _dragStateItem
+			: (Element::Hovered() ? Element::Hovered()->data().get() : nullptr);
+		auto quoteIds = (isUponSelected > 1)
+			? getSelectedItems()
+			: MessageIdsList();
+		if (quoteIds.empty() && targetItem && !targetItem->isEmpty()) {
+			quoteIds.push_back(targetItem->fullId());
+		}
+		Xenongram::FillChatContextMenuActions(
+			_menu.get(),
+			controller,
+			_peer,
+			std::move(quoteIds),
+			targetItem);
 	}
 
 	if (_menu->empty()) {

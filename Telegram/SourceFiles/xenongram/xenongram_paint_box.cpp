@@ -2,6 +2,7 @@
 This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_paint_box.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -1617,8 +1618,11 @@ public:
 		}
 		m_drawing = false;
 		m_airbrushTimer->stop();
-		m_redoStack.push_back(m_image);
-		m_image = m_undoStack.back();
+		m_redoStack.push_back(Xenongram::CompressedImage::FromImage(m_image));
+		const auto restored = m_undoStack.back().toImage();
+		if (!restored.isNull()) {
+			m_image = restored;
+		}
 		m_undoStack.pop_back();
 		notifyHistoryChanged();
 		update();
@@ -1631,8 +1635,11 @@ public:
 		}
 		m_drawing = false;
 		m_airbrushTimer->stop();
-		m_undoStack.push_back(m_image);
-		m_image = m_redoStack.back();
+		m_undoStack.push_back(Xenongram::CompressedImage::FromImage(m_image));
+		const auto restored = m_redoStack.back().toImage();
+		if (!restored.isNull()) {
+			m_image = restored;
+		}
 		m_redoStack.pop_back();
 		notifyHistoryChanged();
 		update();
@@ -2025,7 +2032,7 @@ private:
 		if (m_undoStack.size() >= kMaxUndoSteps) {
 			m_undoStack.erase(m_undoStack.begin());
 		}
-		m_undoStack.push_back(m_image.copy());
+		m_undoStack.push_back(Xenongram::CompressedImage::FromImage(m_image));
 		notifyHistoryChanged();
 	}
 
@@ -2325,8 +2332,8 @@ private:
 	Callbacks m_callbacks;
 	QImage m_image;
 	QPixmap m_checker;
-	std::vector<QImage> m_undoStack;
-	std::vector<QImage> m_redoStack;
+	std::vector<Xenongram::CompressedImage> m_undoStack;
+	std::vector<Xenongram::CompressedImage> m_redoStack;
 
 	PaintTool m_tool = PaintTool::Brush;
 	ShapeFillMode m_shapeFillMode = ShapeFillMode::Outline;
@@ -3438,6 +3445,9 @@ void ShowPaintDialog(
 		std::move(onSaveForever),
 		topParent);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
+	QObject::connect(dialog, &QObject::destroyed, [] {
+		Xenongram::ScheduleMemoryTrim(true);
+	});
 	dialog->open();
 	dialog->raise();
 	dialog->activateWindow();

@@ -2864,12 +2864,19 @@ PRIVATE
     window/themes/window_themes_embedded.h
     window/themes/window_themes_generate_name.cpp
     window/themes/window_themes_generate_name.h
+    xenongram/rust_core/xenongram_rust.h
+    xenongram/xenongram_fake_batch_panel.cpp
+    xenongram/xenongram_fake_batch_panel.h
+    xenongram/xenongram_fake_store.cpp
+    xenongram/xenongram_fake_store.h
     xenongram/xenongram_paint_box.cpp
     xenongram/xenongram_paint_box.h
     xenongram/xenongram_quote_box.cpp
     xenongram/xenongram_quote_box.h
     xenongram/xenongram_quote_renderer.cpp
     xenongram/xenongram_quote_renderer.h
+    xenongram/xenongram_ram_optimizer.cpp
+    xenongram/xenongram_ram_optimizer.h
     xenongram/xenongram_styles.cpp
     xenongram/xenongram_styles.h
     xenongram/xenongram_types.h
@@ -3401,6 +3408,46 @@ elseif (build_winstore)
     set_target_properties(StartupTask PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${output_folder}
     )
+endif()
+
+find_program(XENONGRAM_CARGO_EXECUTABLE cargo
+    HINTS /opt/rust/cargo/bin $ENV{HOME}/.cargo/bin
+)
+if (NOT XENONGRAM_CARGO_EXECUTABLE)
+    message(FATAL_ERROR "Cargo executable not found for xenongram_core Rust module")
+endif()
+
+set(xenongram_rust_manifest "${src_loc}/xenongram/rust_core/Cargo.toml")
+set(xenongram_rust_target_dir "${CMAKE_CURRENT_BINARY_DIR}/xenongram_rust_target")
+set(xenongram_rust_lib "${xenongram_rust_target_dir}/release/${CMAKE_STATIC_LIBRARY_PREFIX}xenongram_core${CMAKE_STATIC_LIBRARY_SUFFIX}")
+set(xenongram_rust_cargo_home "${CMAKE_CURRENT_BINARY_DIR}/xenongram_cargo_home")
+
+add_custom_command(
+    OUTPUT "${xenongram_rust_lib}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${xenongram_rust_cargo_home}"
+    COMMAND ${CMAKE_COMMAND} -E env "CARGO_HOME=${xenongram_rust_cargo_home}"
+        "${XENONGRAM_CARGO_EXECUTABLE}" build --release --offline
+        --manifest-path "${xenongram_rust_manifest}"
+        --target-dir "${xenongram_rust_target_dir}"
+    DEPENDS
+        "${xenongram_rust_manifest}"
+        "${src_loc}/xenongram/rust_core/src/lib.rs"
+        "${src_loc}/xenongram/rust_core/xenongram_rust.h"
+    COMMENT "Building Xenongram native Rust core (xenongram_core)"
+    VERBATIM
+)
+
+add_custom_target(xenongram_rust_core DEPENDS "${xenongram_rust_lib}")
+
+add_library(xenongram_core_rust STATIC IMPORTED GLOBAL)
+set_target_properties(xenongram_core_rust PROPERTIES
+    IMPORTED_LOCATION "${xenongram_rust_lib}"
+)
+add_dependencies(xenongram_core_rust xenongram_rust_core)
+add_dependencies(Telegram xenongram_rust_core)
+target_link_libraries(Telegram PRIVATE xenongram_core_rust)
+if (LINUX)
+    target_link_libraries(Telegram PRIVATE pthread dl m)
 endif()
 
 if (LINUX AND NOT DESKTOP_APP_USE_PACKAGED)

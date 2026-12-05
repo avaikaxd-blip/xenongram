@@ -83,8 +83,8 @@ constexpr auto kSearchRequestDelay = 400;
 constexpr auto kRecentDisplayLimit = 20;
 constexpr auto kPreloadOfficialPages = 4;
 constexpr auto kOfficialLoadLimit = 40;
-constexpr auto kMinRepaintDelay = crl::time(33);
-constexpr auto kMinAfterScrollDelay = crl::time(33);
+constexpr auto kMinRepaintDelay = crl::time(48);
+constexpr auto kMinAfterScrollDelay = crl::time(110);
 
 using Data::StickersSet;
 using Data::StickersPack;
@@ -2650,15 +2650,19 @@ void StickersListWidget::paintSticker(
 	const auto premium = document->isPremiumSticker();
 	const auto isLottie = document->sticker()->isLottie();
 	const auto isWebm = document->sticker()->isWebm();
-	if (isLottie
-		&& !sticker.lottie
-		&& media->loaded()) {
-		setupLottie(set, section, index);
-	} else if (isWebm
-		&& !sticker.webm
-		&& !sticker.webm.isBad()
-		&& media->loaded()) {
-		setupWebm(set, section, index);
+	const auto scrollingRecently = (_lastScrolledAt > 0)
+		&& (now - _lastScrolledAt < kMinAfterScrollDelay);
+	if (!scrollingRecently) {
+		if (isLottie
+			&& !sticker.lottie
+			&& media->loaded()) {
+			setupLottie(set, section, index);
+		} else if (isWebm
+			&& !sticker.webm
+			&& !sticker.webm.isBad()
+			&& media->loaded()) {
+			setupWebm(set, section, index);
+		}
 	}
 
 	const auto row = int((index / _columnCount));

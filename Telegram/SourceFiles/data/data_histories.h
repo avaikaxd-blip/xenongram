@@ -56,6 +56,7 @@ public:
 	void applyPeerDialogs(const MTPmessages_PeerDialogs &dialogs);
 
 	void unloadAll();
+	void unloadInactiveExcept(PeerId keepPeerId);
 	void clearAll();
 
 	void readInbox(not_null<History*> history);

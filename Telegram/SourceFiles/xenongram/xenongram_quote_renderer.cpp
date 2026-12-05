@@ -5,6 +5,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 
 #include "ffmpeg/ffmpeg_bytes_io_wrap.h"
 #include "ffmpeg/ffmpeg_utility.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_styles.h"
 
 #include <QtCore/QBuffer>
@@ -75,16 +76,7 @@ const auto kPrideColors = std::array<QColor, 6>{
 };
 
 [[nodiscard]] QuoteStyle ResolveStyle(const QString &styleId) {
-	if (const auto found = FindStyle(styleId)) {
-		return *found;
-	}
-	if (const auto def = FindStyle(QStringLiteral("default"))) {
-		return *def;
-	}
-	return QuoteStyle{
-		.id = QStringLiteral("default"),
-		.name = QStringLiteral("Стандарт"),
-	};
+	return ResolveQuoteStyle(styleId);
 }
 
 [[nodiscard]] double WrapUnit(double value) {
@@ -166,34 +158,7 @@ const auto kPrideColors = std::array<QColor, 6>{
 }
 
 [[nodiscard]] double MeasureImageLuminance(const QImage &image) {
-	if (image.isNull()) {
-		return 0.0;
-	}
-	const auto tiny = image.scaled(
-		16,
-		16,
-		Qt::IgnoreAspectRatio,
-		Qt::SmoothTransformation).convertToFormat(QImage::Format_ARGB32);
-	if (tiny.isNull()) {
-		return 0.0;
-	}
-	double totalLum = 0.0;
-	double totalWeight = 0.0;
-	for (int y = 0; y < tiny.height(); ++y) {
-		const auto *row = reinterpret_cast<const QRgb*>(tiny.constScanLine(y));
-		for (int x = 0; x < tiny.width(); ++x) {
-			const auto alpha = qAlpha(row[x]) / 255.0;
-			if (alpha <= 0.05) {
-				continue;
-			}
-			const auto lum = 0.2126 * qRed(row[x])
-				+ 0.7152 * qGreen(row[x])
-				+ 0.0722 * qBlue(row[x]);
-			totalLum += lum * alpha;
-			totalWeight += alpha;
-		}
-	}
-	return (totalWeight > 0.01) ? (totalLum / totalWeight) : 0.0;
+	return MeasureImageLuminanceRust(image);
 }
 
 [[nodiscard]] int ClampEvenSize(int value, int minVal = 2, int maxVal = kMaxCanvasSide) {
@@ -239,107 +204,6 @@ const auto kPrideColors = std::array<QColor, 6>{
 		targetSize.height());
 }
 
-void BoxBlurHorizontal(
-		const QImage &src,
-		QImage &dst,
-		int radius) {
-	const int w = src.width();
-	const int h = src.height();
-	const int diameter = 2 * radius + 1;
-	for (int y = 0; y < h; ++y) {
-		const auto *srcRow = reinterpret_cast<const QRgb*>(src.constScanLine(y));
-		auto *dstRow = reinterpret_cast<QRgb*>(dst.scanLine(y));
-		int sumA = 0;
-		int sumR = 0;
-		int sumG = 0;
-		int sumB = 0;
-		for (int k = -radius; k <= radius; ++k) {
-			if (k >= 0 && k < w) {
-				const auto px = srcRow[k];
-				sumA += qAlpha(px);
-				sumR += qRed(px);
-				sumG += qGreen(px);
-				sumB += qBlue(px);
-			}
-		}
-		for (int x = 0; x < w; ++x) {
-			dstRow[x] = qRgba(
-				std::clamp(sumR / diameter, 0, 255),
-				std::clamp(sumG / diameter, 0, 255),
-				std::clamp(sumB / diameter, 0, 255),
-				std::clamp(sumA / diameter, 0, 255));
-			const int outIdx = x - radius;
-			const int inIdx = x + radius + 1;
-			if (outIdx >= 0 && outIdx < w) {
-				const auto px = srcRow[outIdx];
-				sumA -= qAlpha(px);
-				sumR -= qRed(px);
-				sumG -= qGreen(px);
-				sumB -= qBlue(px);
-			}
-			if (inIdx >= 0 && inIdx < w) {
-				const auto px = srcRow[inIdx];
-				sumA += qAlpha(px);
-				sumR += qRed(px);
-				sumG += qGreen(px);
-				sumB += qBlue(px);
-			}
-		}
-	}
-}
-
-void BoxBlurVertical(
-		const QImage &src,
-		QImage &dst,
-		int radius) {
-	const int w = src.width();
-	const int h = src.height();
-	const int diameter = 2 * radius + 1;
-	const int stride = src.bytesPerLine() / int(sizeof(QRgb));
-	const int dstStride = dst.bytesPerLine() / int(sizeof(QRgb));
-	const auto *srcBits = reinterpret_cast<const QRgb*>(src.constBits());
-	auto *dstBits = reinterpret_cast<QRgb*>(dst.bits());
-
-	for (int x = 0; x < w; ++x) {
-		int sumA = 0;
-		int sumR = 0;
-		int sumG = 0;
-		int sumB = 0;
-		for (int k = -radius; k <= radius; ++k) {
-			if (k >= 0 && k < h) {
-				const auto px = srcBits[k * stride + x];
-				sumA += qAlpha(px);
-				sumR += qRed(px);
-				sumG += qGreen(px);
-				sumB += qBlue(px);
-			}
-		}
-		for (int y = 0; y < h; ++y) {
-			dstBits[y * dstStride + x] = qRgba(
-				std::clamp(sumR / diameter, 0, 255),
-				std::clamp(sumG / diameter, 0, 255),
-				std::clamp(sumB / diameter, 0, 255),
-				std::clamp(sumA / diameter, 0, 255));
-			const int outIdx = y - radius;
-			const int inIdx = y + radius + 1;
-			if (outIdx >= 0 && outIdx < h) {
-				const auto px = srcBits[outIdx * stride + x];
-				sumA -= qAlpha(px);
-				sumR -= qRed(px);
-				sumG -= qGreen(px);
-				sumB -= qBlue(px);
-			}
-			if (inIdx >= 0 && inIdx < h) {
-				const auto px = srcBits[inIdx * stride + x];
-				sumA += qAlpha(px);
-				sumR += qRed(px);
-				sumG += qGreen(px);
-				sumB += qBlue(px);
-			}
-		}
-	}
-}
-
 [[nodiscard]] QImage BuildTextGlowStrip(
 		const QString &text,
 		const QFont &font,
@@ -362,13 +226,7 @@ void BoxBlurVertical(
 		p.setPen(opaqueGlow);
 		p.drawText(QPointF(pad, pad + fm.ascent()), text);
 	}
-	auto tmp = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-	for (int pass = 0; pass < passes; ++pass) {
-		tmp.fill(Qt::transparent);
-		BoxBlurHorizontal(strip, tmp, radius);
-		strip.fill(Qt::transparent);
-		BoxBlurVertical(tmp, strip, radius);
-	}
+	(void)BoxBlurRgbaInPlace(strip, radius, passes);
 	return strip;
 }
 
@@ -820,213 +678,18 @@ void DrawAuthorName(
 		const PreparedEntry &entry,
 		const QPointF &topLeft,
 		double phase) {
-	const auto fm = QFontMetricsF(quote.authorFont);
-	const auto baseline = QPointF(topLeft.x(), topLeft.y() + fm.ascent());
-	const auto &effect = quote.nameEffect;
-	const auto &style = quote.style;
-	const bool needsShadow = quote.hasBgImage
-		|| (style.id == QStringLiteral("gay"));
-	const bool darkBubble = !quote.bgIsBright
-		|| (style.id == QStringLiteral("gay"));
-
-	p.setFont(quote.authorFont);
-	switch (effect.mode) {
-	case NickEffectMode::Solid: {
-		const auto c = effect.solidColor.isValid()
-			? effect.solidColor
-			: style.nameColor;
-		if (needsShadow) {
-			p.setPen(darkBubble ? QColor(0, 0, 0, 180) : QColor(255, 255, 255, 160));
-			p.drawText(baseline + QPointF(0.0, 1.2), entry.authorText);
-		}
-		p.setPen(c);
-		p.drawText(baseline, entry.authorText);
-		break;
-	}
-	case NickEffectMode::RgbGlow: {
-		const auto intensity = std::clamp(effect.glowIntensity, 0.2, 2.0);
-		auto glow = QColor();
-		auto effIntensity = intensity;
-		if (effect.rgbCycle) {
-			glow = QColor::fromHsvF(float(WrapUnit(phase)), 0.92f, 1.0f);
-		} else {
-			glow = effect.glowColor.isValid()
-				? effect.glowColor
-				: QColor(255, 36, 76);
-			const auto pulse = 0.55 + 0.45 * std::sin(kTwoPi * phase);
-			effIntensity = std::clamp(intensity * pulse, 0.15, 2.0);
-		}
-		const auto core = darkBubble
-			? BlendRgb(glow, QColor(255, 255, 255), 0.55)
-			: BlendRgb(glow, QColor(20, 22, 28), 0.15);
-		const int radius = std::clamp(int(std::lround(2.4 * intensity)), 2, 6);
-		DrawGlowAuthor(
-			p,
-			entry.authorText,
-			quote.authorFont,
-			topLeft,
-			entry.authorWidth,
-			glow,
-			core,
-			effIntensity,
-			0.45 * effIntensity + 0.18,
-			radius,
-			2,
-			false,
-			core,
-			phase);
-		break;
-	}
-	case NickEffectMode::Multicolor: {
-		const auto &colors = effect.multiColors;
-		if (colors.empty()) {
-			p.setPen(style.nameColor);
-			p.drawText(baseline, entry.authorText);
-			break;
-		}
-		switch (effect.multiPattern) {
-		case MultiPattern::Wave:
-			DrawWaveText(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				baseline,
-				entry.authorWidth,
-				colors,
-				phase,
-				needsShadow && darkBubble);
-			break;
-		case MultiPattern::Gradient:
-			DrawSlidingMultiGradientText(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				baseline,
-				entry.authorWidth,
-				colors,
-				phase,
-				needsShadow && darkBubble);
-			break;
-		case MultiPattern::Pulse: {
-			const auto c = SamplePaletteLoop(colors, phase);
-			if (needsShadow && darkBubble) {
-				p.setPen(QColor(0, 0, 0, 175));
-				p.drawText(baseline + QPointF(0.0, 1.2), entry.authorText);
-			}
-			p.setPen(c);
-			p.drawText(baseline, entry.authorText);
-			break;
-		}
-		}
-		break;
-	}
-	case NickEffectMode::Theme:
-	default: {
-		if (style.id == QStringLiteral("gay")) {
-			static const auto kBrightRainbow = std::vector<QColor>{
-				QColor(0xFF, 0x6B, 0x6B),
-				QColor(0xFF, 0xB8, 0x4D),
-				QColor(0xFF, 0xF0, 0x66),
-				QColor(0x6B, 0xEB, 0x8F),
-				QColor(0x6B, 0xC5, 0xFF),
-				QColor(0xD4, 0x85, 0xFF),
-			};
-			DrawWaveText(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				baseline,
-				entry.authorWidth,
-				kBrightRainbow,
-				phase,
-				true);
-		} else if (style.id == QStringLiteral("neon")) {
-			DrawGlowAuthor(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				topLeft,
-				entry.authorWidth,
-				QColor(0x00, 0xEB, 0xFF),
-				QColor(0x74, 0xF4, 0xFF),
-				1.0,
-				0.55 + 0.2 * std::sin(kTwoPi * phase),
-				3,
-				2,
-				true,
-				QColor(0xEC, 0xFF, 0xFF),
-				phase);
-		} else if (style.id == QStringLiteral("fire")) {
-			DrawGlowAuthor(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				topLeft,
-				entry.authorWidth,
-				QColor(0xFF, 0x54, 0x12),
-				QColor(0xFF, 0x8C, 0x3B),
-				1.05,
-				0.55 + 0.2 * std::sin(kTwoPi * phase),
-				3,
-				2,
-				true,
-				QColor(0xFF, 0xE6, 0x99),
-				phase);
-		} else if (style.id == QStringLiteral("gold")) {
-			DrawGlowAuthor(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				topLeft,
-				entry.authorWidth,
-				QColor(0xD9, 0x9B, 0x1E),
-				QColor(0xF5, 0xCA, 0x4E),
-				0.95,
-				0.5 + 0.18 * std::sin(kTwoPi * phase),
-				3,
-				2,
-				true,
-				QColor(0xFF, 0xFA, 0xDF),
-				phase);
-		} else if (style.id == QStringLiteral("xenon")) {
-			DrawGlowAuthor(
-				p,
-				entry.authorText,
-				quote.authorFont,
-				topLeft,
-				entry.authorWidth,
-				QColor(0xC8, 0x1E, 0x3A),
-				QColor(0xFF, 0x3B, 0x5C),
-				0.85,
-				0.62,
-				3,
-				2,
-				false,
-				QColor(0xFF, 0x3B, 0x5C),
-				0.0);
-		} else {
-			if (needsShadow) {
-				p.setPen(darkBubble
-					? QColor(0, 0, 0, 175)
-					: QColor(255, 255, 255, 160));
-				p.drawText(baseline + QPointF(0.0, 1.2), entry.authorText);
-			}
-			p.setPen(style.nameColor);
-			p.drawText(baseline, entry.authorText);
-		}
-		break;
-	}
-	}
-
-	if (entry.showPrideBadge) {
-		const auto badgeY = topLeft.y() + (entry.authorHeight - kPrideBadgeHeight) * 0.5;
-		const auto badgeRect = QRectF(
-			topLeft.x() + entry.authorWidth + kPrideBadgeGap,
-			badgeY,
-			kPrideBadgeWidth,
-			kPrideBadgeHeight);
-		DrawPrideBadge(p, badgeRect);
-	}
+	PaintStyledNickText(
+		p,
+		entry.authorText,
+		quote.authorFont,
+		topLeft,
+		entry.authorWidth,
+		quote.style,
+		quote.nameEffect,
+		quote.hasBgImage,
+		quote.bgIsBright,
+		phase,
+		entry.showPrideBadge);
 }
 
 void DrawBubbleBackground(
@@ -1035,110 +698,14 @@ void DrawBubbleBackground(
 		const PreparedEntry &entry,
 		const QPainterPath &bubblePath,
 		double phase) {
-	const auto &style = quote.style;
-	const auto &rect = entry.bubbleRect;
-	const bool isGay = (style.id == QStringLiteral("gay"));
-
-	p.save();
-	p.setClipPath(bubblePath);
-	if (!entry.bubbleBgScaled.isNull()) {
-		p.drawImage(rect.topLeft(), entry.bubbleBgScaled);
-		const auto isDarkText = (style.textColor.lightness() < 128);
-		if (isDarkText) {
-			const auto scrimAlpha = (quote.bgLuminance < 95.0) ? 165 : 120;
-			p.fillRect(rect, QColor(248, 250, 253, scrimAlpha));
-		} else {
-			const auto scrimAlpha = (quote.bgLuminance > 170.0) ? 115 : 85;
-			p.fillRect(rect, QColor(8, 8, 12, scrimAlpha));
-		}
-	} else if (isGay) {
-		const auto shift = std::sin(kTwoPi * phase) * 0.14;
-		QLinearGradient bg(
-			rect.left(),
-			rect.top() + rect.height() * shift,
-			rect.right(),
-			rect.bottom() - rect.height() * shift);
-		for (size_t i = 0; i < kPrideColors.size(); ++i) {
-			bg.setColorAt(
-				double(i) / double(kPrideColors.size() - 1),
-				kPrideColors[i]);
-		}
-		p.fillRect(rect, bg);
-		p.fillRect(rect, QColor(10, 8, 16, 92));
-	} else if (style.bgColor == style.bgColorEnd) {
-		p.fillRect(rect, style.bgColor);
-	} else {
-		QLinearGradient bg(rect.topLeft(), rect.bottomRight());
-		bg.setColorAt(0.0, style.bgColor);
-		bg.setColorAt(1.0, style.bgColorEnd);
-		p.fillRect(rect, bg);
-	}
-
-	if (entry.bubbleBgScaled.isNull()) {
-		if (style.id == QStringLiteral("xenon")) {
-			QRadialGradient edge(
-				QPointF(rect.left() + rect.width() * 0.18, rect.top()),
-				rect.width() * 0.75);
-			edge.setColorAt(0.0, QColor(0xC8, 0x1E, 0x3A, 38));
-			edge.setColorAt(1.0, QColor(0xC8, 0x1E, 0x3A, 0));
-			p.fillRect(rect, edge);
-		} else if (style.animatedTheme && !isGay) {
-			const auto angle = kTwoPi * phase;
-			const auto pulse = 0.5 + 0.5 * std::sin(angle);
-			const auto sweepCenter = QPointF(
-				rect.center().x() + rect.width() * 0.32 * std::cos(angle),
-				rect.center().y() + rect.height() * 0.25 * std::sin(angle));
-			QRadialGradient glow(
-				sweepCenter,
-				std::max(rect.width(), rect.height()) * 0.65);
-			auto c = style.borderColor;
-			c.setAlpha(int(std::lround(18 + 20 * pulse)));
-			glow.setColorAt(0.0, c);
-			c.setAlpha(0);
-			glow.setColorAt(1.0, c);
-			p.fillRect(rect, glow);
-		}
-	}
-	p.restore();
-
-	// Outer border glow + crisp 1.5px border
-	if (style.id == QStringLiteral("xenon")) {
-		p.save();
-		p.setPen(QPen(QColor(0xC8, 0x1E, 0x3A, 55), 4.5));
-		p.setBrush(Qt::NoBrush);
-		p.drawPath(bubblePath);
-		p.restore();
-	} else if (style.animatedTheme && !isGay) {
-		const auto pulse = 0.5 + 0.5 * std::sin(kTwoPi * phase);
-		auto glowPenColor = style.borderColor;
-		glowPenColor.setAlpha(int(std::lround(45 + 55 * pulse)));
-		p.save();
-		p.setPen(QPen(glowPenColor, 4.5));
-		p.setBrush(Qt::NoBrush);
-		p.drawPath(bubblePath);
-		p.restore();
-	}
-
-	p.save();
-	if (isGay) {
-		QLinearGradient borderGrad(rect.topLeft(), rect.bottomRight());
-		borderGrad.setColorAt(0.0, QColor(255, 255, 255, 210));
-		borderGrad.setColorAt(0.5, QColor(255, 235, 160, 215));
-		borderGrad.setColorAt(1.0, QColor(255, 255, 255, 210));
-		p.setPen(QPen(QBrush(borderGrad), kBorderWidth));
-	} else if (style.animatedTheme) {
-		const auto pulse = 0.5 + 0.5 * std::sin(kTwoPi * phase);
-		const auto borderC = BlendRgb(
-			style.borderColor,
-			QColor(255, 255, 255),
-			0.22 * pulse);
-		p.setPen(QPen(borderC, kBorderWidth));
-	} else {
-		p.setPen(QPen(style.borderColor, kBorderWidth));
-	}
-	p.setBrush(Qt::NoBrush);
-	p.drawPath(bubblePath);
-	p.restore();
+	PaintStyledBubbleBox(
+		p,
+		entry.bubbleRect,
+		bubblePath,
+		quote.style,
+		entry.bubbleBgScaled,
+		quote.bgLuminance,
+		phase);
 }
 
 void DrawAvatar(
@@ -1568,19 +1135,388 @@ void RenderFrameTo(
 
 } // namespace
 
-bool IsQuoteAnimated(const QuoteSpec &spec) {
-	const auto style = ResolveStyle(spec.styleId);
+QuoteStyle ResolveQuoteStyle(const QString &styleId) {
+	if (const auto found = FindStyle(styleId)) {
+		return *found;
+	}
+	if (const auto def = FindStyle(QStringLiteral("default"))) {
+		return *def;
+	}
+	return QuoteStyle{
+		.id = QStringLiteral("default"),
+		.name = QStringLiteral("Стандарт"),
+	};
+}
+
+double MeasureStyleLuminance(
+		const QuoteStyle &style,
+		const QImage &bgImage) {
+	if (!bgImage.isNull()) {
+		return MeasureImageLuminance(bgImage);
+	}
+	return 0.2126 * style.bgColor.red()
+		+ 0.7152 * style.bgColor.green()
+		+ 0.0722 * style.bgColor.blue();
+}
+
+bool IsStyleOrEffectAnimated(
+		const QString &styleId,
+		const NickEffect &nameEffect) {
+	const auto style = ResolveQuoteStyle(styleId);
 	if (style.animatedTheme) {
 		return true;
 	}
-	if (spec.nameEffect.mode == NickEffectMode::RgbGlow) {
+	if (nameEffect.mode == NickEffectMode::RgbGlow) {
 		return true;
 	}
-	if (spec.nameEffect.mode == NickEffectMode::Multicolor
-		&& spec.nameEffect.multiColors.size() >= 2) {
+	if (nameEffect.mode == NickEffectMode::Multicolor
+		&& nameEffect.multiColors.size() >= 2) {
 		return true;
 	}
 	return false;
+}
+
+void PaintStyledBubbleBox(
+		QPainter &p,
+		const QRectF &rect,
+		const QPainterPath &bubblePath,
+		const QuoteStyle &style,
+		const QImage &bgImage,
+		double bgLuminance,
+		double phase) {
+	const bool isGay = (style.id == QStringLiteral("gay"));
+	const auto targetSz = rect.size().toSize();
+	const auto scaledBg = (!bgImage.isNull() && !targetSz.isEmpty())
+		? ((bgImage.size() == targetSz)
+			? bgImage
+			: PrepareCenteredBubbleBg(bgImage, targetSz))
+		: QImage();
+
+	p.save();
+	p.setClipPath(bubblePath);
+	if (!scaledBg.isNull()) {
+		p.drawImage(rect.topLeft(), scaledBg);
+		const auto isDarkText = (style.textColor.lightness() < 128);
+		if (isDarkText) {
+			const auto scrimAlpha = (bgLuminance < 95.0) ? 165 : 120;
+			p.fillRect(rect, QColor(248, 250, 253, scrimAlpha));
+		} else {
+			const auto scrimAlpha = (bgLuminance > 170.0) ? 115 : 85;
+			p.fillRect(rect, QColor(8, 8, 12, scrimAlpha));
+		}
+	} else if (isGay) {
+		const auto shift = std::sin(kTwoPi * phase) * 0.14;
+		QLinearGradient bg(
+			rect.left(),
+			rect.top() + rect.height() * shift,
+			rect.right(),
+			rect.bottom() - rect.height() * shift);
+		for (size_t i = 0; i < kPrideColors.size(); ++i) {
+			bg.setColorAt(
+				double(i) / double(kPrideColors.size() - 1),
+				kPrideColors[i]);
+		}
+		p.fillRect(rect, bg);
+		p.fillRect(rect, QColor(10, 8, 16, 92));
+	} else if (style.bgColor == style.bgColorEnd) {
+		p.fillRect(rect, style.bgColor);
+	} else {
+		QLinearGradient bg(rect.topLeft(), rect.bottomRight());
+		bg.setColorAt(0.0, style.bgColor);
+		bg.setColorAt(1.0, style.bgColorEnd);
+		p.fillRect(rect, bg);
+	}
+
+	if (scaledBg.isNull()) {
+		if (style.id == QStringLiteral("xenon")) {
+			QRadialGradient edge(
+				QPointF(rect.left() + rect.width() * 0.18, rect.top()),
+				rect.width() * 0.75);
+			edge.setColorAt(0.0, QColor(0xC8, 0x1E, 0x3A, 38));
+			edge.setColorAt(1.0, QColor(0xC8, 0x1E, 0x3A, 0));
+			p.fillRect(rect, edge);
+		} else if (style.animatedTheme && !isGay) {
+			const auto angle = kTwoPi * phase;
+			const auto pulse = 0.5 + 0.5 * std::sin(angle);
+			const auto sweepCenter = QPointF(
+				rect.center().x() + rect.width() * 0.32 * std::cos(angle),
+				rect.center().y() + rect.height() * 0.25 * std::sin(angle));
+			QRadialGradient glow(
+				sweepCenter,
+				std::max(rect.width(), rect.height()) * 0.65);
+			auto c = style.borderColor;
+			c.setAlpha(int(std::lround(18 + 20 * pulse)));
+			glow.setColorAt(0.0, c);
+			c.setAlpha(0);
+			glow.setColorAt(1.0, c);
+			p.fillRect(rect, glow);
+		}
+	}
+	p.restore();
+
+	if (style.id == QStringLiteral("xenon")) {
+		p.save();
+		p.setPen(QPen(QColor(0xC8, 0x1E, 0x3A, 55), 4.5));
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(bubblePath);
+		p.restore();
+	} else if (style.animatedTheme && !isGay) {
+		const auto pulse = 0.5 + 0.5 * std::sin(kTwoPi * phase);
+		auto glowPenColor = style.borderColor;
+		glowPenColor.setAlpha(int(std::lround(45 + 55 * pulse)));
+		p.save();
+		p.setPen(QPen(glowPenColor, 4.5));
+		p.setBrush(Qt::NoBrush);
+		p.drawPath(bubblePath);
+		p.restore();
+	}
+
+	p.save();
+	if (isGay) {
+		QLinearGradient borderGrad(rect.topLeft(), rect.bottomRight());
+		borderGrad.setColorAt(0.0, QColor(255, 255, 255, 210));
+		borderGrad.setColorAt(0.5, QColor(255, 235, 160, 215));
+		borderGrad.setColorAt(1.0, QColor(255, 255, 255, 210));
+		p.setPen(QPen(QBrush(borderGrad), kBorderWidth));
+	} else if (style.animatedTheme) {
+		const auto pulse = 0.5 + 0.5 * std::sin(kTwoPi * phase);
+		const auto borderC = BlendRgb(
+			style.borderColor,
+			QColor(255, 255, 255),
+			0.22 * pulse);
+		p.setPen(QPen(borderC, kBorderWidth));
+	} else {
+		p.setPen(QPen(style.borderColor, kBorderWidth));
+	}
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(bubblePath);
+	p.restore();
+}
+
+void PaintStyledNickText(
+		QPainter &p,
+		const QString &text,
+		const QFont &font,
+		const QPointF &topLeft,
+		double maxWidth,
+		const QuoteStyle &style,
+		const NickEffect &effect,
+		bool hasBgImage,
+		bool bgIsBright,
+		double phase,
+		bool drawPrideBadge) {
+	if (text.isEmpty()) {
+		return;
+	}
+	const auto fm = QFontMetricsF(font);
+	const auto elided = fm.elidedText(text, Qt::ElideRight, std::max(12.0, maxWidth));
+	const auto textWidth = fm.horizontalAdvance(elided);
+	const auto baseline = QPointF(topLeft.x(), topLeft.y() + fm.ascent());
+	const bool needsShadow = hasBgImage || (style.id == QStringLiteral("gay"));
+	const bool darkBubble = !bgIsBright || (style.id == QStringLiteral("gay"));
+
+	p.setFont(font);
+	switch (effect.mode) {
+	case NickEffectMode::Solid: {
+		const auto c = effect.solidColor.isValid()
+			? effect.solidColor
+			: style.nameColor;
+		if (needsShadow) {
+			p.setPen(darkBubble ? QColor(0, 0, 0, 180) : QColor(255, 255, 255, 160));
+			p.drawText(baseline + QPointF(0.0, 1.2), elided);
+		}
+		p.setPen(c);
+		p.drawText(baseline, elided);
+		break;
+	}
+	case NickEffectMode::RgbGlow: {
+		const auto intensity = std::clamp(effect.glowIntensity, 0.2, 2.0);
+		auto glow = QColor();
+		auto effIntensity = intensity;
+		if (effect.rgbCycle) {
+			glow = QColor::fromHsvF(float(WrapUnit(phase)), 0.92f, 1.0f);
+		} else {
+			glow = effect.glowColor.isValid()
+				? effect.glowColor
+				: QColor(255, 36, 76);
+			const auto pulse = 0.55 + 0.45 * std::sin(kTwoPi * phase);
+			effIntensity = std::clamp(intensity * pulse, 0.15, 2.0);
+		}
+		const auto core = darkBubble
+			? BlendRgb(glow, QColor(255, 255, 255), 0.55)
+			: BlendRgb(glow, QColor(20, 22, 28), 0.15);
+		const int radius = std::clamp(int(std::lround(2.4 * intensity)), 2, 6);
+		DrawGlowAuthor(
+			p,
+			elided,
+			font,
+			topLeft,
+			textWidth,
+			glow,
+			core,
+			effIntensity,
+			0.45 * effIntensity + 0.18,
+			radius,
+			2,
+			false,
+			core,
+			phase);
+		break;
+	}
+	case NickEffectMode::Multicolor: {
+		const auto &colors = effect.multiColors;
+		if (colors.empty()) {
+			p.setPen(style.nameColor);
+			p.drawText(baseline, elided);
+			break;
+		}
+		switch (effect.multiPattern) {
+		case MultiPattern::Wave:
+			DrawWaveText(
+				p,
+				elided,
+				font,
+				baseline,
+				textWidth,
+				colors,
+				phase,
+				needsShadow && darkBubble);
+			break;
+		case MultiPattern::Gradient:
+			DrawSlidingMultiGradientText(
+				p,
+				elided,
+				font,
+				baseline,
+				textWidth,
+				colors,
+				phase,
+				needsShadow && darkBubble);
+			break;
+		case MultiPattern::Pulse: {
+			const auto c = SamplePaletteLoop(colors, phase);
+			if (needsShadow && darkBubble) {
+				p.setPen(QColor(0, 0, 0, 175));
+				p.drawText(baseline + QPointF(0.0, 1.2), elided);
+			}
+			p.setPen(c);
+			p.drawText(baseline, elided);
+			break;
+		}
+		}
+		break;
+	}
+	case NickEffectMode::Theme:
+	default: {
+		if (style.id == QStringLiteral("gay")) {
+			static const auto kBrightRainbow = std::vector<QColor>{
+				QColor(0xFF, 0x6B, 0x6B),
+				QColor(0xFF, 0xB8, 0x4D),
+				QColor(0xFF, 0xF0, 0x66),
+				QColor(0x6B, 0xEB, 0x8F),
+				QColor(0x6B, 0xC5, 0xFF),
+				QColor(0xD4, 0x85, 0xFF),
+			};
+			DrawWaveText(
+				p,
+				elided,
+				font,
+				baseline,
+				textWidth,
+				kBrightRainbow,
+				phase,
+				true);
+		} else if (style.id == QStringLiteral("neon")) {
+			DrawGlowAuthor(
+				p,
+				elided,
+				font,
+				topLeft,
+				textWidth,
+				QColor(0x00, 0xEB, 0xFF),
+				QColor(0x74, 0xF4, 0xFF),
+				1.0,
+				0.55 + 0.2 * std::sin(kTwoPi * phase),
+				3,
+				2,
+				true,
+				QColor(0xEC, 0xFF, 0xFF),
+				phase);
+		} else if (style.id == QStringLiteral("fire")) {
+			DrawGlowAuthor(
+				p,
+				elided,
+				font,
+				topLeft,
+				textWidth,
+				QColor(0xFF, 0x54, 0x12),
+				QColor(0xFF, 0x8C, 0x3B),
+				1.05,
+				0.55 + 0.2 * std::sin(kTwoPi * phase),
+				3,
+				2,
+				true,
+				QColor(0xFF, 0xE6, 0x99),
+				phase);
+		} else if (style.id == QStringLiteral("gold")) {
+			DrawGlowAuthor(
+				p,
+				elided,
+				font,
+				topLeft,
+				textWidth,
+				QColor(0xD9, 0x9B, 0x1E),
+				QColor(0xF5, 0xCA, 0x4E),
+				0.95,
+				0.5 + 0.18 * std::sin(kTwoPi * phase),
+				3,
+				2,
+				true,
+				QColor(0xFF, 0xFA, 0xDF),
+				phase);
+		} else if (style.id == QStringLiteral("xenon")) {
+			DrawGlowAuthor(
+				p,
+				elided,
+				font,
+				topLeft,
+				textWidth,
+				QColor(0xC8, 0x1E, 0x3A),
+				QColor(0xFF, 0x3B, 0x5C),
+				0.85,
+				0.62,
+				3,
+				2,
+				false,
+				QColor(0xFF, 0x3B, 0x5C),
+				0.0);
+		} else {
+			if (needsShadow) {
+				p.setPen(darkBubble
+					? QColor(0, 0, 0, 175)
+					: QColor(255, 255, 255, 160));
+				p.drawText(baseline + QPointF(0.0, 1.2), elided);
+			}
+			p.setPen(style.nameColor);
+			p.drawText(baseline, elided);
+		}
+		break;
+	}
+	}
+
+	if (drawPrideBadge) {
+		const auto badgeY = topLeft.y() + (fm.height() - kPrideBadgeHeight) * 0.5;
+		const auto badgeRect = QRectF(
+			topLeft.x() + textWidth + kPrideBadgeGap,
+			badgeY,
+			kPrideBadgeWidth,
+			kPrideBadgeHeight);
+		DrawPrideBadge(p, badgeRect);
+	}
+}
+
+bool IsQuoteAnimated(const QuoteSpec &spec) {
+	return IsStyleOrEffectAnimated(spec.styleId, spec.nameEffect);
 }
 
 RenderedQuote BuildPreviewFrames(const QuoteSpec &spec, int maxFrames) {

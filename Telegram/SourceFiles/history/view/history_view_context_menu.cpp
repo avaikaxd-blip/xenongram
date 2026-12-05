@@ -117,6 +117,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_session_controller.h"
+#include "dialogs/dialogs_key.h"
 #include "xenongram/xenongram_quote_box.h"
 
 #include "styles/style_chat.h"
@@ -1400,16 +1401,16 @@ void AddCreateQuoteAction(
 		&& !IsAnchoredEphemeral(request.item)) {
 		ids.push_back(request.item->fullId());
 	}
-	if (ids.empty()) {
-		return;
-	}
 	const auto controller = list->controller();
-	menu->addAction(
-		QString::fromUtf8("Создать квоту"),
-		crl::guard(controller, [=, ids = std::move(ids)]() mutable {
-			Xenongram::ShowQuoteBox(controller, std::move(ids));
-		}),
-		&st::menuIconStickers);
+	const auto peer = request.item
+		? request.item->history()->peer.get()
+		: controller->activeChatCurrent().peer();
+	Xenongram::FillChatContextMenuActions(
+		menu,
+		controller,
+		peer,
+		std::move(ids),
+		request.item);
 }
 
 void AddMessageActions(

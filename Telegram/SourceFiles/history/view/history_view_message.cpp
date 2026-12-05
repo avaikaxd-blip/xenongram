@@ -64,9 +64,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "mainwidget.h"
 #include "settings/sections/settings_premium.h"
 #include "ui/text/text_options.h"
+#include "ui/chat/chat_style_radius.h"
 #include "ui/painter.h"
 #include "ui/unread_badge.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_fake_store.h"
+#include "xenongram/xenongram_quote_renderer.h"
+
+#include <QtGui/QPainterPath>
+#include <cmath>
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -95,6 +101,52 @@ constexpr auto kFullLineAppearFinalDuration = crl::time(120);
 constexpr auto kLineHeightAppearDuration = crl::time(100);
 constexpr auto kLineHeightAppearFinalDuration = crl::time(60);
 constexpr auto kMinWidthAppearDuration = crl::time(160);
+
+[[nodiscard]] double XenonAnimPhase(crl::time now) {
+	constexpr auto kPeriodMs = 2200;
+	const auto m = (now >= 0) ? (now % kPeriodMs) : 0;
+	return double(m) / double(kPeriodMs);
+}
+
+[[nodiscard]] QPainterPath BuildXenonBubblePath(
+		const QRectF &rect,
+		const Ui::BubbleRounding &rounding) {
+	const auto cornerRadius = [](Ui::BubbleCornerRounding corner) -> double {
+		switch (corner) {
+		case Ui::BubbleCornerRounding::None: return 2.0;
+		case Ui::BubbleCornerRounding::Tail: return double(Ui::BubbleRadiusSmall());
+		case Ui::BubbleCornerRounding::Small: return double(Ui::BubbleRadiusSmall());
+		case Ui::BubbleCornerRounding::Large: return double(Ui::BubbleRadiusLarge());
+		}
+		return double(Ui::BubbleRadiusLarge());
+	};
+	const auto maxR = std::min(rect.width(), rect.height()) * 0.5;
+	const double rTL = std::min(cornerRadius(rounding.topLeft), maxR);
+	const double rTR = std::min(cornerRadius(rounding.topRight), maxR);
+	const double rBR = std::min(cornerRadius(rounding.bottomRight), maxR);
+	const double rBL = std::min(cornerRadius(rounding.bottomLeft), maxR);
+
+	QPainterPath path;
+	path.moveTo(rect.left() + rTL, rect.top());
+	path.lineTo(rect.right() - rTR, rect.top());
+	if (rTR > 0.0) {
+		path.quadTo(rect.right(), rect.top(), rect.right(), rect.top() + rTR);
+	}
+	path.lineTo(rect.right(), rect.bottom() - rBR);
+	if (rBR > 0.0) {
+		path.quadTo(rect.right(), rect.bottom(), rect.right() - rBR, rect.bottom());
+	}
+	path.lineTo(rect.left() + rBL, rect.bottom());
+	if (rBL > 0.0) {
+		path.quadTo(rect.left(), rect.bottom(), rect.left(), rect.bottom() - rBL);
+	}
+	path.lineTo(rect.left(), rect.top() + rTL);
+	if (rTL > 0.0) {
+		path.quadTo(rect.left(), rect.top(), rect.left() + rTL, rect.top());
+	}
+	path.closeSubpath();
+	return path;
+}
 
 [[nodiscard]] DocumentId FromNameVerificationId(PeerData *from) {
 	const auto details = from ? from->botVerifyDetails() : nullptr;
@@ -1990,56 +2042,95 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		if (from && (_fromNameVersion < from->nameVersion())) {
 			fromNameUpdated(g.width());
 		}
-		const auto simple = Ui::SimpleBubble{
-			.st = context.st,
-			.geometry = g,
-			.pattern = context.bubblesPattern,
-			.patternViewport = context.viewport,
-			.outerWidth = width(),
-			.selected = context.selected(),
-			.outbg = context.outbg,
-			.rounding = countBubbleRounding(messageRounding),
-		};
-		const auto rich = const_cast<Message*>(this)->richpage();
-		auto richPageGaps = std::vector<Ui::BubbleSelectionInterval>();
-		if (rich && rich->hasUnsupportedBlocks) {
-			auto richTrect = QRect();
-			if (prepareRichPageTextRect(richTrect)) {
-				const auto origin = richPageRect(richTrect).topLeft();
-				const auto rects = rich->article.unsupportedNoticeRects();
-				richPageGaps.reserve(rects.size());
-				for (const auto &notice : rects) {
-					const auto mapped = notice.translated(origin);
-					richPageGaps.push_back({
-						mapped.y(),
-						mapped.height(),
-					});
+		const auto xenFake = Xenongram::FindFakeEntry(item);
+		const auto useCustomFakeBubble = (xenFake != nullptr)
+			&& xenFake->meta.useCustomBubble;
+		auto customFakeContext = context;
+		if (useCustomFakeBubble) {
+			customFakeContext.st = Xenongram::ContrastChatStyle(
+				xenFake->bgIsBright);
+		}
+		const auto &drawCtx = useCustomFakeBubble
+			? customFakeContext
+			: context;
+		const auto drawStm = drawCtx.messageStyle();
+		if (useCustomFakeBubble) {
+			p.setTextPalette(drawStm->textPalette);
+		}
+		const auto rounding = countBubbleRounding(messageRounding);
+		if (useCustomFakeBubble) {
+			const auto bubblePath = BuildXenonBubblePath(QRectF(g), rounding);
+			const auto phase = xenFake->animated
+				? XenonAnimPhase(context.now)
+				: 0.0;
+			Xenongram::PaintStyledBubbleBox(
+				p,
+				QRectF(g),
+				bubblePath,
+				xenFake->resolvedStyle,
+				xenFake->bgImage,
+				xenFake->bgLuminance,
+				phase);
+			if (context.selected()) {
+				p.save();
+				p.fillPath(bubblePath, context.st->msgSelectOverlay());
+				p.restore();
+			}
+			if (xenFake->animated) {
+				Xenongram::TouchFakeAnimation(item);
+			}
+		} else {
+			const auto simple = Ui::SimpleBubble{
+				.st = context.st,
+				.geometry = g,
+				.pattern = context.bubblesPattern,
+				.patternViewport = context.viewport,
+				.outerWidth = width(),
+				.selected = context.selected(),
+				.outbg = context.outbg,
+				.rounding = rounding,
+			};
+			const auto rich = const_cast<Message*>(this)->richpage();
+			auto richPageGaps = std::vector<Ui::BubbleSelectionInterval>();
+			if (rich && rich->hasUnsupportedBlocks) {
+				auto richTrect = QRect();
+				if (prepareRichPageTextRect(richTrect)) {
+					const auto origin = richPageRect(richTrect).topLeft();
+					const auto rects = rich->article.unsupportedNoticeRects();
+					richPageGaps.reserve(rects.size());
+					for (const auto &notice : rects) {
+						const auto mapped = notice.translated(origin);
+						richPageGaps.push_back({
+							mapped.y(),
+							mapped.height(),
+						});
+					}
 				}
 			}
-		}
-		if (!richPageGaps.empty()) {
-			if (!rich->tornEdges) {
-				rich->tornEdges = std::make_unique<Ui::TornEdgeCache>();
+			if (!richPageGaps.empty()) {
+				if (!rich->tornEdges) {
+					rich->tornEdges = std::make_unique<Ui::TornEdgeCache>();
+				}
+				Ui::ValidateTornEdges(*rich->tornEdges, g.width());
+				Ui::PaintBubble(
+					p,
+					Ui::BubbleWithGaps{
+						.simple = simple,
+						.gaps = richPageGaps,
+						.torn = rich->tornEdges.get(),
+					});
+			} else {
+				Ui::PaintBubble(
+					p,
+					Ui::ComplexBubble{
+						.simple = simple,
+						.selection = mediaSelectionIntervals,
+					});
 			}
-			Ui::ValidateTornEdges(*rich->tornEdges, g.width());
-			Ui::PaintBubble(
-				p,
-				Ui::BubbleWithGaps{
-					.simple = simple,
-					.gaps = richPageGaps,
-					.torn = rich->tornEdges.get(),
-				});
-		} else {
-			Ui::PaintBubble(
-				p,
-				Ui::ComplexBubble{
-					.simple = simple,
-					.selection = mediaSelectionIntervals,
-				});
 		}
 
 		auto inner = g;
-		paintCommentsButton(p, inner, context);
+		paintCommentsButton(p, inner, drawCtx);
 
 		auto trect = inner.marginsRemoved(st::msgPadding);
 
@@ -2057,10 +2148,10 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			trect.setHeight(trect.height() - reactionsHeight);
 			const auto reactionsPosition = QPoint(trect.left(), trect.top() + trect.height() + reactionsTop);
 			p.translate(reactionsPosition);
-			prepareCustomEmojiPaint(p, context, *_reactions);
-			_reactions->paint(p, context, g.width(), context.clip.translated(-reactionsPosition));
-			if (context.reactionInfo) {
-				context.reactionInfo->position = reactionsPosition;
+			prepareCustomEmojiPaint(p, drawCtx, *_reactions);
+			_reactions->paint(p, drawCtx, g.width(), drawCtx.clip.translated(-reactionsPosition));
+			if (drawCtx.reactionInfo) {
+				drawCtx.reactionInfo->position = reactionsPosition;
 			}
 			p.translate(-reactionsPosition);
 		}
@@ -2076,7 +2167,7 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 				_viewButton->countRect(belowInfo
 					? inner
 					: inner - heightMargins),
-				context);
+				drawCtx);
 			if (belowInfo) {
 				inner.setHeight(inner.height() - _viewButton->height());
 			}
@@ -2094,13 +2185,13 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		if (mediaOnTop) {
 			trect.setY(trect.y() - st::msgPadding.top());
 		} else {
-			paintFromName(p, trect, context);
-			paintEphemeralBadge(p, trect, context);
-			paintTopicButton(p, trect, context);
-			paintForwardedInfo(p, trect, context);
-			paintViaBotIdInfo(p, trect, context);
-			paintReplyInfo(p, trect, context);
-			paintSummaryHeaderInfo(p, trect, context);
+			paintFromName(p, trect, drawCtx);
+			paintEphemeralBadge(p, trect, drawCtx);
+			paintTopicButton(p, trect, drawCtx);
+			paintForwardedInfo(p, trect, drawCtx);
+			paintViaBotIdInfo(p, trect, drawCtx);
+			paintReplyInfo(p, trect, drawCtx);
+			paintSummaryHeaderInfo(p, trect, drawCtx);
 		}
 		if (entry) {
 			trect.setHeight(trect.height() - entry->height());
@@ -2112,34 +2203,34 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			trect.setHeight(trect.height()
 				- (_bottomInfo.height() - st::msgDateFont->height));
 		}
-		auto textSelection = context.selection;
-		auto highlightRange = context.highlight.range;
+		auto textSelection = drawCtx.selection;
+		auto highlightRange = drawCtx.highlight.range;
 		const auto mediaHeight = mediaDisplayed ? media->height() : 0;
 		const auto paintMedia = [&](int top) {
 			if (!mediaDisplayed) {
 				return;
 			}
 			const auto mediaSelection = _invertMedia
-				? context.selection
-				: skipTextSelection(context.selection);
-			const auto maybeMediaHighlight = context.highlightPathCache
-				&& context.highlightPathCache->isEmpty();
+				? drawCtx.selection
+				: skipTextSelection(drawCtx.selection);
+			const auto maybeMediaHighlight = drawCtx.highlightPathCache
+				&& drawCtx.highlightPathCache->isEmpty();
 			auto mediaPosition = QPoint(inner.left(), top);
 			_lastMediaPosition = mediaPosition;
 			p.translate(mediaPosition);
-			media->draw(p, context.translated(
+			media->draw(p, drawCtx.translated(
 				-mediaPosition
 			).withSelection(mediaSelection));
-			if (context.reactionInfo && !displayInfo && !_reactions) {
+			if (drawCtx.reactionInfo && !displayInfo && !_reactions) {
 				const auto add = QPoint(0, mediaHeight);
-				context.reactionInfo->position = mediaPosition + add;
-				if (context.reactionInfo->effectPaint) {
-					context.reactionInfo->effectOffset -= add;
+				drawCtx.reactionInfo->position = mediaPosition + add;
+				if (drawCtx.reactionInfo->effectPaint) {
+					drawCtx.reactionInfo->effectOffset -= add;
 				}
 			}
 			if (maybeMediaHighlight
-				&& !context.highlightPathCache->isEmpty()) {
-				context.highlightPathCache->translate(mediaPosition);
+				&& !drawCtx.highlightPathCache->isEmpty()) {
+				drawCtx.highlightPathCache->translate(mediaPosition);
 			}
 			p.translate(-mediaPosition);
 		};
@@ -2154,17 +2245,17 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			textSelection = media->skipSelection(textSelection);
 			highlightRange = media->skipSelection(highlightRange);
 		}
-		const auto drawText = context.skipDrawingParts
+		const auto drawText = drawCtx.skipDrawingParts
 			!= PaintContext::SkipDrawingParts::Content;
 		const auto drawOnlyText = drawText
-			&& (context.skipDrawingParts
+			&& (drawCtx.skipDrawingParts
 				!= PaintContext::SkipDrawingParts::None);
 		if (drawOnlyText) {
 			p.save();
 			p.setClipping(false);
 		}
 		if (drawText) {
-			auto copy = context;
+			auto copy = drawCtx;
 			copy.selection = textSelection;
 			copy.highlight.range = highlightRange;
 			paintText(p, trect, copy);
@@ -2174,11 +2265,11 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		}
 		if (mediaDisplayed && !_invertMedia) {
 			paintMedia(trect.y() + trect.height() - mediaHeight);
-			if (context.reactionInfo && !displayInfo && !_reactions) {
-				context.reactionInfo->position
+			if (drawCtx.reactionInfo && !displayInfo && !_reactions) {
+				drawCtx.reactionInfo->position
 					= QPoint(inner.left(), trect.y() + trect.height());
-				if (context.reactionInfo->effectPaint) {
-					context.reactionInfo->effectOffset -= QPoint(0, mediaHeight);
+				if (drawCtx.reactionInfo->effectPaint) {
+					drawCtx.reactionInfo->effectOffset -= QPoint(0, mediaHeight);
 				}
 			}
 		}
@@ -2186,8 +2277,8 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			auto checkLeft = inner.left();
 			auto checkTop = trect.y() + trect.height() + st::mediaInBubbleSkip;
 			p.translate(checkLeft, checkTop);
-			auto checkContext = context.translated(checkLeft, -checkTop);
-			checkContext.selection = skipTextSelection(context.selection);
+			auto checkContext = drawCtx.translated(checkLeft, -checkTop);
+			checkContext.selection = skipTextSelection(drawCtx.selection);
 			if (mediaDisplayed) {
 				checkContext.selection = media->skipSelection(
 					checkContext.selection);
@@ -2199,8 +2290,8 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			auto entryLeft = inner.left();
 			auto entryTop = trect.y() + trect.height();
 			p.translate(entryLeft, entryTop);
-			auto entryContext = context.translated(-entryLeft, -entryTop);
-			entryContext.selection = skipTextSelection(context.selection);
+			auto entryContext = drawCtx.translated(-entryLeft, -entryTop);
+			entryContext.selection = skipTextSelection(drawCtx.selection);
 			if (mediaDisplayed) {
 				entryContext.selection = media->skipSelection(
 					entryContext.selection);
@@ -2209,30 +2300,30 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			p.translate(-entryLeft, -entryTop);
 		}
 		if (displayInfo) {
-			const auto bottomSelected = context.selected()
+			const auto bottomSelected = drawCtx.selected()
 				|| (!mediaSelectionIntervals.empty()
 					&& (mediaSelectionIntervals.back().top
 						+ mediaSelectionIntervals.back().height
 						>= inner.y() + inner.height()));
 			drawInfo(
 				p,
-				context.withSelection(
+				drawCtx.withSelection(
 					bottomSelected ? FullSelection : TextSelection()),
 				inner.left() + inner.width(),
 				inner.top() + inner.height(),
 				2 * inner.left() + inner.width(),
 				InfoDisplayType::Default);
-			if (context.reactionInfo && !_reactions) {
+			if (drawCtx.reactionInfo && !_reactions) {
 				const auto add = QPoint(0, inner.top() + inner.height());
-				context.reactionInfo->position = add;
-				if (context.reactionInfo->effectPaint) {
-					context.reactionInfo->effectOffset -= add;
+				drawCtx.reactionInfo->position = add;
+				if (drawCtx.reactionInfo->effectPaint) {
+					drawCtx.reactionInfo->effectOffset -= add;
 				}
 			}
 			if (_comments) {
 				const auto o = p.opacity();
 				p.setOpacity(0.3);
-				p.fillRect(g.left(), g.top() + g.height() - st::historyCommentsButtonHeight - st::lineWidth, g.width(), st::lineWidth, stm->msgDateFg);
+				p.fillRect(g.left(), g.top() + g.height() - st::historyCommentsButtonHeight - st::lineWidth, g.width(), st::lineWidth, drawStm->msgDateFg);
 				p.setOpacity(o);
 			}
 		}
@@ -2669,11 +2760,54 @@ void Message::paintFromName(
 		trect.topLeft(),
 		nameFg,
 		context.now);
-	nameText->draw(p, {
-		.position = { availableLeft, trect.top() },
-		.availableWidth = nameAvailableWidth,
-		.elisionLines = 1,
-	});
+	const auto xenFake = Xenongram::FindFakeEntry(item);
+	const auto customNickRender = (xenFake != nullptr)
+		&& (xenFake->meta.nameEffect.mode != Xenongram::NickEffectMode::Theme
+			|| xenFake->meta.useCustomBubble
+			|| !xenFake->meta.authorName.trimmed().isEmpty());
+	if (customNickRender) {
+		const auto authorStr = !xenFake->meta.authorName.trimmed().isEmpty()
+			? xenFake->meta.authorName.trimmed()
+			: from
+			? from->name()
+			: info->name;
+		auto nickStyle = xenFake->meta.useCustomBubble
+			? xenFake->resolvedStyle
+			: Xenongram::QuoteStyle();
+		if (!xenFake->meta.useCustomBubble) {
+			nickStyle.nameColor = nameFg;
+			nickStyle.animatedTheme = false;
+			nickStyle.id = QStringLiteral("default");
+		}
+		const auto phase = xenFake->animated
+			? XenonAnimPhase(context.now)
+			: 0.0;
+		const auto isGay = xenFake->meta.useCustomBubble
+			&& (nickStyle.id == QStringLiteral("gay"));
+		Xenongram::PaintStyledNickText(
+			p,
+			authorStr,
+			st::msgNameFont->f,
+			QPointF(availableLeft, trect.top()),
+			double(nameAvailableWidth),
+			nickStyle,
+			xenFake->meta.nameEffect,
+			xenFake->meta.useCustomBubble && !xenFake->bgImage.isNull(),
+			xenFake->meta.useCustomBubble
+				? xenFake->bgIsBright
+				: (context.st->dark() ? false : true),
+			phase,
+			isGay);
+		if (xenFake->animated) {
+			Xenongram::TouchFakeAnimation(item);
+		}
+	} else {
+		nameText->draw(p, {
+			.position = { availableLeft, trect.top() },
+			.availableWidth = nameAvailableWidth,
+			.elisionLines = 1,
+		});
+	}
 	const auto skipWidth = nameWidth
 		+ (_fromNameStatus
 			? (st::dialogsPremiumIcon.icon.width()
@@ -3969,6 +4103,14 @@ bool Message::hasFromPhoto() const {
 		}
 		if (item->isGuestChatBotMessage()) {
 			return true;
+		}
+		if (const auto xenFake = Xenongram::FindFakeEntry(item)) {
+			if (xenFake->meta.hideAvatar) {
+				return false;
+			}
+			if (xenFake->meta.hasCustomAvatar && !hasOutLayout()) {
+				return true;
+			}
 		}
 		return !item->out() && !item->history()->peer->isUser();
 	} break;
@@ -5835,6 +5977,11 @@ bool Message::hasFromName() const {
 	case Context::ScheduledTopic: {
 		const auto item = data();
 		const auto peer = item->history()->peer;
+		if (const auto xenFake = Xenongram::FindFakeEntry(item)) {
+			if (xenFake->meta.showSenderNameInPm && !hasOutLayout()) {
+				return true;
+			}
+		}
 		if (hasOutLayout() && !item->from()->isChannel()) {
 			if (peer->isSelf()) {
 				if (const auto forwarded = item->Get<HistoryMessageForwarded>()) {

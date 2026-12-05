@@ -508,6 +508,7 @@ EmojiListWidget::EmojiListWidget(
 	std::make_unique<LocalStickersManager>(&session()))
 , _customRecentFactory(std::move(descriptor.customRecentFactory))
 , _freeEffects(std::move(descriptor.freeEffects))
+, _coalesceRepaintTimer([=] { update(); })
 , _customTextColor(std::move(descriptor.customTextColor))
 , _overBg(st::emojiPanRadius, st().overBg)
 , _markedBg(st::emojiPanRadius, st().markedBg)
@@ -1522,6 +1523,17 @@ void EmojiListWidget::repaintCustom(uint64 setId) {
 	if (_repaintsScheduled.contains(setId)) {
 		return;
 	}
+	const auto now = crl::now();
+	const auto sinceLast = now - _lastPaintAt;
+	if (_lastPaintAt > 0 && sinceLast < 42) {
+		_repaintsScheduled.emplace(setId);
+		const auto waitMs = std::max<crl::time>(1, 42 - sinceLast);
+		if (!_coalesceRepaintTimer.isActive()
+			|| _coalesceRepaintTimer.remainingTime() > waitMs) {
+			_coalesceRepaintTimer.callOnce(waitMs);
+		}
+		return;
+	}
 	auto scheduled = false;
 	if (_searchMode) {
 		if (setId == SearchEmojiSectionSetId()) {
@@ -2174,6 +2186,8 @@ void EmojiListWidget::paintEvent(QPaintEvent *e) {
 	const auto clip = e ? e->rect() : rect();
 
 	_repaintsScheduled.clear();
+	_coalesceRepaintTimer.cancel();
+	_lastPaintAt = crl::now();
 	if (_grabbingChosen) {
 		p.setCompositionMode(QPainter::CompositionMode_Source);
 		p.fillRect(clip, Qt::transparent);
@@ -2366,7 +2380,7 @@ void EmojiListWidget::paintSearchShortcutIcon(
 		const auto document = set.list.front().document;
 		set.shortcutIcon = document->owner().customEmojiManager().create(
 			document,
-			[=] { update(); },
+			[=] { repaintCustom(SearchEmojiSectionSetId()); },
 			SizeTag::Isolated);
 	}
 	const auto scale = rect.width() / float64(native);

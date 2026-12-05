@@ -43,8 +43,8 @@ namespace InlineBots {
 namespace Layout {
 namespace {
 
-constexpr auto kMinRepaintDelay = crl::time(33);
-constexpr auto kMinAfterScrollDelay = crl::time(33);
+constexpr auto kMinRepaintDelay = crl::time(48);
+constexpr auto kMinAfterScrollDelay = crl::time(110);
 
 } // namespace
 

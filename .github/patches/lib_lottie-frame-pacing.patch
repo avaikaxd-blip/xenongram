@@ -1,0 +1,19 @@
+diff --git a/lottie/lottie_multi_player.cpp b/lottie/lottie_multi_player.cpp
+index 809bef0..deb3aa8 100644
+--- a/lottie/lottie_multi_player.cpp
++++ b/lottie/lottie_multi_player.cpp
+@@ -311,9 +311,12 @@ void MultiPlayer::checkNextFrameRender() {
+ 	Expects(_nextFrameTime != kTimeUnknown);
+ 
+ 	const auto now = crl::now();
+-	if (now < _nextFrameTime) {
++	const auto pacedTime = (_active.size() >= 6 && _lastSyncTime != kTimeUnknown)
++		? std::max(_nextFrameTime, _lastSyncTime + crl::time(42))
++		: _nextFrameTime;
++	if (now < pacedTime) {
+ 		if (!_timer.isActive()) {
+-			_timer.callOnce(_nextFrameTime - now);
++			_timer.callOnce(pacedTime - now);
+ 		}
+ 	} else {
+ 		_timer.cancel();

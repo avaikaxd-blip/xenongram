@@ -323,6 +323,8 @@ bool FFMpegReaderImplementation::start(Mode mode, crl::time &positionMs) {
 		return false;
 	}
 	_codecContext->pkt_timebase = _fmtContext->streams[_streamId]->time_base;
+	// Avoid spawning multi-thread decoder pools for every dense GIF/WebM preview.
+	_codecContext->thread_count = 1;
 	av_opt_set_int(_codecContext, "refcounted_frames", 1, 0);
 
 	const auto codec = FFmpeg::FindDecoder(_codecContext);

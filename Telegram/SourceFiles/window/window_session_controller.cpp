@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_filters_menu.h"
 #include "window/window_separate_id.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 //#include "history/view/reactions/history_view_reactions_button.h"
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_invite.h"
@@ -1786,6 +1787,7 @@ SessionController::SessionController(
 		}
 	}, _lifetime);
 	if (_isPrimary) {
+		Xenongram::InitRamGovernor(session, this);
 		crl::on_main(base::make_weak(this), [=] {
 			Theme::CheckChatThemeWallPaper(this);
 		});

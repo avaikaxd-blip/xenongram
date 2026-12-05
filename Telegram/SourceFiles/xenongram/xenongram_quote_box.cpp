@@ -31,23 +31,31 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
+#include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_fake_batch_panel.h"
+#include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_paint_box.h"
 #include "xenongram/xenongram_quote_renderer.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_styles.h"
 #include "xenongram/xenongram_types.h"
 
 #include "styles/style_layers.h"
+#include "styles/style_menu_icons.h"
 #include "styles/style_widgets.h"
 
 #include <crl/crl_async.h>
 #include <crl/crl_on_main.h>
 
 #include <QtCore/QBuffer>
+#include <QtCore/QDate>
+#include <QtCore/QDateTime>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSignalBlocker>
+#include <QtCore/QTime>
 #include <QtCore/QTimer>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainter>
@@ -56,6 +64,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QColorDialog>
+#include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
@@ -68,6 +77,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QRadioButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
+#include <QtWidgets/QSpinBox>
+#include <QtWidgets/QStackedWidget>
 #include <QtWidgets/QStyle>
 #include <QtWidgets/QVBoxLayout>
 
@@ -882,6 +893,56 @@ QSlider#XenonSlider::handle:horizontal {
 	margin: -5px 0;
 	border-radius: 8px;
 }
+QPushButton#XenonTabBtn {
+	background-color: #121217;
+	color: #9494A3;
+	border: 1px solid #262630;
+	border-radius: 8px;
+	padding: 8px 12px;
+	font-size: 12px;
+	font-weight: 600;
+}
+QPushButton#XenonTabBtn:hover {
+	background-color: #1A1A22;
+	color: #E8E8EE;
+}
+QPushButton#XenonTabBtn:checked {
+	background-color: #C81E3A;
+	border-color: #E12748;
+	color: #FFFFFF;
+}
+QComboBox#XenonCombo, QSpinBox#XenonSpin {
+	background-color: #0E0E13;
+	color: #F4F4F6;
+	border: 1px solid #262630;
+	border-radius: 7px;
+	padding: 4px 8px;
+	font-size: 12px;
+	min-height: 22px;
+}
+QComboBox#XenonCombo:focus, QSpinBox#XenonSpin:focus {
+	border-color: #C81E3A;
+}
+QComboBox#XenonCombo::drop-down {
+	border: none;
+	width: 20px;
+}
+QComboBox#XenonCombo QAbstractItemView {
+	background-color: #121217;
+	color: #F4F4F6;
+	border: 1px solid #3A3A4A;
+	selection-background-color: rgba(200, 30, 58, 0.35);
+	selection-color: #FFFFFF;
+	outline: none;
+}
+QSpinBox#XenonSpin::up-button, QSpinBox#XenonSpin::down-button {
+	background-color: #18181F;
+	border-left: 1px solid #262630;
+	width: 14px;
+}
+QSpinBox#XenonSpin::up-button:hover, QSpinBox#XenonSpin::down-button:hover {
+	background-color: #24242F;
+}
 )");
 }
 
@@ -901,10 +962,25 @@ void UpdateColorButtonSwatch(not_null<QPushButton*> button, const QColor &color,
 
 class QuoteBox final : public Ui::BoxContent {
 public:
+	enum class StudioMode {
+		QuoteSticker,
+		LocalFake,
+	};
+
 	QuoteBox(
 		QWidget *parent,
 		not_null<Window::SessionController*> controller,
 		std::vector<FullMsgId> itemIds);
+
+	QuoteBox(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller,
+		StudioMode mode,
+		not_null<PeerData*> peer,
+		std::vector<FullMsgId> itemIds,
+		FullMsgId editingFakeId = {});
+
+	~QuoteBox() override;
 
 	void setInnerFocus() override;
 
@@ -931,17 +1007,22 @@ private:
 	};
 
 	void loadInitialItems(const std::vector<FullMsgId> &itemIds);
+	void initializeFakeSeed();
 	[[nodiscard]] std::optional<SourceEntry> buildSourceEntry(not_null<HistoryItem*> item) const;
 	[[nodiscard]] HistoryItem *findNextHistoryItem(FullMsgId afterId) const;
 	void setupUi();
+	void buildFakeTabHeader(not_null<QVBoxLayout*> outerLayout);
 	void buildLeftColumn(not_null<QHBoxLayout*> rootLayout);
 	void buildRightColumn(not_null<QHBoxLayout*> rootLayout);
+	void buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout);
 	void buildStyleSection(not_null<QVBoxLayout*> parentLayout);
 	void buildNickEffectSection(not_null<QVBoxLayout*> parentLayout);
 	void buildAvatarSection(not_null<QVBoxLayout*> parentLayout);
 	void buildFakeSection(not_null<QVBoxLayout*> parentLayout);
 	void subscribeSessionUpdates();
 
+	void setActiveFakePanel(int index);
+	void updateSendButtonState();
 	void reloadStyleButtons();
 	void updateOneOffBadge();
 	void updateNickEffectVisibility();
@@ -962,9 +1043,14 @@ private:
 	void addNextMessage();
 	void removeChainedMessage(int index);
 	void sendQuote();
+	void submitLocalFakeSingle();
+	void submitLocalFakeBatch();
 
 	const not_null<Window::SessionController*> _controller;
 	const base::weak_ptr<Main::Session> _sessionWeak;
+	const StudioMode _studioMode = StudioMode::QuoteSticker;
+	PeerData *_targetPeer = nullptr;
+	FullMsgId _editingFakeId;
 	XenonBoxStyles _styles;
 
 	History *_history = nullptr;
@@ -982,16 +1068,38 @@ private:
 	PeerId _fakePeerId = 0;
 	QColor _fakeFallbackColor = kXenonCrimson;
 	QImage _fakePeerAvatar;
+	QString _seedAuthorName;
+	QString _seedText;
+	QString _seedReplyAuthor;
+	QString _seedReplyText;
+	bool _seedHasReply = false;
 	bool _requestedLastParticipants = false;
 	bool _requestedAdmins = false;
 	base::flat_map<PeerId, QIcon> _peerAvatarCache;
 
+	bool _localUseCustomBubble = true;
+	bool _localOutgoing = false;
+	bool _localMarkRead = true;
+	bool _localEdited = false;
+	bool _localShowSenderNameInPm = false;
+	bool _localCustomTime = false;
+	int _localHour = 12;
+	int _localMinute = 0;
+	qint64 _editingOriginalDate = 0;
+	qint64 _editingOriginalReplyMsgId = 0;
+
 	RenderedQuote _previewQuote;
 	int _frameIndex = 0;
 	bool _sending = false;
+	int _activeFakePanel = 0;
 
 	QTimer _animTimer;
 	QTimer _rebuildTimer;
+
+	QPushButton *_tabPanel1Btn = nullptr;
+	QPushButton *_tabPanel2Btn = nullptr;
+	QStackedWidget *_modeStack = nullptr;
+	FakeBatchPanel *_fakeBatchPanel = nullptr;
 
 	PreviewCanvas *_previewCanvas = nullptr;
 	QLabel *_sizeBadge = nullptr;
@@ -1030,6 +1138,17 @@ private:
 
 	AvatarCircleWidget *_avatarCircle = nullptr;
 
+	QCheckBox *_localCustomBubbleCheck = nullptr;
+	QLabel *_localBubbleHint = nullptr;
+	QPushButton *_dirIncomingBtn = nullptr;
+	QPushButton *_dirOutgoingBtn = nullptr;
+	QCheckBox *_localReadCheck = nullptr;
+	QCheckBox *_localEditedCheck = nullptr;
+	QCheckBox *_localShowNameInPmCheck = nullptr;
+	QCheckBox *_localCustomTimeCheck = nullptr;
+	QSpinBox *_localHourSpin = nullptr;
+	QSpinBox *_localMinuteSpin = nullptr;
+
 	QPushButton *_fakeToggleBtn = nullptr;
 	QWidget *_fakeBody = nullptr;
 	QLineEdit *_peerSearchEdit = nullptr;
@@ -1041,6 +1160,7 @@ private:
 	QLineEdit *_fakeReplyAuthorEdit = nullptr;
 	QLineEdit *_fakeReplyTextEdit = nullptr;
 
+	rpl::variable<QString> _sendButtonText;
 	QPointer<Ui::Checkbox> _replyOriginalCheck;
 	QPointer<Ui::RoundButton> _sendButton;
 	QPointer<Ui::RoundButton> _cancelButton;
@@ -1053,10 +1173,54 @@ QuoteBox::QuoteBox(
 : Ui::BoxContent()
 , _controller(controller)
 , _sessionWeak(&controller->session())
+, _studioMode(StudioMode::QuoteSticker)
 , _animTimer(this)
-, _rebuildTimer(this) {
+, _rebuildTimer(this)
+, _sendButtonText(QStringLiteral("Отправить квоту")) {
 	Q_UNUSED(parent);
 	loadInitialItems(itemIds);
+}
+
+QuoteBox::QuoteBox(
+	QWidget *parent,
+	not_null<Window::SessionController*> controller,
+	StudioMode mode,
+	not_null<PeerData*> peer,
+	std::vector<FullMsgId> itemIds,
+	FullMsgId editingFakeId)
+: Ui::BoxContent()
+, _controller(controller)
+, _sessionWeak(&controller->session())
+, _studioMode(mode)
+, _targetPeer(peer)
+, _editingFakeId(editingFakeId)
+, _animTimer(this)
+, _rebuildTimer(this)
+, _sendButtonText(mode == StudioMode::LocalFake
+	? (editingFakeId
+		? QStringLiteral("Сохранить изменения")
+		: QStringLiteral("Создать локальное смс"))
+	: QStringLiteral("Отправить квоту")) {
+	Q_UNUSED(parent);
+	_history = controller->session().data().history(peer).get();
+	if (!editingFakeId && !itemIds.empty()) {
+		loadInitialItems(itemIds);
+	}
+	if (_studioMode == StudioMode::LocalFake || _sourceEntries.empty()) {
+		initializeFakeSeed();
+	}
+}
+
+QuoteBox::~QuoteBox() {
+	_animTimer.stop();
+	_rebuildTimer.stop();
+	_previewQuote.previewFrames.clear();
+	_oneOffBackground = QImage();
+	_customAvatar = QImage();
+	_fakePeerAvatar = QImage();
+	_sourceEntries.clear();
+	_peerAvatarCache.clear();
+	ScheduleMemoryTrim(true);
 }
 
 void QuoteBox::setInnerFocus() {
@@ -1077,11 +1241,111 @@ void QuoteBox::loadInitialItems(const std::vector<FullMsgId> &itemIds) {
 			if (auto entry = buildSourceEntry(item)) {
 				if (!_history) {
 					_history = item->history();
+				}
+				if (!_primaryItemId) {
 					_primaryItemId = item->fullId();
 				}
 				_sourceEntries.push_back(std::move(*entry));
 			}
 		}
+	}
+}
+
+void QuoteBox::initializeFakeSeed() {
+	_fakeMode = true;
+	_fakeInitialized = true;
+
+	const auto nowTime = QDateTime::currentDateTime().time();
+	_localHour = nowTime.hour();
+	_localMinute = nowTime.minute();
+
+	const auto session = _sessionWeak.get();
+	if (!session) {
+		return;
+	}
+
+	if (_editingFakeId) {
+		if (const auto item = session->data().message(_editingFakeId)) {
+			if (const auto entry = FindFakeEntry(item)) {
+				const auto &m = entry->meta;
+				_localUseCustomBubble = m.useCustomBubble;
+				if (!m.styleId.isEmpty()) {
+					_styleId = m.styleId;
+				}
+				_oneOffBackground = m.oneOffBackground;
+				_nameEffect = m.nameEffect;
+				if (m.hideAvatar) {
+					_avatarMode = AvatarMode::None;
+				} else if (m.hasCustomAvatar && !m.customAvatar.isNull()) {
+					_avatarMode = AvatarMode::Custom;
+					_customAvatar = m.customAvatar;
+				} else {
+					_avatarMode = AvatarMode::Original;
+				}
+				_localOutgoing = m.outgoing;
+				_localShowSenderNameInPm = m.showSenderNameInPm;
+				_localMarkRead = m.markRead;
+				_localEdited = m.edited;
+				_fakePeerId = PeerId(m.authorPeerId);
+				_seedAuthorName = m.authorName;
+				_fakeFallbackColor = m.fallbackColor.isValid()
+					? m.fallbackColor
+					: kXenonCrimson;
+				_seedText = m.text;
+				_seedReplyAuthor = m.replyAuthor;
+				_seedReplyText = m.replyText;
+				_seedHasReply = !m.replyAuthor.isEmpty() || !m.replyText.isEmpty();
+				_editingOriginalDate = m.date;
+				_editingOriginalReplyMsgId = m.replyToMsgId;
+				if (m.date > 0) {
+					const auto dt = QDateTime::fromSecsSinceEpoch(m.date);
+					_localHour = dt.time().hour();
+					_localMinute = dt.time().minute();
+				}
+				if (_fakePeerId) {
+					if (const auto p = session->data().peerLoaded(_fakePeerId)) {
+						_fakePeerAvatar = RenderPeerAvatar(p, kAvatarRenderSize);
+					}
+				}
+				return;
+			}
+		}
+	}
+
+	if (!_sourceEntries.empty()) {
+		const auto &first = _sourceEntries.front();
+		_fakePeerId = first.peerId;
+		_fakeFallbackColor = first.fallbackColor;
+		_fakePeerAvatar = first.renderedAvatar;
+		_seedAuthorName = first.authorName;
+		if (_studioMode == StudioMode::QuoteSticker) {
+			_seedText = first.text;
+			_seedReplyAuthor = first.replyAuthor;
+			_seedReplyText = first.replyText;
+			_seedHasReply = !first.replyAuthor.isEmpty() || !first.replyText.isEmpty();
+		} else {
+			_localOutgoing = (_fakePeerId == session->userPeerId());
+		}
+		return;
+	}
+
+	PeerData *seedPeer = _targetPeer
+		? _targetPeer
+		: (_history ? _history->peer.get() : nullptr);
+	if (seedPeer && (seedPeer->isChat() || seedPeer->isMegagroup())) {
+		seedPeer = session->user();
+	}
+	if (seedPeer) {
+		_fakePeerId = seedPeer->id;
+		_fakeFallbackColor = ColorFromPeer(seedPeer, nullptr);
+		_fakePeerAvatar = RenderPeerAvatar(seedPeer, kAvatarRenderSize);
+		_seedAuthorName = seedPeer->name();
+		_localOutgoing = (seedPeer->id == session->userPeerId());
+	} else {
+		_seedAuthorName = QStringLiteral("Пользователь");
+	}
+	if (_studioMode == StudioMode::QuoteSticker) {
+		_seedText = QStringLiteral("Текст квоты");
 	}
 }
 
@@ -1198,7 +1462,13 @@ HistoryItem *QuoteBox::findNextHistoryItem(FullMsgId afterId) const {
 void QuoteBox::prepare() {
 	setStyle(_styles.box);
 	setNoContentMargin(true);
-	setTitle(QStringLiteral("Xenongram · Quote Studio"));
+	if (_studioMode == StudioMode::LocalFake) {
+		setTitle(_editingFakeId
+			? QStringLiteral("Xenongram · Редактировать фейк смс")
+			: QStringLiteral("Xenongram · Локальные фейк сообщения"));
+	} else {
+		setTitle(QStringLiteral("Xenongram · Quote Studio"));
+	}
 
 	auto closeBtn = object_ptr<XenonCloseButton>(this);
 	closeBtn->setClickedCallback([=] {
@@ -1207,7 +1477,7 @@ void QuoteBox::prepare() {
 	addTopButton(std::move(closeBtn));
 
 	const auto styles = LoadStyles();
-	if (!styles.empty()) {
+	if (!styles.empty() && !_editingFakeId) {
 		const auto hasXenon = std::any_of(
 			styles.begin(),
 			styles.end(),
@@ -1229,20 +1499,22 @@ void QuoteBox::prepare() {
 		rebuildPreviewNow();
 	});
 
-	auto replyCheck = object_ptr<Ui::Checkbox>(
-		this,
-		QStringLiteral("Ответить на исходное сообщение"),
-		false,
-		_styles.replyCheckbox,
-		_styles.replyCheck);
-	_replyOriginalCheck = replyCheck.data();
-	addLeftButton(std::move(replyCheck));
-	if (_replyOriginalCheck && !_primaryItemId) {
-		_replyOriginalCheck->setDisabled(true);
+	if (!_editingFakeId) {
+		auto replyCheck = object_ptr<Ui::Checkbox>(
+			this,
+			QStringLiteral("Ответить на исходное сообщение"),
+			false,
+			_styles.replyCheckbox,
+			_styles.replyCheck);
+		_replyOriginalCheck = replyCheck.data();
+		addLeftButton(std::move(replyCheck));
+		if (_replyOriginalCheck && !_primaryItemId) {
+			_replyOriginalCheck->setDisabled(true);
+		}
 	}
 
 	_sendButton = addButton(
-		rpl::single(QStringLiteral("Отправить квоту")),
+		_sendButtonText.value(),
 		[=] { sendQuote(); },
 		_styles.sendButton);
 	_cancelButton = addButton(
@@ -1255,6 +1527,10 @@ void QuoteBox::prepare() {
 	const auto boxHeight = std::clamp(winSize.height() - 150, 440, 560);
 	setDimensions(boxWidth, boxHeight, true);
 
+	if (_fakeMode) {
+		refreshPeerList();
+	}
+	updateSendButtonState();
 	updateOneOffBadge();
 	updateNickEffectVisibility();
 	rebuildMultiColorChips();
@@ -1275,12 +1551,117 @@ void QuoteBox::setupUi() {
 	setObjectName(QStringLiteral("XenonStudioRoot"));
 	setStyleSheet(StudioStyleSheet());
 
-	auto *rootLayout = new QHBoxLayout(this);
-	rootLayout->setContentsMargins(14, 12, 14, 12);
+	auto *outerLayout = new QVBoxLayout(this);
+	outerLayout->setContentsMargins(14, 10, 14, 12);
+	outerLayout->setSpacing(10);
+
+	if (_studioMode == StudioMode::LocalFake) {
+		buildFakeTabHeader(outerLayout);
+	}
+
+	_modeStack = new QStackedWidget(this);
+	auto *page0 = new QWidget(_modeStack);
+	auto *rootLayout = new QHBoxLayout(page0);
+	rootLayout->setContentsMargins(0, 0, 0, 0);
 	rootLayout->setSpacing(12);
 
 	buildLeftColumn(rootLayout);
 	buildRightColumn(rootLayout);
+	_modeStack->addWidget(page0);
+
+	if (_studioMode == StudioMode::LocalFake && _history) {
+		_fakeBatchPanel = new FakeBatchPanel(_modeStack, _controller, _history->peer);
+		_fakeBatchPanel->setCountChangedCallback([=] {
+			updateSendButtonState();
+		});
+		_fakeBatchPanel->setStatusCallback([=](const QString &msg) {
+			showToast(msg);
+		});
+		_modeStack->addWidget(_fakeBatchPanel);
+	}
+
+	outerLayout->addWidget(_modeStack, 1);
+}
+
+void QuoteBox::buildFakeTabHeader(not_null<QVBoxLayout*> outerLayout) {
+	auto *tabBar = new QFrame(this);
+	tabBar->setObjectName(QStringLiteral("XenonCard"));
+	auto *tabLayout = new QHBoxLayout(tabBar);
+	tabLayout->setContentsMargins(8, 6, 8, 6);
+	tabLayout->setSpacing(8);
+
+	_tabPanel1Btn = new QPushButton(
+		QStringLiteral("Как квота (одно стильное смс)"),
+		tabBar);
+	_tabPanel1Btn->setObjectName(QStringLiteral("XenonTabBtn"));
+	_tabPanel1Btn->setCheckable(true);
+	_tabPanel1Btn->setChecked(true);
+	_tabPanel1Btn->setCursor(Qt::PointingHandCursor);
+
+	_tabPanel2Btn = new QPushButton(
+		QStringLiteral("Несколько смс + шаблоны"),
+		tabBar);
+	_tabPanel2Btn->setObjectName(QStringLiteral("XenonTabBtn"));
+	_tabPanel2Btn->setCheckable(true);
+	_tabPanel2Btn->setChecked(false);
+	_tabPanel2Btn->setCursor(Qt::PointingHandCursor);
+	_tabPanel2Btn->setEnabled(!_editingFakeId);
+
+	auto *group = new QButtonGroup(tabBar);
+	group->setExclusive(true);
+	group->addButton(_tabPanel1Btn, 0);
+	group->addButton(_tabPanel2Btn, 1);
+
+	QObject::connect(_tabPanel1Btn, &QPushButton::clicked, this, [=] {
+		setActiveFakePanel(0);
+	});
+	QObject::connect(_tabPanel2Btn, &QPushButton::clicked, this, [=] {
+		setActiveFakePanel(1);
+	});
+
+	tabLayout->addWidget(_tabPanel1Btn, 1);
+	tabLayout->addWidget(_tabPanel2Btn, 1);
+	outerLayout->addWidget(tabBar);
+}
+
+void QuoteBox::setActiveFakePanel(int index) {
+	if (!_modeStack || _studioMode != StudioMode::LocalFake) {
+		return;
+	}
+	const int clamped = (_fakeBatchPanel && !_editingFakeId)
+		? std::clamp(index, 0, 1)
+		: 0;
+	_activeFakePanel = clamped;
+	_modeStack->setCurrentIndex(clamped);
+	if (_tabPanel1Btn) {
+		_tabPanel1Btn->setChecked(clamped == 0);
+	}
+	if (_tabPanel2Btn) {
+		_tabPanel2Btn->setChecked(clamped == 1);
+	}
+	if (clamped == 0 && _previewQuote.animated && _previewQuote.previewFrames.size() > 1) {
+		_animTimer.start();
+	} else if (clamped == 1) {
+		_animTimer.stop();
+	}
+	updateSendButtonState();
+}
+
+void QuoteBox::updateSendButtonState() {
+	if (_studioMode != StudioMode::LocalFake) {
+		_sendButtonText = QStringLiteral("Отправить квоту");
+		return;
+	}
+	if (_activeFakePanel == 1) {
+		const int count = _fakeBatchPanel ? _fakeBatchPanel->sendableMessageCount() : 0;
+		_sendButtonText = (count > 0)
+			? QStringLiteral("Создать сообщения (%1)").arg(count)
+			: QStringLiteral("Создать сообщения");
+		return;
+	}
+	_sendButtonText = _editingFakeId
+		? QStringLiteral("Сохранить изменения")
+		: QStringLiteral("Создать локальное смс");
 }
 
 void QuoteBox::buildLeftColumn(not_null<QHBoxLayout*> rootLayout) {
@@ -1350,14 +1731,169 @@ void QuoteBox::buildRightColumn(not_null<QHBoxLayout*> rootLayout) {
 	rightLayout->setContentsMargins(0, 0, 6, 0);
 	rightLayout->setSpacing(10);
 
-	buildStyleSection(rightLayout);
-	buildNickEffectSection(rightLayout);
-	buildAvatarSection(rightLayout);
-	buildFakeSection(rightLayout);
+	if (_studioMode == StudioMode::LocalFake) {
+		buildFakeSection(rightLayout);
+		buildLocalFakeSection(rightLayout);
+		buildStyleSection(rightLayout);
+		buildNickEffectSection(rightLayout);
+		buildAvatarSection(rightLayout);
+	} else {
+		buildStyleSection(rightLayout);
+		buildNickEffectSection(rightLayout);
+		buildAvatarSection(rightLayout);
+		buildFakeSection(rightLayout);
+	}
 	rightLayout->addStretch(1);
 
 	scrollArea->setWidget(scrollContent);
 	rootLayout->addWidget(scrollArea, 6);
+}
+
+void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
+	auto *card = new QFrame(this);
+	card->setObjectName(QStringLiteral("XenonCard"));
+	auto *layout = new QVBoxLayout(card);
+	layout->setContentsMargins(12, 10, 12, 12);
+	layout->setSpacing(8);
+
+	auto *header = new QLabel(QStringLiteral("ПАРАМЕТРЫ ЛОКАЛЬНОГО СМС"), card);
+	header->setObjectName(QStringLiteral("XenonSectionTitle"));
+	layout->addWidget(header);
+
+	auto *dirRow = new QHBoxLayout();
+	dirRow->setContentsMargins(0, 0, 0, 0);
+	dirRow->setSpacing(6);
+
+	_dirIncomingBtn = new QPushButton(QStringLiteral("Входящее (слева)"), card);
+	_dirIncomingBtn->setObjectName(QStringLiteral("XenonBtn"));
+	_dirIncomingBtn->setCheckable(true);
+	_dirIncomingBtn->setChecked(!_localOutgoing);
+	_dirIncomingBtn->setCursor(Qt::PointingHandCursor);
+
+	_dirOutgoingBtn = new QPushButton(QStringLiteral("Исходящее (от меня)"), card);
+	_dirOutgoingBtn->setObjectName(QStringLiteral("XenonBtn"));
+	_dirOutgoingBtn->setCheckable(true);
+	_dirOutgoingBtn->setChecked(_localOutgoing);
+	_dirOutgoingBtn->setCursor(Qt::PointingHandCursor);
+
+	auto *dirGroup = new QButtonGroup(card);
+	dirGroup->setExclusive(true);
+	dirGroup->addButton(_dirIncomingBtn, 0);
+	dirGroup->addButton(_dirOutgoingBtn, 1);
+
+	QObject::connect(_dirIncomingBtn, &QPushButton::clicked, this, [=] {
+		_localOutgoing = false;
+	});
+	QObject::connect(_dirOutgoingBtn, &QPushButton::clicked, this, [=] {
+		_localOutgoing = true;
+		if (const auto session = _sessionWeak.get()) {
+			const auto self = session->user();
+			if (_fakePeerId != self->id) {
+				applyPeerSelection(self->id);
+			}
+		}
+	});
+
+	dirRow->addWidget(_dirIncomingBtn, 1);
+	dirRow->addWidget(_dirOutgoingBtn, 1);
+	layout->addLayout(dirRow);
+
+	_localCustomBubbleCheck = new QCheckBox(
+		QStringLiteral("Стиль квоты на пузыре (фон / Paint / свечение ника)"),
+		card);
+	_localCustomBubbleCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localCustomBubbleCheck->setChecked(_localUseCustomBubble);
+	layout->addWidget(_localCustomBubbleCheck);
+
+	_localBubbleHint = new QLabel(
+		QStringLiteral("Выкл. — обычный пузырь Telegram без кастомного фона"),
+		card);
+	_localBubbleHint->setObjectName(QStringLiteral("XenonMuted"));
+	_localBubbleHint->setVisible(!_localUseCustomBubble);
+	layout->addWidget(_localBubbleHint);
+
+	QObject::connect(_localCustomBubbleCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localUseCustomBubble = checked;
+		if (_localBubbleHint) {
+			_localBubbleHint->setVisible(!checked);
+		}
+		rebuildPreviewNow();
+	});
+
+	auto *flagsRow = new QHBoxLayout();
+	flagsRow->setContentsMargins(0, 0, 0, 0);
+	flagsRow->setSpacing(12);
+
+	_localReadCheck = new QCheckBox(QStringLiteral("Прочитано ✓✓"), card);
+	_localReadCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localReadCheck->setChecked(_localMarkRead);
+	QObject::connect(_localReadCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localMarkRead = checked;
+	});
+	flagsRow->addWidget(_localReadCheck);
+
+	_localEditedCheck = new QCheckBox(QStringLiteral("Пометка «изм.»"), card);
+	_localEditedCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localEditedCheck->setChecked(_localEdited);
+	QObject::connect(_localEditedCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localEdited = checked;
+	});
+	flagsRow->addWidget(_localEditedCheck);
+
+	_localShowNameInPmCheck = new QCheckBox(QStringLiteral("Имя в ЛС"), card);
+	_localShowNameInPmCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localShowNameInPmCheck->setChecked(_localShowSenderNameInPm);
+	_localShowNameInPmCheck->setVisible(_history && _history->peer->isUser());
+	QObject::connect(_localShowNameInPmCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localShowSenderNameInPm = checked;
+	});
+	flagsRow->addWidget(_localShowNameInPmCheck);
+	flagsRow->addStretch(1);
+	layout->addLayout(flagsRow);
+
+	auto *timeRow = new QHBoxLayout();
+	timeRow->setContentsMargins(0, 0, 0, 0);
+	timeRow->setSpacing(6);
+
+	_localCustomTimeCheck = new QCheckBox(QStringLiteral("Своё время:"), card);
+	_localCustomTimeCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localCustomTimeCheck->setChecked(bool(_editingFakeId));
+	_localCustomTime = bool(_editingFakeId);
+	timeRow->addWidget(_localCustomTimeCheck);
+
+	_localHourSpin = new QSpinBox(card);
+	_localHourSpin->setObjectName(QStringLiteral("XenonSpin"));
+	_localHourSpin->setRange(0, 23);
+	_localHourSpin->setWrapping(true);
+	_localHourSpin->setValue(_localHour);
+	_localHourSpin->setEnabled(_localCustomTime);
+	timeRow->addWidget(_localHourSpin);
+
+	auto *colon = new QLabel(QStringLiteral(":"), card);
+	colon->setObjectName(QStringLiteral("XenonMuted"));
+	timeRow->addWidget(colon);
+
+	_localMinuteSpin = new QSpinBox(card);
+	_localMinuteSpin->setObjectName(QStringLiteral("XenonSpin"));
+	_localMinuteSpin->setRange(0, 59);
+	_localMinuteSpin->setWrapping(true);
+	_localMinuteSpin->setValue(_localMinute);
+	_localMinuteSpin->setEnabled(_localCustomTime);
+	timeRow->addWidget(_localMinuteSpin);
+	timeRow->addStretch(1);
+
+	QObject::connect(_localCustomTimeCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localCustomTime = checked;
+		if (_localHourSpin) {
+			_localHourSpin->setEnabled(checked);
+		}
+		if (_localMinuteSpin) {
+			_localMinuteSpin->setEnabled(checked);
+		}
+	});
+	layout->addLayout(timeRow);
+
+	parentLayout->addWidget(card);
 }
 
 void QuoteBox::buildStyleSection(not_null<QVBoxLayout*> parentLayout) {
@@ -1703,12 +2239,23 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	layout->setContentsMargins(12, 10, 12, 12);
 	layout->setSpacing(8);
 
-	_fakeToggleBtn = new QPushButton(QStringLiteral("Сделать сообщение фейковым"), card);
-	_fakeToggleBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
-	_fakeToggleBtn->setCheckable(true);
-	_fakeToggleBtn->setChecked(_fakeMode);
-	_fakeToggleBtn->setCursor(Qt::PointingHandCursor);
-	layout->addWidget(_fakeToggleBtn);
+	if (_studioMode == StudioMode::LocalFake || _sourceEntries.empty()) {
+		auto *header = new QLabel(
+			_studioMode == StudioMode::LocalFake
+				? QStringLiteral("ОТПРАВИТЕЛЬ И ТЕКСТ СООБЩЕНИЯ")
+				: QStringLiteral("СВОЯ КВОТА (ПУСТОЙ ЧАТ / КАСТОМ)"),
+			card);
+		header->setObjectName(QStringLiteral("XenonSectionTitle"));
+		layout->addWidget(header);
+		_fakeMode = true;
+	} else {
+		_fakeToggleBtn = new QPushButton(QStringLiteral("Сделать сообщение фейковым"), card);
+		_fakeToggleBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
+		_fakeToggleBtn->setCheckable(true);
+		_fakeToggleBtn->setChecked(_fakeMode);
+		_fakeToggleBtn->setCursor(Qt::PointingHandCursor);
+		layout->addWidget(_fakeToggleBtn);
+	}
 
 	_fakeBody = new QWidget(card);
 	_fakeBody->setVisible(_fakeMode);
@@ -1750,6 +2297,9 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	_fakeAuthorEdit = new QLineEdit(_fakeBody);
 	_fakeAuthorEdit->setObjectName(QStringLiteral("XenonInput"));
 	_fakeAuthorEdit->setPlaceholderText(QStringLiteral("Имя отправителя…"));
+	if (_fakeInitialized && !_seedAuthorName.isEmpty()) {
+		_fakeAuthorEdit->setText(_seedAuthorName);
+	}
 	QObject::connect(_fakeAuthorEdit, &QLineEdit::textChanged, this, [=] {
 		updateAvatarPreview();
 		schedulePreviewRebuild();
@@ -1762,8 +2312,13 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 
 	_fakeTextEdit = new QPlainTextEdit(_fakeBody);
 	_fakeTextEdit->setObjectName(QStringLiteral("XenonTextEdit"));
-	_fakeTextEdit->setPlaceholderText(QStringLiteral("Текст фейк-цитаты…"));
+	_fakeTextEdit->setPlaceholderText(_studioMode == StudioMode::LocalFake
+		? QStringLiteral("Текст локального сообщения…")
+		: QStringLiteral("Текст фейк-цитаты…"));
 	_fakeTextEdit->setFixedHeight(78);
+	if (_fakeInitialized && !_seedText.isEmpty()) {
+		_fakeTextEdit->setPlainText(_seedText);
+	}
 	QObject::connect(_fakeTextEdit, &QPlainTextEdit::textChanged, this, [=] {
 		schedulePreviewRebuild();
 	});
@@ -1771,10 +2326,13 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 
 	_fakeReplyCheck = new QCheckBox(QStringLiteral("Ответ (реплей)"), _fakeBody);
 	_fakeReplyCheck->setObjectName(QStringLiteral("XenonCheck"));
+	if (_fakeInitialized) {
+		_fakeReplyCheck->setChecked(_seedHasReply);
+	}
 	fakeLayout->addWidget(_fakeReplyCheck);
 
 	_fakeReplyContainer = new QWidget(_fakeBody);
-	_fakeReplyContainer->setVisible(false);
+	_fakeReplyContainer->setVisible(_fakeInitialized && _seedHasReply);
 	auto *replyLayout = new QHBoxLayout(_fakeReplyContainer);
 	replyLayout->setContentsMargins(0, 0, 0, 0);
 	replyLayout->setSpacing(6);
@@ -1782,9 +2340,15 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	_fakeReplyAuthorEdit = new QLineEdit(_fakeReplyContainer);
 	_fakeReplyAuthorEdit->setObjectName(QStringLiteral("XenonInput"));
 	_fakeReplyAuthorEdit->setPlaceholderText(QStringLiteral("Имя ответа…"));
+	if (_fakeInitialized && !_seedReplyAuthor.isEmpty()) {
+		_fakeReplyAuthorEdit->setText(_seedReplyAuthor);
+	}
 	_fakeReplyTextEdit = new QLineEdit(_fakeReplyContainer);
 	_fakeReplyTextEdit->setObjectName(QStringLiteral("XenonInput"));
 	_fakeReplyTextEdit->setPlaceholderText(QStringLiteral("Текст ответа…"));
+	if (_fakeInitialized && !_seedReplyText.isEmpty()) {
+		_fakeReplyTextEdit->setText(_seedReplyText);
+	}
 
 	QObject::connect(_fakeReplyAuthorEdit, &QLineEdit::textChanged, this, [=] {
 		schedulePreviewRebuild();
@@ -1801,37 +2365,39 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	replyLayout->addWidget(_fakeReplyTextEdit, 3);
 	fakeLayout->addWidget(_fakeReplyContainer);
 
-	QObject::connect(_fakeToggleBtn, &QPushButton::toggled, this, [=](bool checked) {
-		_fakeMode = checked;
-		_fakeBody->setVisible(checked);
-		if (checked && !_fakeInitialized) {
-			_fakeInitialized = true;
-			if (!_sourceEntries.empty()) {
-				const auto &first = _sourceEntries.front();
-				_fakePeerId = first.peerId;
-				_fakeFallbackColor = first.fallbackColor;
-				_fakePeerAvatar = first.renderedAvatar;
-				{
-					QSignalBlocker b1(_fakeAuthorEdit);
-					QSignalBlocker b2(_fakeTextEdit);
-					QSignalBlocker b3(_fakeReplyAuthorEdit);
-					QSignalBlocker b4(_fakeReplyTextEdit);
-					QSignalBlocker b5(_fakeReplyCheck);
-					_fakeAuthorEdit->setText(first.authorName);
-					_fakeTextEdit->setPlainText(first.text);
-					const bool hasReply = !first.replyAuthor.isEmpty() || !first.replyText.isEmpty();
-					_fakeReplyCheck->setChecked(hasReply);
-					_fakeReplyContainer->setVisible(hasReply);
-					_fakeReplyAuthorEdit->setText(first.replyAuthor);
-					_fakeReplyTextEdit->setText(first.replyText);
+	if (_fakeToggleBtn) {
+		QObject::connect(_fakeToggleBtn, &QPushButton::toggled, this, [=](bool checked) {
+			_fakeMode = checked;
+			_fakeBody->setVisible(checked);
+			if (checked && !_fakeInitialized) {
+				_fakeInitialized = true;
+				if (!_sourceEntries.empty()) {
+					const auto &first = _sourceEntries.front();
+					_fakePeerId = first.peerId;
+					_fakeFallbackColor = first.fallbackColor;
+					_fakePeerAvatar = first.renderedAvatar;
+					{
+						QSignalBlocker b1(_fakeAuthorEdit);
+						QSignalBlocker b2(_fakeTextEdit);
+						QSignalBlocker b3(_fakeReplyAuthorEdit);
+						QSignalBlocker b4(_fakeReplyTextEdit);
+						QSignalBlocker b5(_fakeReplyCheck);
+						_fakeAuthorEdit->setText(first.authorName);
+						_fakeTextEdit->setPlainText(first.text);
+						const bool hasReply = !first.replyAuthor.isEmpty() || !first.replyText.isEmpty();
+						_fakeReplyCheck->setChecked(hasReply);
+						_fakeReplyContainer->setVisible(hasReply);
+						_fakeReplyAuthorEdit->setText(first.replyAuthor);
+						_fakeReplyTextEdit->setText(first.replyText);
+					}
 				}
+				refreshPeerList();
 			}
-			refreshPeerList();
-		}
-		refreshChainUi();
-		updateAvatarPreview();
-		schedulePreviewRebuild();
-	});
+			refreshChainUi();
+			updateAvatarPreview();
+			schedulePreviewRebuild();
+		});
+	}
 
 	layout->addWidget(_fakeBody);
 	parentLayout->addWidget(card);
@@ -1849,6 +2415,9 @@ void QuoteBox::subscribeSessionUpdates() {
 		) | rpl::on_next([=] {
 			if (_fakeMode) {
 				refreshPeerList();
+			}
+			if (_fakeBatchPanel) {
+				_fakeBatchPanel->refreshPeers();
 			}
 		}, lifetime());
 	}
@@ -1870,6 +2439,9 @@ void QuoteBox::subscribeSessionUpdates() {
 		}
 		if (_fakeMode) {
 			refreshPeerList();
+		}
+		if (_fakeBatchPanel) {
+			_fakeBatchPanel->refreshPeers();
 		}
 		if (updatedQuote) {
 			updateAvatarPreview();
@@ -1926,6 +2498,9 @@ void QuoteBox::reloadStyleButtons() {
 		QObject::connect(selectBtn, &QPushButton::clicked, this, [=] {
 			_styleId = styleId;
 			_oneOffBackground = QImage();
+			if (_localCustomBubbleCheck && !_localCustomBubbleCheck->isChecked()) {
+				_localCustomBubbleCheck->setChecked(true);
+			}
 			updateOneOffBadge();
 			reloadStyleButtons();
 			schedulePreviewRebuild();
@@ -1944,6 +2519,9 @@ void QuoteBox::reloadStyleButtons() {
 						_styleId = QStringLiteral("xenon");
 					}
 					reloadStyleButtons();
+					if (_fakeBatchPanel) {
+						_fakeBatchPanel->refreshStyles();
+					}
 					schedulePreviewRebuild();
 				}
 			});
@@ -2273,6 +2851,14 @@ void QuoteBox::applyPeerSelection(PeerId peerId) {
 	_avatarMode = AvatarMode::Original;
 	_customAvatar = QImage();
 
+	if (_studioMode == StudioMode::LocalFake) {
+		_localOutgoing = (peer->id == session->userPeerId());
+		if (_dirOutgoingBtn && _dirIncomingBtn) {
+			_dirOutgoingBtn->setChecked(_localOutgoing);
+			_dirIncomingBtn->setChecked(!_localOutgoing);
+		}
+	}
+
 	if (_fakeAuthorEdit) {
 		QSignalBlocker blocker(_fakeAuthorEdit);
 		_fakeAuthorEdit->setText(peer->name());
@@ -2375,7 +2961,18 @@ void QuoteBox::rebuildPreviewNow() {
 		const QString heightStr = (sz.height() > 0)
 			? QString::number(sz.height())
 			: QStringLiteral("—");
-		if (_previewQuote.animated) {
+		if (_studioMode == StudioMode::LocalFake) {
+			if (!_localUseCustomBubble) {
+				_sizeBadge->setObjectName(QStringLiteral("XenonBadge"));
+				_sizeBadge->setText(QStringLiteral("ОБЫЧНЫЙ ПУЗЫРЬ TELEGRAM"));
+			} else if (_previewQuote.animated) {
+				_sizeBadge->setObjectName(QStringLiteral("XenonBadgeAnimated"));
+				_sizeBadge->setText(QStringLiteral("ЛОКАЛЬНОЕ СМС · Анимация"));
+			} else {
+				_sizeBadge->setObjectName(QStringLiteral("XenonBadge"));
+				_sizeBadge->setText(QStringLiteral("ЛОКАЛЬНОЕ СМС · LIVE"));
+			}
+		} else if (_previewQuote.animated) {
 			_sizeBadge->setObjectName(QStringLiteral("XenonBadgeAnimated"));
 			_sizeBadge->setText(QStringLiteral("%1×%2 · VP9 WEBM · Анимация")
 				.arg(sz.width())
@@ -2451,6 +3048,9 @@ void QuoteBox::openBackgroundPaint() {
 				return;
 			}
 			weak->_oneOffBackground = std::move(img);
+			if (weak->_localCustomBubbleCheck && !weak->_localCustomBubbleCheck->isChecked()) {
+				weak->_localCustomBubbleCheck->setChecked(true);
+			}
 			weak->updateOneOffBadge();
 			weak->schedulePreviewRebuild();
 		},
@@ -2461,8 +3061,14 @@ void QuoteBox::openBackgroundPaint() {
 			const auto saved = SaveCustomStyle(name, img);
 			weak->_oneOffBackground = QImage();
 			weak->_styleId = saved.id;
+			if (weak->_localCustomBubbleCheck && !weak->_localCustomBubbleCheck->isChecked()) {
+				weak->_localCustomBubbleCheck->setChecked(true);
+			}
 			weak->updateOneOffBadge();
 			weak->reloadStyleButtons();
+			if (weak->_fakeBatchPanel) {
+				weak->_fakeBatchPanel->refreshStyles();
+			}
 			weak->showToast(QStringLiteral("Стиль сохранён"));
 			weak->schedulePreviewRebuild();
 		});
@@ -2556,6 +3162,14 @@ void QuoteBox::sendQuote() {
 	if (_sending) {
 		return;
 	}
+	if (_studioMode == StudioMode::LocalFake) {
+		if (_activeFakePanel == 1) {
+			submitLocalFakeBatch();
+		} else {
+			submitLocalFakeSingle();
+		}
+		return;
+	}
 	const auto session = _sessionWeak.get();
 	if (!session || !_history) {
 		closeBox();
@@ -2637,6 +3251,120 @@ void QuoteBox::sendQuote() {
 	});
 }
 
+void QuoteBox::submitLocalFakeSingle() {
+	const auto session = _sessionWeak.get();
+	if (!session || !_history) {
+		closeBox();
+		return;
+	}
+
+	const QString text = _fakeTextEdit ? _fakeTextEdit->toPlainText().trimmed() : QString();
+	if (text.isEmpty()) {
+		showToast(QStringLiteral("Введи текст сообщения"));
+		if (_fakeTextEdit) {
+			_fakeTextEdit->setFocus();
+		}
+		return;
+	}
+
+	FakeMessageMeta meta;
+	meta.peerId = _history->peer->id.value;
+	meta.useCustomBubble = _localCustomBubbleCheck
+		? _localCustomBubbleCheck->isChecked()
+		: true;
+	meta.styleId = _styleId;
+	meta.oneOffBackground = _oneOffBackground;
+	meta.nameEffect = _nameEffect;
+	meta.hideAvatar = (_avatarMode == AvatarMode::None);
+	meta.hasCustomAvatar = (_avatarMode == AvatarMode::Custom && !_customAvatar.isNull());
+	if (meta.hasCustomAvatar) {
+		meta.customAvatar = _customAvatar;
+	}
+	meta.outgoing = _localOutgoing;
+	meta.showSenderNameInPm = _localShowNameInPmCheck && _localShowNameInPmCheck->isChecked();
+	meta.markRead = !_localReadCheck || _localReadCheck->isChecked();
+	meta.edited = _localEditedCheck && _localEditedCheck->isChecked();
+	meta.authorPeerId = _fakePeerId.value;
+	meta.authorName = _fakeAuthorEdit ? _fakeAuthorEdit->text().trimmed() : QString();
+	if (meta.authorName.isEmpty()) {
+		meta.authorName = meta.outgoing
+			? session->user()->name()
+			: (_history->peer->isUser() ? _history->peer->name() : QStringLiteral("Аноним"));
+	}
+	meta.fallbackColor = _fakeFallbackColor;
+	meta.text = text;
+
+	if (_fakeReplyCheck && _fakeReplyCheck->isChecked()) {
+		meta.replyAuthor = _fakeReplyAuthorEdit
+			? _fakeReplyAuthorEdit->text().trimmed()
+			: QString();
+		meta.replyText = _fakeReplyTextEdit
+			? _fakeReplyTextEdit->text().trimmed()
+			: QString();
+		if (!meta.replyText.isEmpty() && meta.replyAuthor.isEmpty()) {
+			meta.replyAuthor = QStringLiteral("Ответ");
+		}
+	} else if (_replyOriginalCheck && _replyOriginalCheck->checked() && _primaryItemId) {
+		meta.replyToMsgId = _primaryItemId.msg.bare;
+	} else if (_editingFakeId && _editingOriginalReplyMsgId != 0) {
+		meta.replyToMsgId = _editingOriginalReplyMsgId;
+	}
+
+	if (_localCustomTimeCheck && _localCustomTimeCheck->isChecked()) {
+		const auto baseDate = (_editingOriginalDate > 0)
+			? QDateTime::fromSecsSinceEpoch(_editingOriginalDate).date()
+			: QDate::currentDate();
+		const int hh = _localHourSpin ? _localHourSpin->value() : _localHour;
+		const int mm = _localMinuteSpin ? _localMinuteSpin->value() : _localMinute;
+		meta.date = QDateTime(baseDate, QTime(hh, mm, 0)).toSecsSinceEpoch();
+	} else if (_editingFakeId && _editingOriginalDate > 0) {
+		meta.date = _editingOriginalDate;
+	} else {
+		meta.date = qint64(base::unixtime::now());
+	}
+
+	const auto controller = _controller;
+	bool editedExisting = false;
+	if (_editingFakeId) {
+		if (const auto existing = session->data().message(_editingFakeId)) {
+			UpdateLocalFakeMessage(existing, std::move(meta));
+			editedExisting = true;
+		} else {
+			CreateLocalFakeMessage(_history, std::move(meta));
+		}
+	} else {
+		CreateLocalFakeMessage(_history, std::move(meta));
+	}
+
+	closeBox();
+	controller->showToast(editedExisting
+		? QStringLiteral("Локальное смс обновлено")
+		: QStringLiteral("Локальное смс добавлено в чат"));
+}
+
+void QuoteBox::submitLocalFakeBatch() {
+	const auto session = _sessionWeak.get();
+	if (!session || !_history) {
+		closeBox();
+		return;
+	}
+	auto msgs = _fakeBatchPanel
+		? _fakeBatchPanel->collectMessages()
+		: std::vector<FakeTemplateMessage>{};
+	if (msgs.empty()) {
+		showToast(QStringLiteral("Добавь хотя бы одно сообщение с текстом"));
+		return;
+	}
+	const FullMsgId replyTarget = (_replyOriginalCheck && _replyOriginalCheck->checked())
+		? _primaryItemId
+		: FullMsgId();
+	CreateLocalFakeBatch(_history, msgs, replyTarget);
+	const auto count = int(msgs.size());
+	const auto controller = _controller;
+	closeBox();
+	controller->showToast(QStringLiteral("Добавлено локальных смс: %1").arg(count));
+}
+
 } // namespace
 
 void ShowQuoteBox(
@@ -2646,19 +3374,130 @@ void ShowQuoteBox(
 		return;
 	}
 	bool hasValid = false;
+	PeerData *peer = nullptr;
 	for (const auto &id : itemIds) {
 		if (const auto item = controller->session().data().message(id)) {
 			if (!item->isEmpty()) {
 				hasValid = true;
+				peer = item->history()->peer;
 				break;
 			}
 		}
 	}
-	if (!hasValid) {
+	if (!hasValid || !peer) {
 		return;
 	}
-	auto box = Box<QuoteBox>(controller, std::move(itemIds));
+	ShowQuoteBoxForPeer(controller, peer, std::move(itemIds));
+}
+
+void ShowQuoteBoxForPeer(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer,
+		std::vector<FullMsgId> itemIds) {
+	auto box = Box<QuoteBox>(
+		controller,
+		QuoteBox::StudioMode::QuoteSticker,
+		peer,
+		std::move(itemIds));
 	controller->show(std::move(box));
+}
+
+void ShowFakeMessageBox(
+		not_null<Window::SessionController*> controller,
+		not_null<PeerData*> peer,
+		FullMsgId sourceItemId,
+		FullMsgId editingFakeId) {
+	std::vector<FullMsgId> items;
+	if (sourceItemId) {
+		items.push_back(sourceItemId);
+	}
+	auto box = Box<QuoteBox>(
+		controller,
+		QuoteBox::StudioMode::LocalFake,
+		peer,
+		std::move(items),
+		editingFakeId);
+	controller->show(std::move(box));
+}
+
+void FillChatContextMenuActions(
+		not_null<Ui::PopupMenu*> menu,
+		not_null<Window::SessionController*> controller,
+		PeerData *peer,
+		std::vector<FullMsgId> itemIds,
+		HistoryItem *targetItem) {
+	if (!peer && targetItem) {
+		peer = targetItem->history()->peer;
+	}
+	if (!peer) {
+		return;
+	}
+
+	if (!menu->empty()) {
+		menu->addSeparator();
+	}
+
+	const FullMsgId sourceId = (targetItem && !targetItem->isEmpty())
+		? targetItem->fullId()
+		: (itemIds.empty() ? FullMsgId() : itemIds.front());
+	const base::weak_ptr<Main::Session> weakSession(&controller->session());
+	const base::weak_ptr<Window::SessionController> weakController(controller);
+
+	menu->addAction(
+		QStringLiteral("Создать квоту"),
+		[weakController, weakSession, peerId = peer->id, itemIds = std::move(itemIds)]() mutable {
+			const auto strongController = weakController.get();
+			const auto strongSession = weakSession.get();
+			if (!strongController || !strongSession) {
+				return;
+			}
+			if (const auto targetPeer = strongSession->data().peerLoaded(peerId)) {
+				ShowQuoteBoxForPeer(strongController, targetPeer, std::move(itemIds));
+			}
+		},
+		&st::menuIconStickers);
+
+	menu->addAction(
+		QStringLiteral("Создать фейк смс"),
+		[weakController, weakSession, peerId = peer->id, sourceId]() {
+			const auto strongController = weakController.get();
+			const auto strongSession = weakSession.get();
+			if (!strongController || !strongSession) {
+				return;
+			}
+			if (const auto targetPeer = strongSession->data().peerLoaded(peerId)) {
+				ShowFakeMessageBox(strongController, targetPeer, sourceId);
+			}
+		},
+		&st::menuIconEdit);
+
+	if (targetItem && IsLocalFakeMessage(targetItem)) {
+		const FullMsgId fakeId = targetItem->fullId();
+		menu->addAction(
+			QStringLiteral("Редактировать фейк смс"),
+			[weakController, weakSession, peerId = peer->id, fakeId]() {
+				const auto strongController = weakController.get();
+				const auto strongSession = weakSession.get();
+				if (!strongController || !strongSession) {
+					return;
+				}
+				if (const auto targetPeer = strongSession->data().peerLoaded(peerId)) {
+					ShowFakeMessageBox(strongController, targetPeer, {}, fakeId);
+				}
+			},
+			&st::menuIconEdit);
+
+		menu->addAction(
+			QStringLiteral("Удалить локальное смс"),
+			[weakSession, fakeId]() {
+				if (const auto strongSession = weakSession.get()) {
+					if (const auto item = strongSession->data().message(fakeId)) {
+						RemoveLocalFakeMessage(item);
+					}
+				}
+			},
+			&st::menuIconDelete);
+	}
 }
 
 } // namespace Xenongram

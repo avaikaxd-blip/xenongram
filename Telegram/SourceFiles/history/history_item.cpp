@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h" // PollData::publicVotes.
+#include "xenongram/xenongram_fake_store.h"
 #include "data/data_saved_messages.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
@@ -1056,6 +1057,7 @@ HistoryItem::HistoryItem(
 }
 
 HistoryItem::~HistoryItem() {
+	Xenongram::DetachLiveFakeItem(this);
 	_media = nullptr;
 	clearSavedMedia();
 	if (const auto reply = Get<HistoryMessageReply>()) {
@@ -3547,6 +3549,9 @@ bool HistoryItem::allowsMediaDownloadControls() const {
 }
 
 bool HistoryItem::canDelete() const {
+	if (Xenongram::IsLocalFakeMessage(this)) {
+		return true;
+	}
 	if (isSponsored()) {
 		return false;
 	} else if (isEphemeral()) {
@@ -4687,6 +4692,9 @@ bool HistoryItem::unread(not_null<Data::Thread*> thread) const {
 		return true;
 	}
 
+	if (const auto fake = Xenongram::FindFakeEntry(this)) {
+		return fake->meta.outgoing ? !fake->meta.markRead : false;
+	}
 	return out() || (_flags & MessageFlag::ClientSideUnread);
 }
 
@@ -9303,4 +9311,37 @@ void HistoryItem::overrideMedia(std::unique_ptr<Data::Media> media) {
 	Expects(!media || media->parent() == this);
 
 	_media = std::move(media);
+}
+
+void HistoryItem::applyXenongramFakeExtras(
+		TimeId editDate,
+		const QString &replyAuthor,
+		const QString &replyText) {
+	if (editDate != 0) {
+		if (!Has<HistoryMessageEdited>()) {
+			AddComponents(HistoryMessageEdited::Bit());
+		}
+		if (const auto edited = Get<HistoryMessageEdited>()) {
+			edited->date = editDate;
+		}
+	}
+	if (!replyAuthor.isEmpty() || !replyText.isEmpty()) {
+		if (!Has<HistoryMessageReply>()) {
+			AddComponents(HistoryMessageReply::Bit());
+		}
+		if (const auto reply = Get<HistoryMessageReply>()) {
+			reply->set({
+				.quote = TextWithEntities{
+					.text = replyText.isEmpty()
+						? QStringLiteral("Сообщение")
+						: replyText,
+				},
+				.externalSenderName = replyAuthor.isEmpty()
+					? QStringLiteral("Ответ")
+					: replyAuthor,
+				.manualQuote = false,
+			});
+			reply->updateData(this, true);
+		}
+	}
 }

@@ -403,6 +403,10 @@ public:
 
 	[[nodiscard]] bool isService() const;
 	void applyEdition(HistoryMessageEdition &&edition);
+	void applyXenongramFakeExtras(
+		TimeId editDate,
+		const QString &replyAuthor,
+		const QString &replyText);
 	void applyChanges(not_null<Data::Story*> story);
 
 	void applyEdition(const MTPDmessageService &message);
