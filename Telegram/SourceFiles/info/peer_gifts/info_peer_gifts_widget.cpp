@@ -361,9 +361,7 @@ InnerWidget::InnerWidget(
 , _scrollAnimation([=] { updateScrollCallback(); }) {
 	_singleMin = _delegate.buttonSize();
 
-	if (peer->canManageGifts()) {
-		subscribeToUpdates();
-	}
+	subscribeToUpdates();
 
 	for (const auto &entry : _all.list) {
 		markInCollection(entry.gift);
@@ -475,6 +473,28 @@ void InnerWidget::subscribeToUpdates() {
 			|| update.action == Action::Delete) {
 			for (auto &[_, entries] : _perCollection) {
 				applyUpdateTo(entries, update);
+			}
+			if (update.action == Action::Pin || update.action == Action::Unpin) {
+				const auto bySaved = [&](const Entry &e) {
+					return (update.id && e.gift.manageId == update.id)
+						|| (!update.slug.isEmpty()
+							&& e.gift.info.unique
+							&& e.gift.info.unique->slug == update.slug);
+				};
+				const auto foundInCurrent = ranges::any_of(*_list, bySaved);
+				if ((!foundInCurrent && update.action == Action::Pin)
+					|| (foundInCurrent && update.action == Action::Unpin)) {
+					const auto invalidate = [](Entries &entries) {
+						entries.filter = std::nullopt;
+						entries.allLoaded = false;
+					};
+					invalidate(_all);
+					for (auto &[_, entries] : _perCollection) {
+						invalidate(entries);
+					}
+					_offset = QString();
+					switchTo(_descriptor.current().collectionId);
+				}
 			}
 		}
 	}, lifetime());
@@ -683,6 +703,9 @@ void InnerWidget::loadMore() {
 	const auto allLoaded = !filterChanged && _entries->allLoaded;
 	if (allLoaded || _loadMoreRequestId) {
 		return;
+	}
+	if (filterChanged) {
+		_offset = QString();
 	}
 	using Flag = MTPpayments_GetSavedStarGifts::Flag;
 	const auto collectionId = descriptor.collectionId;

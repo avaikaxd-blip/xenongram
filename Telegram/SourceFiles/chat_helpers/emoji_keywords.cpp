@@ -26,8 +26,8 @@ namespace ChatHelpers {
 namespace {
 
 constexpr auto kRefreshEach = 60 * 60 * crl::time(1000); // 1 hour.
-constexpr auto kKeepNotUsedLangPacksCount = 4;
-constexpr auto kKeepNotUsedInputLanguagesCount = 4;
+constexpr auto kKeepNotUsedLangPacksCount = 1;
+constexpr auto kKeepNotUsedInputLanguagesCount = 1;
 
 using namespace Ui::Emoji;
 

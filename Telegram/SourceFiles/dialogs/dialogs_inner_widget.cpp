@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
+#include "xenongram/xenongram_theme.h"
+
 #include "api/api_chat_filters.h"
 #include "api/api_feed_events.h"
 #include "api/api_read_metrics.h"
@@ -822,7 +824,7 @@ void InnerWidget::refreshWithArchiveSlide() {
 }
 
 int InnerWidget::collapsedRowsOffset() const {
-	return 0;
+	return std::max(0, property("xgTopOverlayInset").toInt());
 }
 
 int InnerWidget::dialogsOffset() const {
@@ -890,7 +892,8 @@ int InnerWidget::peerSearchOffset() const {
 }
 
 int InnerWidget::searchInChatOffset() const {
-	return (_searchTags ? _searchTags->height() : 0);
+	return collapsedRowsOffset()
+		+ (_searchTags ? _searchTags->height() : 0);
 }
 
 int InnerWidget::searchInChatSkip() const {
@@ -1147,7 +1150,9 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 
 	p.setInactive(
 		_controller->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	if (!_savedSublists && _controller->contentOverlapped(this, e)) {
+	if (!Xenongram::Theme::InBackdropCapture()
+		&& !_savedSublists
+		&& _controller->contentOverlapped(this, e)) {
 		return;
 	}
 	const auto activeEntry = _controller->activeChatEntryCurrent();
@@ -1377,6 +1382,9 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			dialogsClip.translate(0, -archiveShift);
 		}
 		const auto collapsedSkip = collapsedRowsOffset();
+		if (collapsedSkip > 0) {
+			p.fillRect(0, 0, fullWidth, collapsedSkip, context.currentBg);
+		}
 		p.translate(0, collapsedSkip);
 		paintCollapsedRows(p, dialogsClip.translated(0, -collapsedSkip));
 
@@ -1574,6 +1582,11 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 			p.translate(0, communitySectionsBottom());
 		}
 	} else if (_state == WidgetState::Filtered) {
+		const auto topInset = collapsedRowsOffset();
+		if (topInset > 0) {
+			p.fillRect(0, 0, fullWidth, topInset, currentBg());
+			p.translate(0, topInset);
+		}
 		if (_searchTags) {
 			paintSearchTags(p, {
 				.st = &st::forumTopicRow,
@@ -5288,12 +5301,12 @@ void InnerWidget::refresh(bool toTop) {
 			if (_shownList->empty()
 				&& _communityViewable.empty()
 				&& !requestableShown) {
-				h = st::dialogsEmptyHeight;
+				h = collapsedRowsOffset() + st::dialogsEmptyHeight;
 			} else {
 				h = communitySectionsBottom();
 			}
 		} else if (_shownList->empty()) {
-			h = st::dialogsEmptyHeight;
+			h = collapsedRowsOffset() + st::dialogsEmptyHeight;
 		} else {
 			h = dialogsOffset() + _shownList->height();
 		}

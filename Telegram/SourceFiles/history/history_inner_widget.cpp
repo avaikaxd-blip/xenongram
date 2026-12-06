@@ -137,6 +137,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -150,8 +151,8 @@ namespace {
 
 constexpr auto kScrollDateHideTimeout = 1000;
 constexpr auto kScrollDateHideOnDayCrossingTimeout = crl::time(3000);
-constexpr auto kUnloadHeavyPartsPages = 2;
-constexpr auto kClearUserpicsAfter = 50;
+constexpr auto kUnloadHeavyPartsPages = 1;
+constexpr auto kClearUserpicsAfter = 20;
 
 // Helper binary search for an item in a list that is not completely
 // above the given top of the visible area or below the given bottom of the visible area
@@ -1169,7 +1170,10 @@ void HistoryInner::enumerateDates(Method method) {
 				itemtop);
 
 			// Attach date to the top of the visible area with the same margin as it has in service message.
-			int dateTop = std::max(itemtop - collapsed, _visibleAreaTop)
+			const auto topInset = std::max(
+				0,
+				property("xgTopOverlayInset").toInt());
+			int dateTop = std::max(itemtop - collapsed, _visibleAreaTop + topInset)
 				+ st::msgServiceMargin.top();
 
 			// Do not let the date go below the single-day messages pack bottom line.
@@ -1223,14 +1227,15 @@ void HistoryInner::enumerateForumThreadBars(Method method) {
 
 		// Call method on a bar for all messages that have it and for those who are not showing it
 		// because they are in a one day together with the previous message if they are top-most visible.
-		if (view->displayForumThreadBar() || (!item->isEmpty() && itemtop <= _visibleAreaTop)) {
+		const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+		if (view->displayForumThreadBar() || (!item->isEmpty() && itemtop <= _visibleAreaTop + topInset)) {
 			if (lowestInOneBunchItemBottom < 0) {
 				lowestInOneBunchItemBottom = itembottom - view->marginBottom();
 			}
 			// Attach bar to the top of the visible area with the same margin as it has in service message.
 			int barTop = std::max(
 				itemtop + view->displayedDateHeight(),
-				_visibleAreaTop + skip)
+				_visibleAreaTop + topInset + skip)
 				+ st::msgServiceMargin.top();
 
 			// Do not let the bar go below the single-bar messages pack bottom line.
@@ -1438,12 +1443,15 @@ void HistoryInner::startEffectOnRead(not_null<HistoryItem*> item) {
 }
 
 void HistoryInner::paintEvent(QPaintEvent *e) {
-	const auto overlapped = _controller->contentOverlapped(this, e);
+	const auto capture = Xenongram::Theme::InBackdropCapture();
+	const auto overlapped = !capture && _controller->contentOverlapped(this, e);
 	const auto pendingResized = hasPendingResizedItems();
-	refreshReadMetricsScreen();
+	if (!capture) {
+		refreshReadMetricsScreen();
+	}
 	if (overlapped || pendingResized) {
 		return;
-	} else if (_recountedAfterPendingResizedItems) {
+	} else if (!capture && _recountedAfterPendingResizedItems) {
 		_recountedAfterPendingResizedItems = false;
 		mouseActionUpdate();
 	}
@@ -1487,17 +1495,29 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	_translateTracker->startBunch();
-	const auto metricsStale = base::take(_readMetricsStale);
+	const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+	const auto bottomInset = std::max(0, property("xgBottomOverlayInset").toInt());
+	const auto visibleContentTop = _visibleAreaTop + topInset;
+	const auto visibleContentBottom = std::max(
+		visibleContentTop,
+		_visibleAreaBottom - bottomInset);
+
+	if (!capture) {
+		_translateTracker->startBunch();
+	}
+	const auto metricsStale = !capture && base::take(_readMetricsStale);
 	if (metricsStale) {
-		_readMetricsTracker->startBatch(_visibleAreaTop, _visibleAreaBottom);
+		_readMetricsTracker->startBatch(visibleContentTop, visibleContentBottom);
 	}
 	auto readTill = (HistoryItem*)nullptr;
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = _widget->markingContentsRead();
+	const auto markingAsViewed = !capture && _widget->markingContentsRead();
 	const auto guard = gsl::finally([&] {
+		if (capture) {
+			return;
+		}
 		if (_pinnedItem) {
 			_translateTracker->add(_pinnedItem);
 		}
@@ -1529,6 +1549,9 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			not_null<Element*> view,
 			int top,
 			int height) {
+		if (capture) {
+			return;
+		}
 		_translateTracker->add(view);
 		const auto item = view->data();
 		if (metricsStale && height > 0) {
@@ -1540,16 +1563,16 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			&& (item->history() == _history);
 		const auto withReaction = item->hasUnreadReaction();
 		const auto yShown = [&](int y) {
-			return (_visibleAreaBottom >= y && _visibleAreaTop <= y);
+			return (visibleContentBottom >= y && visibleContentTop <= y);
 		};
 		const auto unreadShown = [&] {
 			return _history->peer->isBroadcast()
 				? yShown(top + height * 4 / 5)
-				: (_visibleAreaBottom > top
-					&& _visibleAreaTop < top + height);
+				: (visibleContentBottom > top
+					&& visibleContentTop < top + height);
 		};
 		const auto markShown = isSponsored
-			? view->markSponsoredViewed(_visibleAreaBottom - top)
+			? view->markSponsoredViewed(visibleContentBottom - top)
 			: withReaction
 			? yShown(top + context.reactionInfo->position.y())
 			: isUnread
@@ -4845,7 +4868,8 @@ void HistoryInner::toggleScrollDateShown() {
 }
 
 void HistoryInner::repaintScrollDateCallback() {
-	int updateTop = _visibleAreaTop;
+	const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+	int updateTop = _visibleAreaTop + topInset;
 	int updateHeight = st::msgServiceMargin.top() + st::msgServicePadding.top() + st::msgServiceFont->height + st::msgServicePadding.bottom();
 	if (_history->hasForumThreadBars()) {
 		updateHeight *= 2;
@@ -4887,15 +4911,17 @@ void HistoryInner::updateSize() {
 	const auto itemsHeight = historyHeight() - _revealHeight + collapseGapTotal;
 	const auto aboutAboveHistory = _aboutView && _aboutView->aboveHistory();
 	const auto aboutBelowHistory = _aboutView && !aboutAboveHistory;
-	auto newHistoryMarginBottom = st::historyPaddingBottom;
+	const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+	const auto bottomInset = std::max(0, property("xgBottomOverlayInset").toInt());
+	auto newHistoryMarginBottom = st::historyPaddingBottom + bottomInset;
 	if (aboutBelowHistory) {
-		accumulate_max(newHistoryMarginBottom, _aboutView->height);
+		accumulate_max(newHistoryMarginBottom, _aboutView->height + bottomInset);
 	}
 	auto newHistoryMarginTop = std::max(
 		visibleHeight - itemsHeight - newHistoryMarginBottom,
-		0);
+		topInset);
 	if (aboutAboveHistory) {
-		accumulate_max(newHistoryMarginTop, _aboutView->height);
+		accumulate_max(newHistoryMarginTop, _aboutView->height + topInset);
 	}
 
 	if (_aboutView && _aboutView->height > 0) {

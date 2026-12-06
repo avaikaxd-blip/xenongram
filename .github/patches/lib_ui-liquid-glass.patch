@@ -1,21 +1,340 @@
+diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
+index bec3661..430e5ad 100644
+--- a/ui/layers/box_layer_widget.cpp
++++ b/ui/layers/box_layer_widget.cpp
+@@ -160,6 +160,20 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+ 			p.fillRect(rect, st().bg);
+ 		}
+ 	}
++	if (width() > 8 && height() > 8) {
++		PainterHighQualityEnabler hq(p);
++		auto rim = QLinearGradient(QPointF(0, 0), QPointF(0, height()));
++		rim.setColorAt(0.0, QColor(255, 255, 255, 42));
++		rim.setColorAt(0.28, QColor(255, 255, 255, 14));
++		rim.setColorAt(0.85, QColor(255, 255, 255, 8));
++		rim.setColorAt(1.0, QColor(208, 36, 66, 36));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(
++			QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
++			st::boxRadius,
++			st::boxRadius);
++	}
+ 	if (!_additionalTitle.current().isEmpty()
+ 		&& clip.intersects(QRect(0, 0, width(), titleHeight()))) {
+ 		paintAdditionalTitle(p);
+diff --git a/ui/layers/layers.style b/ui/layers/layers.style
+index 433128b..04d1ced 100644
+--- a/ui/layers/layers.style
++++ b/ui/layers/layers.style
+@@ -35,7 +35,7 @@ Box {
+ }
+ 
+ boxDuration: 200;
+-boxRadius: 8px;
++boxRadius: 16px;
+ 
+ boxButtonFont: font(boxFontSize semibold);
+ defaultBoxButtonTextStyle: TextStyle(semiboldTextStyle) {
+diff --git a/ui/text/custom_emoji_instance.cpp b/ui/text/custom_emoji_instance.cpp
+index 256b889..06801d9 100644
+--- a/ui/text/custom_emoji_instance.cpp
++++ b/ui/text/custom_emoji_instance.cpp
+@@ -373,6 +373,8 @@ void Cache::finish() {
+ 			dst += dstPerLine;
+ 		}
+ 	}
++	_images.clear();
++	_images.shrink_to_fit();
+ }
+ 
+ PaintFrameResult Cache::paintCurrentFrame(
+diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
+index bac6449..04be6e6 100644
+--- a/ui/widgets/buttons.cpp
++++ b/ui/widgets/buttons.cpp
+@@ -529,6 +529,34 @@ void RoundButton::paintEvent(QPaintEvent *e) {
+ 			rounded.topLeft(),
+ 			_rippleOverride ? &*_rippleOverride : nullptr);
+ 	}
++	if (!_penOverride
++		&& (_brushOverride || _roundRect.color()->c.alpha() > 0)
++		&& !rounded.isEmpty()) {
++		const auto fill = myrtlrect(rounded);
++		const auto fillF = QRectF(fill).adjusted(0.5, 0.5, -0.5, -0.5);
++		PainterHighQualityEnabler hq(p);
++		auto rim = QLinearGradient(fillF.topLeft(), fillF.bottomLeft());
++		rim.setColorAt(0.0, QColor(255, 255, 255, (over || down) ? 62 : 42));
++		rim.setColorAt(0.5, QColor(255, 255, 255, 10));
++		rim.setColorAt(1.0, QColor(214, 34, 64, (over || down) ? 54 : 28));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		if (_fullRadius) {
++			const auto radius = rounded.height() / 2.;
++			p.drawRoundedRect(fillF, radius, radius);
++		} else if (_cornerRadii) {
++			p.drawPath(
++				ComplexRoundedRectPath(
++					fill,
++					(*_cornerRadii)[0],
++					(*_cornerRadii)[1],
++					(*_cornerRadii)[2],
++					(*_cornerRadii)[3]));
++		} else {
++			const auto radius = _st.radius ? _st.radius : st::buttonRadius;
++			p.drawRoundedRect(fillF, radius, radius);
++		}
++	}
+ 
+ 	const auto textTop = _st.padding.top() + _st.textTop;
+ 	auto textLeft = _st.padding.left()
+diff --git a/ui/widgets/fields/input_field.cpp b/ui/widgets/fields/input_field.cpp
+index 1365603..2a32a15 100644
+--- a/ui/widgets/fields/input_field.cpp
++++ b/ui/widgets/fields/input_field.cpp
+@@ -2956,11 +2956,18 @@ void InputField::paintRoundSurrounding(
+ 
+ 	PainterHighQualityEnabler hq(p);
+ 	const auto radius = _st.borderRadius - borderHalf;
+-	p.drawRoundedRect(
+-		QRectF(0, 0, width(), height()).marginsRemoved(
+-			QMarginsF(borderHalf, borderHalf, borderHalf, borderHalf)),
+-		radius,
+-		radius);
++	const auto fieldRect = QRectF(0, 0, width(), height()).marginsRemoved(
++		QMarginsF(borderHalf, borderHalf, borderHalf, borderHalf));
++	p.drawRoundedRect(fieldRect, radius, radius);
++	if (radius >= 8. && width() > 20) {
++		auto rim = QLinearGradient(fieldRect.topLeft(), fieldRect.bottomLeft());
++		rim.setColorAt(0.0, QColor(255, 255, 255, int(28 + focusedDegree * 28)));
++		rim.setColorAt(0.5, QColor(255, 255, 255, 10));
++		rim.setColorAt(1.0, QColor(214, 34, 64, int(24 + focusedDegree * 76)));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(fieldRect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
++	}
+ }
+ 
+ void InputField::paintFlatSurrounding(
 diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
-index 6a41ea2..8697c64 100644
+index 6a41ea2..8bc5aed 100644
 --- a/ui/widgets/popup_menu.cpp
 +++ b/ui/widgets/popup_menu.cpp
-@@ -275,6 +275,16 @@ void PopupMenu::updateRoundingOverlay() {
+@@ -275,6 +275,25 @@ void PopupMenu::updateRoundingOverlay() {
  		_roundRect.paint(p, _inner, RectPart::AllCorners);
  		if (!_grabbingForPanelAnimation) {
  			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
++			const auto innerF = QRectF(_inner);
++			auto caustic = QLinearGradient(
++				innerF.topLeft(),
++				QPointF(innerF.left(), innerF.top() + std::min(28., innerF.height() * 0.35)));
++			caustic.setColorAt(0.0, QColor(255, 255, 255, 16));
++			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
++			p.setPen(Qt::NoPen);
++			p.setBrush(caustic);
++			p.drawRoundedRect(innerF.adjusted(1., 1., -1., -1.), _st.radius - 1., _st.radius - 1.);
 +			auto rimGrad = QLinearGradient(_inner.topLeft(), _inner.bottomLeft());
-+			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 36));
-+			rimGrad.setColorAt(0.5, QColor(255, 255, 255, 12));
-+			rimGrad.setColorAt(1.0, QColor(208, 36, 66, 44));
++			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 58));
++			rimGrad.setColorAt(0.45, QColor(255, 255, 255, 16));
++			rimGrad.setColorAt(1.0, QColor(214, 34, 64, 48));
 +			p.setBrush(Qt::NoBrush);
 +			p.setPen(QPen(QBrush(rimGrad), 1.0));
 +			p.drawRoundedRect(
-+				QRectF(_inner).adjusted(0.5, 0.5, -0.5, -0.5),
++				innerF.adjusted(0.5, 0.5, -0.5, -0.5),
 +				_st.radius,
 +				_st.radius);
  			_boxShadow.paint(p, _inner, _st.radius);
  		}
  	}, _roundingOverlay->lifetime());
+diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
+index 141fe0e..90fef21 100644
+--- a/ui/widgets/side_bar_button.cpp
++++ b/ui/widgets/side_bar_button.cpp
+@@ -175,7 +175,34 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+ 	const auto clip = e->rect();
+ 
+ 	const auto &bg = _active ? _st.textBgActive : _st.textBg;
+-	p.fillRect(clip, bg);
++	p.fillRect(clip, _st.textBg);
++
++	if ((_active || isOver() || isDown()) && width() > 14 && height() > 8) {
++		PainterHighQualityEnabler hq(p);
++		const auto pill = QRectF(rect()).adjusted(6., 3., -6., -3.);
++		const auto r = 12.;
++		auto grad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
++		if (_active) {
++			grad.setColorAt(0.0, QColor(118, 18, 38, 195));
++			grad.setColorAt(1.0, QColor(56, 10, 20, 215));
++		} else {
++			grad.setColorAt(0.0, QColor(28, 28, 40, 145));
++			grad.setColorAt(1.0, QColor(16, 16, 24, 165));
++		}
++		p.setPen(Qt::NoPen);
++		p.setBrush(grad);
++		p.drawRoundedRect(pill, r, r);
++
++		auto rim = QLinearGradient(pill.topLeft(), pill.bottomLeft());
++		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 68 : 34));
++		rim.setColorAt(0.5, QColor(255, 255, 255, 10));
++		rim.setColorAt(1.0, QColor(218, 36, 68, _active ? 92 : 30));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
++	} else {
++		p.fillRect(clip, bg);
++	}
+ 
+ 	RippleButton::paintRipple(p, 0, 0);
+ 
+diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
+index 42e9d7a..853674a 100644
+--- a/ui/widgets/tooltip.cpp
++++ b/ui/widgets/tooltip.cpp
+@@ -178,10 +178,19 @@ void Tooltip::paintEvent(QPaintEvent *e) {
+ 	Painter p(this);
+ 
+ 	if (_useTransparency) {
+-		p.setPen(_st->textBorder);
+-		p.setBrush(_st->textBg);
+ 		PainterHighQualityEnabler hq(p);
+-		p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1., height() - 1.), st::roundRadiusSmall, st::roundRadiusSmall);
++		const auto r = QRectF(0.5, 0.5, width() - 1., height() - 1.);
++		const auto rad = 10.;
++		p.setPen(Qt::NoPen);
++		p.setBrush(_st->textBg);
++		p.drawRoundedRect(r, rad, rad);
++		auto rim = QLinearGradient(r.topLeft(), r.bottomLeft());
++		rim.setColorAt(0.0, QColor(255, 255, 255, 48));
++		rim.setColorAt(0.5, QColor(255, 255, 255, 14));
++		rim.setColorAt(1.0, QColor(210, 34, 64, 42));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(r, rad, rad);
+ 	} else {
+ 		p.fillRect(rect(), _st->textBg);
+ 
+diff --git a/ui/widgets/widgets.style b/ui/widgets/widgets.style
+index 078cd86..48f07c8 100644
+--- a/ui/widgets/widgets.style
++++ b/ui/widgets/widgets.style
+@@ -993,7 +993,7 @@ defaultPopupMenu: PopupMenu {
+ 
+ 	menu: defaultMenu;
+ 
+-	radius: 8px;
++	radius: 16px;
+ 	duration: 150;
+ 	showDuration: 200;
+ }
+diff --git a/ui/wrap/vertical_blocks.cpp b/ui/wrap/vertical_blocks.cpp
+index 9daebee..de9404c 100644
+--- a/ui/wrap/vertical_blocks.cpp
++++ b/ui/wrap/vertical_blocks.cpp
+@@ -27,7 +27,7 @@ enum class Neighbor {
+ 
+ class Divider final : public RpWidget {
+ public:
+-	Divider(QWidget *parent, int skip, bool text);
++	Divider(QWidget *parent, int skip, bool text, bool drawLines = true);
+ 
+ 	[[nodiscard]] FlatLabel *label() const;
+ 	bool setNeighbors(Neighbor above, Neighbor below);
+@@ -44,6 +44,7 @@ private:
+ 
+ 	const style::DividerBar &_st;
+ 	const int _skip = 0;
++	const bool _drawLines = true;
+ 	object_ptr<FlatLabel> _label = { nullptr };
+ 	Neighbor _above = Neighbor::Content;
+ 	Neighbor _below = Neighbor::Content;
+@@ -51,10 +52,11 @@ private:
+ 
+ };
+ 
+-Divider::Divider(QWidget *parent, int skip, bool text)
++Divider::Divider(QWidget *parent, int skip, bool text, bool drawLines)
+ : RpWidget(parent)
+ , _st(st::defaultDividerLabel.bar)
+-, _skip(skip) {
++, _skip(skip)
++, _drawLines(drawLines) {
+ 	if (text) {
+ 		_label.create(this, st::defaultDividerLabel.label);
+ 		_label->heightValue() | rpl::on_next([=] {
+@@ -115,6 +117,10 @@ int Divider::resizeGetHeight(int newWidth) {
+ void Divider::paintEvent(QPaintEvent *e) {
+ 	auto p = QPainter(this);
+ 
++	if (!_label && !_drawLines) {
++		p.fillRect(e->rect(), _st.bg);
++		return;
++	}
+ 	const auto top = topSkip();
+ 	const auto bottom = height() - bottomSkip();
+ 	p.fillRect(0, top, width(), bottom - top, _st.bg);
+@@ -173,7 +179,7 @@ struct VerticalBlocks::State {
+ 
+ VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
+ : layout(layout)
+-, args(args) {
++, args(std::move(args)) {
+ 	InvokeQueued(layout, [=] {
+ 		refresh();
+ 		building = false;
+@@ -181,7 +187,13 @@ VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
+ }
+ 
+ void VerticalBlocks::State::addPart(Part &&part) {
+-	const auto raw = layout->add(std::move(part.widget));
++	const auto fullWidth = part.fullWidth;
++	const auto raw = layout->add(
++		std::move(part.widget),
++		fullWidth ? style::margins() : args.blockMargin);
++	if (raw && !fullWidth && args.decorateBlock) {
++		args.decorateBlock(raw);
++	}
+ 	const auto index = int(items.size());
+ 	const auto slide = dynamic_cast<SlideWrap<RpWidget>*>(raw);
+ 	items.push_back({ .kind = Kind::Part, .part = raw, .slide = slide });
+@@ -206,7 +218,11 @@ int VerticalBlocks::State::addDivider(Kind kind) {
+ 	const auto text = (kind != Kind::Separator);
+ 	const auto wrap = layout->add(object_ptr<SlideWrap<Divider>>(
+ 		layout,
+-		object_ptr<Divider>(layout, args.skip, text)));
++		object_ptr<Divider>(
++			layout,
++			args.skip,
++			text,
++			args.paintDividerLines)));
+ 	if (args.duration) {
+ 		wrap->setDuration(*args.duration);
+ 	}
+diff --git a/ui/wrap/vertical_blocks.h b/ui/wrap/vertical_blocks.h
+index 6c0bf6d..7903f0d 100644
+--- a/ui/wrap/vertical_blocks.h
++++ b/ui/wrap/vertical_blocks.h
+@@ -8,6 +8,9 @@
+ 
+ #include "base/object_ptr.h"
+ #include "ui/text/text_entity.h"
++#include "ui/style/style_core_types.h"
++
++#include <functional>
+ 
+ namespace Ui {
+ 
+@@ -21,10 +24,14 @@ public:
+ 		int skip = 0;
+ 		std::optional<int> duration;
+ 		bool closingDivider = false;
++		style::margins blockMargin = style::margins();
++		bool paintDividerLines = true;
++		std::function<void(not_null<RpWidget*>)> decorateBlock = nullptr;
+ 	};
+ 	struct Part {
+ 		object_ptr<RpWidget> widget = { nullptr };
+ 		rpl::producer<bool> shown;
++		bool fullWidth = false;
+ 	};
+ 	struct Text {
+ 		rpl::producer<TextWithEntities> text;

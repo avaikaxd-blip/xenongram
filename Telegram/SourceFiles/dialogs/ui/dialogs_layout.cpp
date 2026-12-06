@@ -514,7 +514,15 @@ void PaintRow(
 		auto ripple = context.active
 			? st::dialogsRippleBgActive
 			: st::dialogsRippleBg;
+		p.save();
+		auto clipPath = QPainterPath();
+		clipPath.addRoundedRect(
+			QRectF(geometry).adjusted(6., 2., -6., -2.),
+			14.,
+			14.);
+		p.setClipPath(clipPath, Qt::IntersectClip);
 		row->paintRipple(p, 0, 0, context.width, &ripple->c);
+		p.restore();
 	}
 
 	if (flags & Flag::SavedMessages) {

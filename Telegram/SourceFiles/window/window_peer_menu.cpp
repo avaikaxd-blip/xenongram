@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/random.h"
 #include "base/unique_qptr.h"
 #include "base/unixtime.h"
+#include "base/weak_ptr.h"
 #include "boxes/filters/edit_filter_chats_list.h"
 #include "boxes/peers/add_bot_to_chat_box.h"
 #include "boxes/peers/add_participants_box.h"
@@ -2267,8 +2268,16 @@ void Filler::addXenonLocalProfile() {
 			|| user->isVerifyCodes()) {
 			return;
 		}
-		_addAction(QStringLiteral("Локальный профиль"), [=] {
-			Xenongram::ShowLocalProfileBox(_controller, user);
+		const auto weakController = base::make_weak(_controller);
+		const auto weakUser = base::make_weak(user);
+		_addAction(QStringLiteral("Локальный профиль"), [weakController, weakUser] {
+			base::call_delayed(st::defaultPopupMenu.showDuration, [weakController, weakUser] {
+				const auto controller = weakController.get();
+				const auto target = weakUser.get();
+				if (controller && target) {
+					Xenongram::ShowLocalProfileBox(controller, target);
+				}
+			});
 		}, &st::menuIconEdit);
 	}
 }

@@ -192,17 +192,20 @@ private:
 
 [[nodiscard]] rpl::producer<TextWithEntities> RecentGiftsValue(
 		not_null<PeerData*> peer) {
-	using namespace rpl::mappers;
 	return PeerGiftsCountValue(
 		peer
-	) | rpl::filter(
-		_1 > 0
-	) | rpl::take(1) | rpl::map([=](int) {
+	) | rpl::distinct_until_changed() | rpl::map([=](int count) {
+		if (count <= 0) {
+			return rpl::single(TextWithEntities()) | rpl::type_erased();
+		}
 		return rpl::producer<TextWithEntities>([=](auto consumer) {
 			peer->session().recentSharedGifts().request(peer, [=](
 					std::vector<Data::SavedStarGift> gifts) {
 				auto result = TextWithEntities();
 				for (const auto &gift : gifts) {
+					if (!gift.info.document) {
+						continue;
+					}
 					if (result.empty()) {
 						result.append(' ');
 					}
@@ -212,7 +215,7 @@ private:
 				consumer.put_next(std::move(result));
 			});
 			return rpl::lifetime();
-		});
+		}) | rpl::type_erased();
 	}) | rpl::flatten_latest();
 }
 

@@ -396,8 +396,14 @@ pub extern "C" fn xg_process_rss_kb() -> u64 {
     resident_pages.saturating_mul(4)
 }
 
-static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(0);
-static LAST_UNLOAD_MS: AtomicU64 = AtomicU64::new(0);
+static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST_UNLOAD_MS: AtomicU64 = AtomicU64::new(u64::MAX);
+static LAST_DEEP_MS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+#[inline]
+fn cooldown_elapsed(now_ms: u64, last_ms: u64, cooldown_ms: u64) -> bool {
+    last_ms == u64::MAX || now_ms.saturating_sub(last_ms) >= cooldown_ms
+}
 
 #[no_mangle]
 pub extern "C" fn xg_ram_governor_tick(
@@ -406,22 +412,43 @@ pub extern "C" fn xg_ram_governor_tick(
     force_check: bool,
 ) -> u32 {
     let rss_kb = xg_process_rss_kb();
-    let trim_threshold_kb: u64 = if window_minimized { 180 * 1024 } else { 320 * 1024 };
-    let unload_threshold_kb: u64 = if window_minimized { 220 * 1024 } else { 420 * 1024 };
+    let trim_threshold_kb: u64 = if window_minimized { 110 * 1024 } else { 180 * 1024 };
+    let unload_threshold_kb: u64 = if window_minimized { 140 * 1024 } else { 230 * 1024 };
+    let deep_threshold_kb: u64 = if window_minimized { 165 * 1024 } else { 270 * 1024 };
 
     let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
     let last_unload = LAST_UNLOAD_MS.load(Ordering::Relaxed);
+    let last_deep = LAST_DEEP_MS.load(Ordering::Relaxed);
 
     let mut actions = 0u32;
-    if force_check || (rss_kb >= trim_threshold_kb && now_ms.saturating_sub(last_trim) >= 12_000) {
+    if force_check
+        || (rss_kb >= trim_threshold_kb
+            && cooldown_elapsed(now_ms, last_trim, if window_minimized { 8_000 } else { 10_000 }))
+    {
         LAST_TRIM_MS.store(now_ms, Ordering::Relaxed);
         actions |= 1;
     }
     if (force_check && window_minimized)
-        || (rss_kb >= unload_threshold_kb && now_ms.saturating_sub(last_unload) >= 45_000)
+        || (rss_kb >= unload_threshold_kb
+            && cooldown_elapsed(
+                now_ms,
+                last_unload,
+                if window_minimized { 15_000 } else { 25_000 },
+            ))
     {
         LAST_UNLOAD_MS.store(now_ms, Ordering::Relaxed);
         actions |= 2;
+    }
+    if (force_check && window_minimized)
+        || (rss_kb >= deep_threshold_kb
+            && cooldown_elapsed(
+                now_ms,
+                last_deep,
+                if window_minimized { 25_000 } else { 35_000 },
+            ))
+    {
+        LAST_DEEP_MS.store(now_ms, Ordering::Relaxed);
+        actions |= 4;
     }
     actions
 }

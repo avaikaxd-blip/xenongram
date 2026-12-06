@@ -586,6 +586,9 @@ IconFactory CachedIconFactory::createMethod() {
 		if (media->loaded()) {
 			// The factory could unload the media in case its cache
 			// file was removed, don't cache a blank icon in that case.
+			if (_cache.size() >= 24) {
+				_cache.clear();
+			}
 			_cache.emplace(owned, result);
 		}
 		return result;

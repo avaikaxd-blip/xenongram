@@ -41,8 +41,22 @@ constexpr auto kMaxPinnedGifts = 6;
 	const auto maxCount = onlyPinnedToTop ? kMaxPinnedGifts : kMaxGifts;
 	auto result = std::vector<Data::SavedStarGift>();
 	result.reserve(std::min(int(custom.size() + base.size()), maxCount));
+	const auto isDup = [&](const Data::SavedStarGift &cand) {
+		const auto candSlug = cand.info.unique ? cand.info.unique->slug : QString();
+		for (const auto &existing : result) {
+			if (cand.info.id && existing.info.id == cand.info.id) {
+				return true;
+			}
+			if (!candSlug.isEmpty()
+				&& existing.info.unique
+				&& existing.info.unique->slug == candSlug) {
+				return true;
+			}
+		}
+		return false;
+	};
 	for (auto &g : custom) {
-		if (!onlyPinnedToTop || g.pinned) {
+		if ((!onlyPinnedToTop || g.pinned) && !isDup(g)) {
 			result.push_back(std::move(g));
 			if (int(result.size()) >= maxCount) {
 				return result;
@@ -50,9 +64,11 @@ constexpr auto kMaxPinnedGifts = 6;
 		}
 	}
 	for (auto &g : base) {
-		result.push_back(std::move(g));
-		if (int(result.size()) >= maxCount) {
-			break;
+		if (!isDup(g)) {
+			result.push_back(std::move(g));
+			if (int(result.size()) >= maxCount) {
+				break;
+			}
 		}
 	}
 	return result;

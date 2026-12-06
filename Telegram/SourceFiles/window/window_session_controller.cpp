@@ -142,7 +142,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Window {
 namespace {
 
-constexpr auto kCustomThemesInMemory = 5;
+constexpr auto kCustomThemesInMemory = 1;
 constexpr auto kMaxChatEntryHistorySize = 50;
 
 base::options::toggle OptionExternalMediaViewer({
@@ -3894,6 +3894,15 @@ void SessionController::setChatStyleTheme(
 
 void SessionController::clearCachedChatThemes() {
 	_customChatThemes.clear();
+	const auto active = _chatStyleTheme.lock();
+	_lastUsedCustomChatThemes.erase(
+		std::remove_if(
+			begin(_lastUsedCustomChatThemes),
+			end(_lastUsedCustomChatThemes),
+			[&](const std::shared_ptr<Ui::ChatTheme> &theme) {
+				return theme != active;
+			}),
+		end(_lastUsedCustomChatThemes));
 }
 
 void SessionController::overridePeerTheme(

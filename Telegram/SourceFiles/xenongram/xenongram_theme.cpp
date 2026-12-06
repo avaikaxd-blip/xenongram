@@ -3,21 +3,48 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_theme.h"
 
+#include "crl/crl_time.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
+#include "ui/rp_widget.h"
 #include "window/themes/window_theme.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 
+#include <QtCore/QEvent>
+#include <QtCore/QObject>
+#include <QtCore/QPointer>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainterPath>
 #include <QtGui/QRadialGradient>
 #include <QtWidgets/QWidget>
+
+#include <algorithm>
+#include <deque>
+#include <unordered_map>
 
 namespace Xenongram::Theme {
 namespace {
 
 constexpr auto kBlurSampleSize = 224;
 constexpr auto kBlurRadius = 26;
+constexpr auto kLiveCaptureScale = 0.34;
+constexpr auto kLiveCaptureIntervalMs = crl::time(16);
+constexpr auto kMaxBackdropCacheEntries = 10;
+constexpr auto kMaxAvatarHeroCacheEntries = 6;
+
+thread_local int gBackdropCaptureDepth = 0;
+
+struct CaptureGuard final {
+	CaptureGuard() {
+		++gBackdropCaptureDepth;
+	}
+	~CaptureGuard() {
+		--gBackdropCaptureDepth;
+	}
+	CaptureGuard(const CaptureGuard &) = delete;
+	CaptureGuard &operator=(const CaptureGuard &) = delete;
+};
 
 struct BlurredWallpaperCache {
 	uint64 paperId = 0;
@@ -90,20 +117,240 @@ void DrawBlurredWallpaperMapped(
 	p.drawImage(localRect, blurred, srcRect);
 }
 
+struct BackdropCacheEntry {
+	QPointer<QObject> guard;
+	QImage blurred;
+	double luma = 0.08;
+	QRect srcRect;
+	QSize targetSize;
+	uint64 dirtySeq = 0;
+	crl::time lastCaptureMs = 0;
+};
+
+struct BackdropDirtyState {
+	uint64 seq = 1;
+	QPointer<QWidget> overlay;
+};
+
+class BackdropDirtyFilter final : public QObject {
+public:
+	explicit BackdropDirtyFilter(
+		QWidget *sourceInner,
+		QWidget *glassOverlay)
+	: QObject(sourceInner) {
+		_state.overlay = glassOverlay;
+		if (glassOverlay) {
+			QObject::connect(glassOverlay, &QObject::destroyed, this, [this] {
+				deleteLater();
+			});
+		}
+	}
+
+	uint64 sequence() const {
+		return _state.seq;
+	}
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override {
+		if (!InBackdropCapture()) {
+			switch (event->type()) {
+			case QEvent::Paint:
+			case QEvent::Resize:
+			case QEvent::UpdateRequest:
+				++_state.seq;
+				if (_state.overlay && _state.overlay->isVisible()) {
+					_state.overlay->update();
+				}
+				break;
+			default:
+				break;
+			}
+		}
+		return QObject::eventFilter(watched, event);
+	}
+
+private:
+	BackdropDirtyState _state;
+};
+
+std::unordered_map<const QWidget*, BackdropCacheEntry> &BackdropCache() {
+	static std::unordered_map<const QWidget*, BackdropCacheEntry> cache;
+	return cache;
+}
+
+std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
+	static std::unordered_map<const QWidget*, BackdropDirtyFilter*> map;
+	return map;
+}
+
+[[nodiscard]] BackdropCacheEntry *AcquireLiveBackdrop(
+		const QWidget *glassWidget,
+		const QRectF &glassRect,
+		const QWidget *sourceInner,
+		const QWidget *sourceViewport) {
+	if (!glassWidget
+		|| !sourceInner
+		|| !sourceInner->isVisible()
+		|| glassRect.width() < 8.
+		|| glassRect.height() < 8.
+		|| InBackdropCapture()) {
+		return nullptr;
+	}
+	const auto win = glassWidget->window();
+	if (!win || win != sourceInner->window()) {
+		return nullptr;
+	}
+
+	auto &cache = BackdropCache();
+	if (cache.size() >= kMaxBackdropCacheEntries) {
+		for (auto it = cache.begin(); it != cache.end();) {
+			if (!it->second.guard) {
+				it = cache.erase(it);
+			} else {
+				++it;
+			}
+		}
+		if (cache.size() >= kMaxBackdropCacheEntries) {
+			cache.clear();
+		}
+	}
+
+	auto &entry = cache[glassWidget];
+	if (!entry.guard) {
+		auto *nonConst = const_cast<QWidget*>(glassWidget);
+		entry.guard = nonConst;
+		QObject::connect(nonConst, &QObject::destroyed, [glassWidget] {
+			BackdropCache().erase(glassWidget);
+		});
+	}
+
+	const auto innerOrigin = glassWidget->mapTo(
+		const_cast<QWidget*>(sourceInner),
+		glassRect.topLeft().toPoint());
+	const auto targetInInner = QRect(innerOrigin, glassRect.size().toSize());
+	auto clipInInner = sourceInner->rect();
+	if (sourceViewport) {
+		const auto vpOrigin = sourceViewport->mapTo(
+			const_cast<QWidget*>(sourceInner),
+			QPoint(0, 0));
+		clipInInner = clipInInner.intersected(
+			QRect(vpOrigin, sourceViewport->size()));
+	}
+	const auto validSrc = targetInInner.intersected(clipInInner);
+	const auto targetSize = targetInInner.size();
+	uint64 seq = 1;
+	if (const auto fit = DirtyFilters().find(glassWidget);
+			fit != DirtyFilters().end() && fit->second) {
+		seq = fit->second->sequence();
+	}
+
+	const auto now = crl::now();
+	const auto unchanged = !entry.blurred.isNull()
+		&& entry.srcRect == targetInInner
+		&& entry.targetSize == targetSize
+		&& entry.dirtySeq == seq;
+	if (unchanged || (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < kLiveCaptureIntervalMs && entry.srcRect == targetInInner)) {
+		return &entry;
+	}
+
+	const auto imgW = std::clamp(int(std::lround(glassRect.width() * kLiveCaptureScale)), 16, 640);
+	const auto imgH = std::clamp(int(std::lround(glassRect.height() * kLiveCaptureScale)), 16, 480);
+	QImage sampled(imgW, imgH, QImage::Format_ARGB32_Premultiplied);
+	sampled.fill(QColor(8, 8, 13, 255));
+
+	{
+		CaptureGuard guard;
+		QPainter cp(&sampled);
+		const auto sx = qreal(imgW) / std::max(1., glassRect.width());
+		const auto sy = qreal(imgH) / std::max(1., glassRect.height());
+		cp.scale(sx, sy);
+
+		DrawBlurredWallpaperMapped(
+			cp,
+			glassWidget,
+			QRectF(0., 0., glassRect.width(), glassRect.height()));
+
+		if (!validSrc.isEmpty()) {
+			const auto dstOffset = validSrc.topLeft() - targetInInner.topLeft();
+			const_cast<QWidget*>(sourceInner)->render(
+				&cp,
+				dstOffset,
+				QRegion(validSrc),
+				QWidget::DrawChildren);
+		}
+	}
+
+	BoxBlurRgbaInPlace(sampled, 5, 3);
+	entry.luma = MeasureImageLuminanceRust(sampled);
+	entry.blurred = std::move(sampled);
+	entry.srcRect = targetInInner;
+	entry.targetSize = targetSize;
+	entry.dirtySeq = seq;
+	entry.lastCaptureMs = now;
+	return &entry;
+}
+
+struct AvatarHeroEntry {
+	quint64 key = 0;
+	QSize targetSize;
+	qint64 cacheKey = 0;
+	QImage image;
+};
+
+[[nodiscard]] QImage ResolveBlurredAvatarHero(
+		const QImage &avatar,
+		quint64 key,
+		const QSize &targetSize) {
+	if (avatar.isNull() || targetSize.isEmpty()) {
+		return {};
+	}
+	static std::deque<AvatarHeroEntry> cache;
+	const auto avKey = avatar.cacheKey();
+	const auto sampleSize = QSize(
+		std::clamp(targetSize.width() / 2, 120, 320),
+		std::clamp(targetSize.height() / 2, 120, 280));
+	for (const auto &it : cache) {
+		if (it.key == key && it.cacheKey == avKey && it.targetSize == sampleSize) {
+			return it.image;
+		}
+	}
+	auto scaled = avatar.scaled(
+		sampleSize,
+		Qt::KeepAspectRatioByExpanding,
+		Qt::SmoothTransformation);
+	if (scaled.width() > sampleSize.width() || scaled.height() > sampleSize.height()) {
+		const auto x = std::max(0, (scaled.width() - sampleSize.width()) / 2);
+		const auto y = std::max(0, (scaled.height() - sampleSize.height()) / 3);
+		scaled = scaled.copy(x, y, sampleSize.width(), sampleSize.height());
+	}
+	if (scaled.format() != QImage::Format_ARGB32_Premultiplied) {
+		scaled = std::move(scaled).convertToFormat(
+			QImage::Format_ARGB32_Premultiplied);
+	}
+	BoxBlurRgbaInPlace(scaled, 15, 3);
+	if (cache.size() >= kMaxAvatarHeroCacheEntries) {
+		cache.pop_back();
+	}
+	cache.push_front({ key, sampleSize, avKey, scaled });
+	return scaled;
+}
+
 void DrawSpecularBorder(
 		QPainter &p,
 		const QPainterPath &path,
 		const QRectF &rect,
-		bool crimsonAccent) {
+		bool crimsonAccent,
+		qreal hover = 0.) {
 	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	if (crimsonAccent) {
-		penGrad.setColorAt(0.0, QColor(255, 130, 152, 82));
-		penGrad.setColorAt(0.45, QColor(214, 34, 64, 64));
-		penGrad.setColorAt(1.0, QColor(255, 255, 255, 18));
+		penGrad.setColorAt(0.0, QColor(255, 168, 184, int(104 + hover * 32)));
+		penGrad.setColorAt(0.42, QColor(228, 44, 76, int(74 + hover * 30)));
+		penGrad.setColorAt(1.0, QColor(255, 255, 255, 28));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 34));
-		penGrad.setColorAt(0.4, QColor(255, 255, 255, 14));
-		penGrad.setColorAt(1.0, QColor(200, 30, 58, 22));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(56 + hover * 28)));
+		penGrad.setColorAt(0.36, QColor(255, 255, 255, int(18 + hover * 10)));
+		penGrad.setColorAt(0.80, QColor(255, 255, 255, 10));
+		penGrad.setColorAt(1.0, QColor(214, 34, 64, int(36 + hover * 26)));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
@@ -171,6 +418,445 @@ void DrawSpecularBorder(
 
 } // namespace
 
+bool InBackdropCapture() {
+	return gBackdropCaptureDepth > 0;
+}
+
+int BackdropCaptureDepth() {
+	return gBackdropCaptureDepth;
+}
+
+void InstallBackdropDirtyTracker(QWidget *sourceInner, QWidget *glassOverlay) {
+	if (!sourceInner || !glassOverlay) {
+		return;
+	}
+	if (const auto existing = DirtyFilters().find(glassOverlay);
+			existing != DirtyFilters().end() && existing->second) {
+		if (existing->second->parent() == sourceInner) {
+			return;
+		}
+		existing->second->deleteLater();
+	}
+	auto *filter = new BackdropDirtyFilter(sourceInner, glassOverlay);
+	sourceInner->installEventFilter(filter);
+	DirtyFilters()[glassOverlay] = filter;
+	QObject::connect(glassOverlay, &QObject::destroyed, [glassOverlay] {
+		DirtyFilters().erase(glassOverlay);
+	});
+}
+
+void PaintLiquidGlassSurface(
+		QPainter &p,
+		const QRectF &rect,
+		const QWidget *glassWidget,
+		const LiquidGlassStyle &style,
+		const QWidget *sourceInner,
+		const QWidget *sourceViewport) {
+	if (rect.isEmpty() || rect.width() < 4. || rect.height() < 4.) {
+		return;
+	}
+	const auto r = std::min({ style.radius, rect.width() * 0.5, rect.height() * 0.5 });
+	const auto inner = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+	auto path = QPainterPath();
+	path.addRoundedRect(inner, r, r);
+
+	p.save();
+	auto hq = PainterHighQualityEnabler(p);
+
+	if (style.outerFill.isValid() && style.outerFill.alpha() > 0) {
+		QPainterPath outerPath;
+		outerPath.addRect(rect);
+		outerPath.addPath(path);
+		p.setPen(Qt::NoPen);
+		p.setBrush(style.outerFill);
+		p.drawPath(outerPath);
+	}
+
+	// Layer 1: Soft contact elevation shadow under floating capsules.
+	if (style.floatingShadow) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(QColor(0, 0, 0, 56));
+		p.drawRoundedRect(inner.adjusted(-1.0, 2.5, 1.0, 4.5), r + 1.0, r + 1.0);
+		p.setBrush(QColor(0, 0, 0, 88));
+		p.drawRoundedRect(inner.adjusted(0.0, 1.0, 0.0, 2.0), r, r);
+	}
+
+	// Layer 2: Clipped live scene backdrop + Rust box blur + lens refraction.
+	p.save();
+	p.setClipPath(path);
+
+	double luma = 0.08;
+	if (const auto *entry = AcquireLiveBackdrop(
+			glassWidget,
+			rect,
+			sourceInner,
+			sourceViewport)) {
+		luma = entry->luma;
+		const auto zoomSrc = (rect.height() <= 140.)
+			? QRectF(entry->blurred.rect()).adjusted(
+				entry->blurred.width() * 0.025,
+				entry->blurred.height() * 0.025,
+				-entry->blurred.width() * 0.025,
+				-entry->blurred.height() * 0.025)
+			: QRectF(entry->blurred.rect());
+		p.drawImage(inner, entry->blurred, zoomSrc);
+	} else {
+		p.fillPath(path, QColor(9, 9, 14, 215));
+		p.setOpacity(0.55);
+		DrawBlurredWallpaperMapped(p, glassWidget, rect);
+		p.setOpacity(1.0);
+	}
+
+	// Layer 3: Rust-luminance-adaptive smoked Obsidian / Razor-Crimson glass veil.
+	const auto adapt = std::clamp(luma / 0.65, 0., 1.);
+	const auto alpha = std::clamp(
+		int(style.baseAlpha - 16 + adapt * 52 + style.hover * 20),
+		120,
+		236);
+	auto veil = QLinearGradient(inner.topLeft(), inner.bottomLeft());
+	if (style.activeCrimson) {
+		veil.setColorAt(0.0, QColor(172, 22, 48, std::max(alpha, 198)));
+		veil.setColorAt(1.0, QColor(88, 11, 24, std::min(238, std::max(alpha + 24, 218))));
+	} else {
+		veil.setColorAt(0.0, QColor(20, 20, 30, alpha));
+		veil.setColorAt(1.0, QColor(9, 9, 15, std::min(236, alpha + 22)));
+	}
+	p.fillRect(inner, veil);
+
+	// Layer 4: Upper curved internal caustic sheen.
+	if (style.drawCaustic) {
+		auto caustic = QLinearGradient(
+			inner.topLeft(),
+			QPointF(inner.left(), inner.top() + inner.height() * 0.40));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 36 : int(20 + style.hover * 10)));
+		caustic.setColorAt(0.55, QColor(255, 255, 255, style.activeCrimson ? 10 : 5));
+		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.fillRect(inner, caustic);
+	}
+
+	// Layer 5: Subtle lower optical crimson bounce inside dark obsidian glass.
+	if (style.drawCrimsonEdge) {
+		auto bounce = QLinearGradient(
+			QPointF(inner.left(), inner.bottom() - inner.height() * 0.22),
+			inner.bottomLeft());
+		bounce.setColorAt(0.0, QColor(214, 34, 64, 0));
+		bounce.setColorAt(1.0, QColor(214, 34, 64, style.activeCrimson ? 42 : int(18 + style.hover * 16)));
+		p.fillRect(inner, bounce);
+	}
+
+	p.restore();
+
+	// Layer 6: 1px asymmetric optical Fresnel specular border.
+	DrawSpecularBorder(p, path, inner, style.activeCrimson, style.hover);
+	p.restore();
+}
+
+void PaintLiquidGlassOrb(
+		QPainter &p,
+		const QRectF &rect,
+		const QWidget *glassWidget,
+		bool crimson,
+		qreal hover,
+		bool floatingShadow,
+		const QWidget *sourceInner,
+		const QWidget *sourceViewport) {
+	if (rect.isEmpty()) {
+		return;
+	}
+	LiquidGlassStyle style;
+	style.radius = std::min(rect.width(), rect.height()) * 0.5;
+	style.activeCrimson = crimson;
+	style.hover = hover;
+	style.floatingShadow = floatingShadow;
+	style.baseAlpha = crimson ? 210 : 158;
+	PaintLiquidGlassSurface(
+		p,
+		rect,
+		glassWidget,
+		style,
+		sourceInner,
+		sourceViewport);
+}
+
+void PaintAvatarAmbientBackdrop(
+		QPainter &p,
+		const QRect &rect,
+		const QRect &clip,
+		const QImage &avatar,
+		quint64 key,
+		qreal scrollProgress,
+		qreal cornerRadius,
+		bool roundBottom) {
+	if (rect.isEmpty()) {
+		return;
+	}
+	if (avatar.isNull()) {
+		PaintProfileTopBarBackdrop(p, rect, clip, cornerRadius, roundBottom);
+		return;
+	}
+	p.save();
+	if (roundBottom && cornerRadius > 0.) {
+		auto path = QPainterPath();
+		path.addRoundedRect(
+			QRectF(rect).adjusted(0., 0., 0., cornerRadius + 1.),
+			cornerRadius,
+			cornerRadius);
+		PainterHighQualityEnabler hq(p);
+		p.setClipPath(path);
+	} else {
+		p.setClipRect(rect.intersected(clip));
+	}
+
+	const auto blurred = ResolveBlurredAvatarHero(avatar, key, rect.size());
+	p.fillRect(rect, QColor(8, 8, 12));
+	if (!blurred.isNull()) {
+		p.setOpacity(std::clamp(0.86 - scrollProgress * 0.28, 0.35, 0.88));
+		p.drawImage(rect, blurred);
+		p.setOpacity(1.0);
+	}
+
+	// Obsidian depth veil fading cleanly into grouped card canvas #060609.
+	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
+	veil.setColorAt(0.0, QColor(9, 8, 14, 128));
+	veil.setColorAt(0.55, QColor(8, 8, 12, 184));
+	veil.setColorAt(1.0, QColor(6, 6, 9, 252));
+	p.fillRect(rect, veil);
+
+	// Subtle centered crimson optical halo.
+	const auto center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.38);
+	auto aura = QRadialGradient(center, std::max(rect.width(), rect.height()) * 0.65);
+	aura.setColorAt(0.0, QColor(186, 26, 56, 46));
+	aura.setColorAt(0.6, QColor(92, 12, 28, 18));
+	aura.setColorAt(1.0, QColor(7, 7, 11, 0));
+	p.fillRect(rect, aura);
+
+	p.fillRect(
+		rect.left(),
+		rect.bottom(),
+		rect.width(),
+		1,
+		QColor(255, 255, 255, 16));
+	p.restore();
+}
+
+void PaintGlassCard(
+		QPainter &p,
+		const QRectF &rect,
+		qreal radius,
+		bool crimsonTint,
+		qreal hover) {
+	if (rect.width() < 6. || rect.height() < 6.) {
+		return;
+	}
+	const auto r = std::min({ radius, rect.width() * 0.5, rect.height() * 0.5 });
+	const auto inner = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+	QPainterPath path;
+	path.addRoundedRect(inner, r, r);
+
+	p.save();
+	PainterHighQualityEnabler hq(p);
+
+	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
+	if (crimsonTint) {
+		fill.setColorAt(0.0, QColor(44, 13, 21, int(224 + hover * 16)));
+		fill.setColorAt(1.0, QColor(18, 9, 14, 240));
+	} else {
+		fill.setColorAt(0.0, QColor(20, 20, 30, int(220 + hover * 16)));
+		fill.setColorAt(1.0, QColor(12, 12, 19, 238));
+	}
+	p.setPen(Qt::NoPen);
+	p.setBrush(fill);
+	p.drawPath(path);
+
+	auto caustic = QLinearGradient(
+		inner.topLeft(),
+		QPointF(inner.left(), inner.top() + std::min(36., inner.height() * 0.35)));
+	caustic.setColorAt(0.0, QColor(255, 255, 255, 14));
+	caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
+	p.setBrush(caustic);
+	p.drawPath(path);
+
+	DrawSpecularBorder(p, path, inner, crimsonTint, hover);
+	p.restore();
+}
+
+void PaintRoundedCardCornerMask(
+		QPainter &p,
+		const QRect &rect,
+		qreal radius,
+		const QColor &outerCanvasColor,
+		bool paintRim,
+		bool crimsonRim) {
+	if (rect.width() < 6 || rect.height() < 6 || radius <= 0.) {
+		return;
+	}
+	const auto r = std::min({ radius, rect.width() * 0.5, rect.height() * 0.5 });
+	const auto rf = QRectF(rect);
+	const auto inner = rf.adjusted(0.5, 0.5, -0.5, -0.5);
+
+	QPainterPath mask;
+	mask.setFillRule(Qt::OddEvenFill);
+	mask.addRect(rf);
+	mask.addRoundedRect(inner, r, r);
+
+	p.save();
+	PainterHighQualityEnabler hq(p);
+	p.setPen(Qt::NoPen);
+	p.setBrush(outerCanvasColor);
+	p.drawPath(mask);
+
+	if (paintRim) {
+		QPainterPath rimPath;
+		rimPath.addRoundedRect(inner, r, r);
+		DrawSpecularBorder(p, rimPath, inner, crimsonRim, 0.);
+	}
+	p.restore();
+}
+
+void InstallGlassCardDecoration(
+		Ui::RpWidget *card,
+		qreal radius,
+		std::function<QColor()> outerCanvasColor,
+		bool crimsonRim) {
+	if (!card) {
+		return;
+	}
+	if (card->property("xgGlassCardInstalled").toBool()) {
+		return;
+	}
+	card->setProperty("xgGlassCardInstalled", true);
+
+	class GlassCardOverlay final : public QWidget {
+	public:
+		GlassCardOverlay(
+			QWidget *parent,
+			qreal r,
+			std::function<QColor()> canvasColor,
+			bool crimson)
+		: QWidget(parent)
+		, _radius(r)
+		, _canvasColor(std::move(canvasColor))
+		, _crimsonRim(crimson) {
+			setAttribute(Qt::WA_TransparentForMouseEvents);
+			setAttribute(Qt::WA_NoSystemBackground);
+			setFocusPolicy(Qt::NoFocus);
+		}
+
+	protected:
+		void paintEvent(QPaintEvent *e) override {
+			Q_UNUSED(e);
+			if (width() < 6 || height() < 6) {
+				return;
+			}
+			QPainter p(this);
+			const auto outer = _canvasColor
+				? _canvasColor()
+				: QColor(6, 6, 9);
+			PaintRoundedCardCornerMask(
+				p,
+				rect(),
+				_radius,
+				outer,
+				true,
+				_crimsonRim);
+		}
+
+	private:
+		qreal _radius = 16.;
+		std::function<QColor()> _canvasColor;
+		bool _crimsonRim = false;
+	};
+
+	class CardRaiseFilter final : public QObject {
+	public:
+		CardRaiseFilter(QWidget *parent, QWidget *overlay)
+		: QObject(parent)
+		, _card(parent)
+		, _overlay(overlay) {
+		}
+
+	protected:
+		bool eventFilter(QObject *watched, QEvent *event) override {
+			if (watched == _card && _overlay) {
+				switch (event->type()) {
+				case QEvent::Resize:
+				case QEvent::Show:
+				case QEvent::LayoutRequest:
+				case QEvent::ChildAdded:
+					_overlay->setGeometry(_card->rect());
+					_overlay->raise();
+					break;
+				default:
+					break;
+				}
+			}
+			return QObject::eventFilter(watched, event);
+		}
+
+	private:
+		QPointer<QWidget> _card;
+		QPointer<QWidget> _overlay;
+	};
+
+	card->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		Q_UNUSED(clip);
+		if (card->width() < 6 || card->height() < 6) {
+			return;
+		}
+		QPainter p(card);
+		PaintGlassCard(
+			p,
+			QRectF(card->rect()),
+			radius,
+			crimsonRim,
+			0.);
+	}, card->lifetime());
+
+	auto *overlay = new GlassCardOverlay(
+		card,
+		radius,
+		std::move(outerCanvasColor),
+		crimsonRim);
+	overlay->setGeometry(card->rect());
+	overlay->show();
+	overlay->raise();
+	card->installEventFilter(new CardRaiseFilter(card, overlay));
+}
+
+void PaintLiquidGlassTabPill(
+		QPainter &p,
+		const QRectF &rect,
+		qreal active) {
+	if (rect.width() < 8. || rect.height() < 8.) {
+		return;
+	}
+	const auto r = std::min(rect.height() * 0.5, rect.width() * 0.5);
+	const auto inner = rect.adjusted(0.5, 0.5, -0.5, -0.5);
+	QPainterPath path;
+	path.addRoundedRect(inner, r, r);
+
+	p.save();
+	PainterHighQualityEnabler hq(p);
+	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
+	fill.setColorAt(0.0, QColor(148, 22, 46, int(172 + active * 48)));
+	fill.setColorAt(1.0, QColor(72, 11, 24, int(196 + active * 38)));
+	p.setPen(Qt::NoPen);
+	p.setBrush(fill);
+	p.drawPath(path);
+
+	auto gloss = QLinearGradient(
+		inner.topLeft(),
+		QPointF(inner.left(), inner.center().y()));
+	gloss.setColorAt(0.0, QColor(255, 255, 255, 32));
+	gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
+	p.setBrush(gloss);
+	p.drawPath(path);
+
+	DrawSpecularBorder(p, path, inner, true, active * 0.5);
+	p.restore();
+}
+
 void PaintFrostedBar(
 		QPainter &p,
 		const QWidget *widget,
@@ -234,11 +920,11 @@ void PaintGlassPanel(
 	const auto alpha = std::clamp(baseAlpha, 90, 252);
 	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 	if (crimsonAccent) {
-		fill.setColorAt(0.0, QColor(68, 16, 29, alpha));
-		fill.setColorAt(1.0, QColor(28, 8, 14, std::min(252, alpha + 16)));
+		fill.setColorAt(0.0, QColor(112, 18, 38, alpha));
+		fill.setColorAt(1.0, QColor(42, 8, 17, std::min(252, alpha + 16)));
 	} else {
-		fill.setColorAt(0.0, QColor(22, 22, 32, alpha));
-		fill.setColorAt(1.0, QColor(11, 11, 17, std::min(252, alpha + 14)));
+		fill.setColorAt(0.0, QColor(24, 24, 35, alpha));
+		fill.setColorAt(1.0, QColor(12, 12, 19, std::min(252, alpha + 14)));
 	}
 
 	p.save();
@@ -250,7 +936,7 @@ void PaintGlassPanel(
 	auto sheen = QLinearGradient(
 		inner.topLeft(),
 		QPointF(inner.left(), inner.top() + inner.height() * 0.42));
-	sheen.setColorAt(0.0, QColor(255, 255, 255, crimsonAccent ? 22 : 14));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, crimsonAccent ? 28 : 16));
 	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.setBrush(sheen);
 	p.drawPath(path);
@@ -266,23 +952,12 @@ void PaintFrostedRoundedSurface(
 		qreal radius,
 		bool crimsonAccent,
 		int baseAlpha) {
-	if (rect.isEmpty() || rect.width() < 2. || rect.height() < 2.) {
-		return;
-	}
-	const auto r = std::min({ radius, rect.width() * 0.5, rect.height() * 0.5 });
-	const auto inner = rect.adjusted(0.5, 0.5, -0.5, -0.5);
-	auto path = QPainterPath();
-	path.addRoundedRect(inner, r, r);
-
-	p.save();
-	auto hq = PainterHighQualityEnabler(p);
-	p.setClipPath(path);
-	p.setOpacity(0.45);
-	DrawBlurredWallpaperMapped(p, widget, rect);
-	p.setOpacity(1.0);
-	p.restore();
-
-	PaintGlassPanel(p, rect, radius, crimsonAccent, baseAlpha);
+	LiquidGlassStyle style;
+	style.radius = radius;
+	style.activeCrimson = crimsonAccent;
+	style.floatingShadow = false;
+	style.baseAlpha = std::clamp(baseAlpha, 120, 236);
+	PaintLiquidGlassSurface(p, rect, widget, style, nullptr, nullptr);
 }
 
 void PaintGlassDialogRow(
@@ -294,27 +969,29 @@ void PaintGlassDialogRow(
 	if (geometry.isEmpty()) {
 		return;
 	}
-	p.fillRect(geometry, outerBg);
+	if (outerBg.style() != Qt::NoBrush && outerBg.color().alpha() > 0) {
+		p.fillRect(geometry, outerBg);
+	}
 	if (!active && !selected) {
 		return;
 	}
 	const auto inset = (geometry.width() > 96) ? 6.0 : 4.0;
 	const auto card = QRectF(geometry).adjusted(inset, 2.0, -inset, -2.0);
-	const auto radius = (card.height() < 44.0) ? 8.0 : 11.0;
+	const auto radius = (card.height() < 44.0) ? 10.0 : 14.0;
 
-	PaintGlassPanel(p, card, radius, active, active ? 236 : 196);
+	PaintGlassPanel(p, card, radius, active, active ? 228 : 186);
 
 	if (active && card.height() >= 20.0) {
 		const auto pillW = 3.0;
-		const auto pillH = std::min(card.height() * 0.44, 22.0);
+		const auto pillH = std::min(card.height() * 0.46, 22.0);
 		const auto pill = QRectF(
-			card.left() + 3.0,
+			card.left() + 4.0,
 			card.center().y() - pillH * 0.5,
 			pillW,
 			pillH);
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);
-		p.setBrush(QColor(255, 64, 96, 235));
+		p.setBrush(QColor(255, 76, 108, 240));
 		p.drawRoundedRect(pill, 1.5, 1.5);
 	}
 }
@@ -351,18 +1028,30 @@ void PaintGlassBubbleRim(
 
 	p.save();
 	auto hq = PainterHighQualityEnabler(p);
+
+	// Delicate top internal caustic sheen inside chat bubbles.
+	p.save();
+	p.setClipPath(path);
+	auto sheen = QLinearGradient(
+		r.topLeft(),
+		QPointF(r.left(), r.top() + std::min(28., r.height() * 0.25)));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 14 : 9));
+	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+	p.fillRect(r, sheen);
+	p.restore();
+
 	auto penGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
 	if (selected) {
-		penGrad.setColorAt(0.0, QColor(255, 128, 150, 120));
-		penGrad.setColorAt(1.0, QColor(214, 34, 64, 72));
+		penGrad.setColorAt(0.0, QColor(255, 152, 170, 148));
+		penGrad.setColorAt(1.0, QColor(224, 36, 68, 92));
 	} else if (outbg) {
-		penGrad.setColorAt(0.0, QColor(255, 108, 134, 72));
-		penGrad.setColorAt(0.45, QColor(200, 30, 58, 36));
-		penGrad.setColorAt(1.0, QColor(255, 255, 255, 14));
+		penGrad.setColorAt(0.0, QColor(255, 138, 158, 92));
+		penGrad.setColorAt(0.45, QColor(214, 34, 64, 48));
+		penGrad.setColorAt(1.0, QColor(255, 255, 255, 20));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 32));
-		penGrad.setColorAt(0.5, QColor(255, 255, 255, 12));
-		penGrad.setColorAt(1.0, QColor(200, 30, 58, 20));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, 44));
+		penGrad.setColorAt(0.5, QColor(255, 255, 255, 14));
+		penGrad.setColorAt(1.0, QColor(200, 30, 58, 28));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
@@ -380,8 +1069,9 @@ void PaintGlassServicePillRim(
 	const auto r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
 	auto hq = PainterHighQualityEnabler(p);
 	auto penGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
-	penGrad.setColorAt(0.0, QColor(255, 255, 255, 42));
-	penGrad.setColorAt(1.0, QColor(200, 30, 58, 36));
+	penGrad.setColorAt(0.0, QColor(255, 255, 255, 58));
+	penGrad.setColorAt(0.5, QColor(255, 255, 255, 16));
+	penGrad.setColorAt(1.0, QColor(214, 34, 64, 48));
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawRoundedRect(r, radius, radius);
@@ -410,17 +1100,17 @@ void PaintProfileTopBarBackdrop(
 	}
 
 	auto baseGrad = QLinearGradient(rect.topLeft(), rect.bottomLeft());
-	baseGrad.setColorAt(0.0, QColor(14, 9, 13));
+	baseGrad.setColorAt(0.0, QColor(16, 10, 15));
 	baseGrad.setColorAt(0.55, QColor(11, 10, 16));
-	baseGrad.setColorAt(1.0, QColor(9, 9, 14));
+	baseGrad.setColorAt(1.0, QColor(7, 7, 11));
 	p.fillRect(rect, baseGrad);
 
 	const auto center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.36);
 	const auto glowRadius = std::max(rect.width(), rect.height()) * 0.72;
 	auto crimsonGlow = QRadialGradient(center, glowRadius);
-	crimsonGlow.setColorAt(0.0, QColor(168, 24, 52, 54));
-	crimsonGlow.setColorAt(0.55, QColor(96, 14, 30, 20));
-	crimsonGlow.setColorAt(1.0, QColor(10, 10, 15, 0));
+	crimsonGlow.setColorAt(0.0, QColor(178, 24, 54, 64));
+	crimsonGlow.setColorAt(0.55, QColor(96, 14, 30, 22));
+	crimsonGlow.setColorAt(1.0, QColor(7, 7, 11, 0));
 	p.fillRect(rect, crimsonGlow);
 
 	p.fillRect(

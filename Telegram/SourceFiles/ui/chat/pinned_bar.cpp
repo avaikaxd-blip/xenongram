@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -30,19 +31,39 @@ PinnedBar::PinnedBar(
 	_wrap.hide(anim::type::instant);
 	_shadow->hide();
 
-	_shadow->showOn(rpl::combine(
-		_wrap.shownValue(),
-		_wrap.heightValue(),
-		rpl::mappers::_1 && rpl::mappers::_2 > 0
-	) | rpl::filter([=](bool shown) {
-		return (shown == _shadow->isHidden());
-	}));
-
 	_wrap.entity()->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
-		QPainter(_wrap.entity()).fillRect(clip, st::historyPinnedBg);
+		auto p = QPainter(_wrap.entity());
+		const auto entity = _wrap.entity();
+		const auto capsule = QRectF(entity->rect()).adjusted(12., 3., -12., -3.);
+		if (capsule.width() > 24. && capsule.height() > 14.) {
+			auto *srcInner = qobject_cast<QWidget*>(
+				_wrap.property("xgBackdropInner").value<QObject*>());
+			auto *srcViewport = qobject_cast<QWidget*>(
+				_wrap.property("xgBackdropViewport").value<QObject*>());
+			Xenongram::Theme::LiquidGlassStyle st;
+			st.radius = 15.;
+			st.baseAlpha = 148;
+			st.floatingShadow = true;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				capsule,
+				entity,
+				st,
+				srcInner,
+				srcViewport);
+			p.setPen(Qt::NoPen);
+			p.setBrush(Xenongram::Theme::kGlassCrimsonBright);
+			p.drawRoundedRect(
+				QRectF(
+					capsule.left() + 8.,
+					capsule.top() + 8.,
+					3.,
+					std::max(10., capsule.height() - 16.)),
+				1.5,
+				1.5);
+		}
 	}, lifetime());
-	_wrap.setAttribute(Qt::WA_OpaquePaintEvent);
 
 	if (customEmojiPausedChanges) {
 		std::move(
@@ -134,9 +155,12 @@ void PinnedBar::setRightButton(object_ptr<Ui::RpWidget> button) {
 }
 
 void PinnedBar::updateControlsGeometry(QRect wrapGeometry) {
-	_bar->widget()->resizeToWidth(wrapGeometry.width());
+	const auto insetX = (wrapGeometry.width() > 64) ? 14 : 0;
+	const auto innerWidth = std::max(0, wrapGeometry.width() - 2 * insetX);
+	_bar->widget()->move(insetX, 0);
+	_bar->widget()->resizeToWidth(innerWidth);
 	if (_right.button) {
-		_right.button->moveToRight(0, 0);
+		_right.button->moveToRight(insetX + 2, 0);
 	}
 }
 

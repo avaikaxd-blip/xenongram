@@ -1,3 +1,16 @@
+diff --git a/lottie/details/lottie_cache.cpp b/lottie/details/lottie_cache.cpp
+index d68ee71..29e3e92 100644
+--- a/lottie/details/lottie_cache.cpp
++++ b/lottie/details/lottie_cache.cpp
+@@ -19,7 +19,7 @@ namespace Lottie {
+ namespace {
+ 
+ // Must not exceed max database allowed entry size.
+-constexpr auto kMaxCacheSize = 10 * 1024 * 1024;
++constexpr auto kMaxCacheSize = 4 * 1024 * 1024;
+ 
+ } // namespace
+ 
 diff --git a/lottie/lottie_multi_player.cpp b/lottie/lottie_multi_player.cpp
 index 809bef0..deb3aa8 100644
 --- a/lottie/lottie_multi_player.cpp

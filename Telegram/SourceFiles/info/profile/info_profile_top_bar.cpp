@@ -109,6 +109,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_theme.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
@@ -121,6 +122,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtGui/QClipboard>
 #include <QtGui/QDragMoveEvent>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QLinearGradient>
 
 namespace Info::Profile {
 namespace {
@@ -207,18 +209,24 @@ void BackdropIconButton::setBackdropColor(std::optional<QColor> color) {
 }
 
 void BackdropIconButton::paintEvent(QPaintEvent *e) {
-	const auto shown = _backdropColor
-		? _overAnimation.value(isOver() ? 1. : 0.)
-		: 0.;
-	if (shown > 0.) {
+	if (width() >= 24 && height() >= 24) {
 		auto p = QPainter(this);
-		auto hq = PainterHighQualityEnabler(p);
-		p.setOpacity(shown);
-		p.setPen(Qt::NoPen);
-		p.setBrush(_rippleColor.color());
-		p.drawEllipse(QRect(
-			st().rippleAreaPosition,
-			QSize(st().rippleAreaSize, st().rippleAreaSize)));
+		const auto diameter = std::clamp(
+			qreal(std::min(width(), height()) - 6),
+			28.,
+			36.);
+		const auto orbRect = QRectF(
+			(width() - diameter) * 0.5,
+			(height() - diameter) * 0.5,
+			diameter,
+			diameter);
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			orbRect,
+			this,
+			false,
+			_overAnimation.value(isOver() ? 1. : 0.),
+			true);
 	}
 	Ui::IconButton::paintEvent(e);
 }
@@ -919,7 +927,7 @@ void TopBar::finalizeActions(
 			const auto buttonRect = button->geometry().translated(
 				extend.left(),
 				extend.top());
-			shadow->paint(p, buttonRect, st::boxRadius, opacity);
+			shadow->paint(p, buttonRect, 16, opacity);
 		}
 	}, shadowRaw->lifetime());
 
@@ -1514,6 +1522,9 @@ Fn<void()> TopBar::setupUserpicButton(
 	}
 
 	const auto openPhoto = [=, peer = _peer] {
+		if (!peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(peer)) {
+			return;
+		}
 		if (const auto id = peer->userpicPhotoId()) {
 			if (const auto photo = peer->owner().photo(id); photo->date()) {
 				controller->openPhoto(photo, peer);
@@ -3118,7 +3129,41 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		}
 	}
 	if (!_hasGradientBg) {
-		paintEdges(p, clipBounds);
+		if (!_savedMessages && !_topicIconView && !_peer->isMonoforum()) {
+			const auto key = _peer->userpicUniqueKey(_userpicView);
+			const auto overlayActive = _uploadOverlay && _uploadOverlay->shown();
+			const auto awaitingCloud = _waitingUserpicCloudLoad
+				&& !_peer->userpicCloudImage(_userpicView);
+			if (!overlayActive && !awaitingCloud && (_cachedUserpic.isNull() || _userpicUniqueKey != key)) {
+				_waitingUserpicCloudLoad = false;
+				_userpicUniqueKey = key;
+				const auto fullSize = st::infoProfileTopBarPhotoSize;
+				const auto scaled = fullSize * style::DevicePixelRatio();
+				const auto radius = (_source == Source::Community)
+					? std::optional<int>(
+						int(scaled * Ui::ForumUserpicRadiusMultiplier()))
+					: std::nullopt;
+				_cachedUserpic = PeerData::GenerateUserpicImage(
+					_peer,
+					_userpicView,
+					scaled,
+					radius);
+				_cachedUserpic.setDevicePixelRatio(style::DevicePixelRatio());
+			}
+		}
+		if (!_cachedUserpic.isNull()) {
+			Xenongram::Theme::PaintAvatarAmbientBackdrop(
+				p,
+				rect(),
+				clipBounds,
+				_cachedUserpic,
+				_peer->id.value,
+				1. - _progress.current(),
+				_roundEdges ? st::boxRadius : 0.,
+				clipTouchesRoundedCorners(clipBounds));
+		} else {
+			paintEdges(p, clipBounds);
+		}
 	} else {
 		const auto x = (width()
 			- _cachedGradient.width() / style::DevicePixelRatio())
@@ -3153,6 +3198,30 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	if (clipBounds.intersects(geometry)) {
 		paintUserpic(p, geometry);
+		if (_progress.current() > 0.15
+			&& !_topicIconView
+			&& !_peer->isMonoforum()) {
+			p.save();
+			auto hq = PainterHighQualityEnabler(p);
+			const auto haloRect = QRectF(geometry).adjusted(
+				-1.2,
+				-1.2,
+				1.2,
+				1.2);
+			auto halo = QLinearGradient(
+				haloRect.topLeft(),
+				haloRect.bottomLeft());
+			halo.setColorAt(0.0, QColor(255, 255, 255, 84));
+			halo.setColorAt(0.55, QColor(240, 75, 102, 104));
+			halo.setColorAt(1.0, QColor(255, 255, 255, 32));
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QBrush(halo), 1.6));
+			const auto radius = (_source == Source::Community)
+				? (haloRect.width() * Ui::ForumUserpicRadiusMultiplier())
+				: (haloRect.width() * 0.5);
+			p.drawRoundedRect(haloRect, radius, radius);
+			p.restore();
+		}
 		paintStoryOutline(p, geometry);
 	}
 
@@ -3380,6 +3449,10 @@ void TopBar::fillTopBarMenu(
 }
 
 void TopBar::updateVideoUserpic() {
+	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(_peer)) {
+		_videoUserpicPlayer = nullptr;
+		return;
+	}
 	const auto id = _peer->userpicPhotoId();
 	if (!id) {
 		_videoUserpicPlayer = nullptr;
@@ -3684,6 +3757,9 @@ void TopBar::setupNewGifts(
 		i < filteredGifts.size() && i < kMaxPinnedToTopGifts;
 		++i) {
 		const auto &gift = filteredGifts[i];
+		if (!gift.info.document) {
+			continue;
+		}
 		const auto document = _peer->owner().document(
 			gift.info.document->id);
 		auto entry = PinnedToTopGiftEntry();

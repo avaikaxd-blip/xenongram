@@ -134,8 +134,6 @@ TopBarWidget::TopBarWidget(
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
-	setAttribute(Qt::WA_OpaquePaintEvent);
-
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_sendNow->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -526,7 +524,7 @@ bool TopBarWidget::eventFilter(QObject *obj, QEvent *e) {
 }
 
 int TopBarWidget::resizeGetHeight(int newWidth) {
-	return st::topBarHeight;
+	return st::topBarHeight + 12;
 }
 
 void TopBarWidget::paintEvent(QPaintEvent *e) {
@@ -543,15 +541,59 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		: -st::topBarHeight;
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
-	Xenongram::Theme::PaintFrostedBar(
+	const auto topPad = 5;
+	const auto sidePad = (_narrowRatio > 0.5) ? 4 : 10;
+	const auto pillRect = QRectF(
+		sidePad,
+		topPad,
+		std::max(0, width() - 2 * sidePad),
+		st::topBarHeight);
+	auto *srcInner = qobject_cast<QWidget*>(
+		property("xgBackdropInner").value<QObject*>());
+	auto *srcViewport = qobject_cast<QWidget*>(
+		property("xgBackdropViewport").value<QObject*>());
+	Xenongram::Theme::LiquidGlassStyle glassStyle;
+	glassStyle.radius = 22.;
+	glassStyle.baseAlpha = 148;
+	glassStyle.floatingShadow = true;
+	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
+		pillRect,
 		this,
-		QRect(0, 0, width(), st::topBarHeight),
-		false,
-		true,
-		212);
+		glassStyle,
+		srcInner,
+		srcViewport);
+
+	if (slidingTop < -st::topBarHeight / 2 && _narrowRatio < 0.85) {
+		const auto paintButtonOrb = [&](const Ui::RpWidget *btn) {
+			if (!btn || btn->isHidden()) {
+				return;
+			}
+			const auto orb = QRectF(
+				btn->x() + (btn->width() - 34.) * 0.5,
+				btn->y() + (btn->height() - 34.) * 0.5,
+				34.,
+				34.);
+			if (pillRect.contains(orb)) {
+				Xenongram::Theme::PaintLiquidGlassOrb(
+					p,
+					orb,
+					this,
+					false,
+					0.1,
+					false);
+			}
+		};
+		paintButtonOrb(_back.data());
+		paintButtonOrb(_search.data());
+		paintButtonOrb(_call.data());
+		paintButtonOrb(_groupCall.data());
+		paintButtonOrb(_infoToggle.data());
+		paintButtonOrb(_menuToggle.data());
+	}
+
 	if (slidingTop < 0) {
-		p.translate(0, slidingTop + st::topBarHeight);
+		p.translate(0, topPad + slidingTop + st::topBarHeight);
 		paintTopBar(p);
 	}
 }
@@ -650,7 +692,7 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			p.setFont(st::historySavedFont);
 			p.drawTextLeft(
 				nameleft,
-				(height() - st::historySavedFont->height) / 2,
+				(st::topBarHeight - st::historySavedFont->height) / 2,
 				width(),
 				text);
 			p.setOpacity(1.);
@@ -1169,13 +1211,19 @@ void TopBarWidget::updateControlsGeometry() {
 		_jumpToDate.destroy();
 		_chooseFromUser.destroy();
 	}
+	const auto kPillTopPad = 5;
+	const auto kPillSidePad = (_narrowRatio > 0.5) ? 0 : 10;
 	auto searchFieldTop = _searchField
 		? countSelectedButtonsTop(_searchShown.value(_searchMode ? 1. : 0.))
 		: -st::topBarHeight;
 	const auto otherButtonsTop = std::max(selectedButtonsTop, searchFieldTop)
-		+ st::topBarHeight;
-	const auto backButtonTop = selectedButtonsTop + st::topBarHeight;
+		+ st::topBarHeight
+		+ kPillTopPad;
+	const auto backButtonTop = selectedButtonsTop
+		+ st::topBarHeight
+		+ kPillTopPad;
 	auto buttonsLeft = st::topBarActionSkip
+		+ kPillSidePad
 		+ (_controller->adaptive().isOneColumn() ? 0 : st::lineWidth);
 	auto buttonsWidth = (_forward->isHidden() ? 0 : _forward->contentWidth())
 		+ (_sendNow->isHidden() ? 0 : _sendNow->contentWidth())
@@ -1184,14 +1232,14 @@ void TopBarWidget::updateControlsGeometry() {
 	buttonsWidth += buttonsLeft + st::topBarActionSkip * 3;
 
 	auto widthLeft = std::min(
-		width() - buttonsWidth,
+		width() - buttonsWidth - kPillSidePad,
 		-2 * st::defaultActiveButton.width);
 	auto buttonFullWidth = std::min(-(widthLeft / 2), 0);
 	_forward->setFullWidth(buttonFullWidth);
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
 
-	selectedButtonsTop += (height() - _forward->height()) / 2;
+	selectedButtonsTop += kPillTopPad + (st::topBarHeight - _forward->height()) / 2;
 
 	_forward->moveToLeft(buttonsLeft, selectedButtonsTop);
 	if (!_forward->isHidden()) {
@@ -1234,17 +1282,17 @@ void TopBarWidget::updateControlsGeometry() {
 			button->setCornerRadii(left, right, left, right);
 		}
 	}
-	_clear->moveToRight(st::topBarActionSkip, selectedButtonsTop);
+	_clear->moveToRight(st::topBarActionSkip + kPillSidePad, selectedButtonsTop);
 
 	if (!_cancelChoose->isHidden()) {
-		_leftTaken = 0;
+		_leftTaken = kPillSidePad;
 		_cancelChoose->moveToLeft(_leftTaken, otherButtonsTop);
 		_leftTaken += _cancelChoose->width();
 	} else if (_back->isHidden()) {
-		_leftTaken = st::topBarArrowPadding.right();
+		_leftTaken = kPillSidePad + st::topBarArrowPadding.right();
 	} else {
 		_leftTaken = anim::interpolate(
-			0,
+			kPillSidePad,
 			(_narrowWidth - _back->width()) / 2,
 			_narrowRatio);
 		_back->moveToLeft(_leftTaken, backButtonTop);
@@ -1268,11 +1316,13 @@ void TopBarWidget::updateControlsGeometry() {
 
 	if (_searchField) {
 		const auto fieldLeft = _back->isHidden()
-			? st::topBarArrowPadding.right()
+			? (kPillSidePad + st::topBarArrowPadding.right())
 			: _leftTaken;
-		const auto fieldTop = searchFieldTop
-			+ (height() - _searchField->height()) / 2;
-		const auto fieldRight = st::dialogsFilterSkip
+		const auto fieldTop = kPillTopPad
+			+ searchFieldTop
+			+ (st::topBarHeight - _searchField->height()) / 2;
+		const auto fieldRight = kPillSidePad
+			+ st::dialogsFilterSkip
 			+ st::dialogsFilterPadding.x();
 		const auto fieldWidth = width() - fieldLeft - fieldRight;
 		_searchField->setGeometryToLeft(
@@ -1295,14 +1345,14 @@ void TopBarWidget::updateControlsGeometry() {
 		updateSearchJumpToDateVisibility();
 	}
 
-	_rightTaken = 0;
+	_rightTaken = kPillSidePad;
 	if (rootChatsListBar() && _activeChat.key.folder()) {
 		const auto &toggle = st::topBarMenuToggle;
 		const auto narrowLeft = (_narrowWidth - toggle.icon.width()) / 2
 			- toggle.iconPosition.x();
 		_menuToggle->moveToLeft(
 			anim::interpolate(
-				width() - _menuToggle->width(),
+				width() - _menuToggle->width() - kPillSidePad,
 				narrowLeft,
 				_narrowRatio),
 			otherButtonsTop);
@@ -1341,7 +1391,6 @@ void TopBarWidget::finishAnimating() {
 void TopBarWidget::setAnimatingMode(bool enabled) {
 	if (_animatingMode != enabled) {
 		_animatingMode = enabled;
-		setAttribute(Qt::WA_OpaquePaintEvent, !_animatingMode);
 		finishAnimating();
 	} else if (!enabled) {
 		finishAnimating();

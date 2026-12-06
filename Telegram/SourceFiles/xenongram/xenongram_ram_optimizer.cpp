@@ -10,13 +10,16 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_peer.h"
 #include "data/data_session.h"
 #include "main/main_session.h"
+#include "ui/chat/chat_theme.h"
 #include "window/main_window.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
+#include <QtGui/QImageReader>
 #include <QtGui/QPixmapCache>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QWidget>
@@ -30,35 +33,13 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram {
 namespace {
 
-constexpr auto kDefaultPixmapCacheLimitKb = 16384; // 16 MB compact limit.
-constexpr auto kGovernorPollIntervalMs = 15000;
+constexpr auto kDefaultPixmapCacheLimitKb = 8192; // 8 MB active cap.
+constexpr auto kMinimizedPixmapCacheLimitKb = 2048; // 2 MB minimized cap.
+constexpr auto kGovernorPollIntervalMs = 8000;
 
 base::weak_ptr<Main::Session> GlobalSession;
 base::weak_ptr<Window::SessionController> GlobalController;
 QPointer<QTimer> GlobalGovernorTimer;
-
-void ExecuteMemoryActions(uint32_t actions) {
-	if (actions & 1u) {
-		QPixmapCache::clear();
-	}
-	if (actions & 2u) {
-		if (const auto session = GlobalSession.get()) {
-			PeerId keepPeerId = 0;
-			if (const auto controller = GlobalController.get()) {
-				const auto current = controller->activeChatCurrent();
-				if (const auto peer = current.peer()) {
-					keepPeerId = peer->id;
-				}
-			}
-			session->data().histories().unloadInactiveExcept(keepPeerId);
-		}
-	}
-#ifdef __GLIBC__
-	if (actions != 0) {
-		malloc_trim(0);
-	}
-#endif // __GLIBC__
-}
 
 [[nodiscard]] bool IsWindowMinimizedOrInactive() {
 	if (const auto controller = GlobalController.get()) {
@@ -70,6 +51,49 @@ void ExecuteMemoryActions(uint32_t actions) {
 	}
 	const auto state = QApplication::applicationState();
 	return (state != Qt::ApplicationActive);
+}
+
+void ExecuteMemoryActions(uint32_t actions) {
+	const auto minimized = IsWindowMinimizedOrInactive();
+	if (actions & 1u) {
+		QPixmapCache::clear();
+		QPixmapCache::setCacheLimit(
+			minimized ? kMinimizedPixmapCacheLimitKb : kDefaultPixmapCacheLimitKb);
+	}
+	if (actions & 2u) {
+		if (const auto session = GlobalSession.get()) {
+			if (minimized) {
+				session->data().histories().unloadAll();
+			} else {
+				PeerId keepPeerId = 0;
+				if (const auto controller = GlobalController.get()) {
+					const auto current = controller->activeChatCurrent();
+					if (const auto peer = current.peer()) {
+						keepPeerId = peer->id;
+					}
+				}
+				session->data().histories().unloadInactiveExcept(keepPeerId);
+			}
+		}
+		if (const auto controller = GlobalController.get()) {
+			controller->clearCachedChatThemes();
+			if (minimized) {
+				if (const auto &defTheme = controller->defaultChatTheme()) {
+					defTheme->clearBackgroundState();
+				}
+				controller->currentChatTheme()->clearBackgroundState();
+			}
+		}
+	}
+	if (actions & 4u) {
+		QPixmapCache::clear();
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
+#ifdef __GLIBC__
+	if (actions != 0) {
+		malloc_trim(0);
+	}
+#endif // __GLIBC__
 }
 
 } // namespace
@@ -130,15 +154,21 @@ QImage CompressedImage::toImage() const {
 
 void ConfigureLowRamStartup() {
 #ifdef __GLIBC__
-	// Keep glibc arena count small to avoid RSS bloat from background threads.
-	mallopt(M_ARENA_MAX, 2);
-	// Direct large allocations (>=128 KiB) via mmap so freed frames return to OS immediately.
-	mallopt(M_MMAP_THRESHOLD, 128 * 1024);
+	// Keep glibc arena count at 1 to eliminate multi-arena heap retention.
+	mallopt(M_ARENA_MAX, 1);
+	// Direct medium/large image buffers (>=64 KiB) via mmap so unmap returns pages immediately.
+	mallopt(M_MMAP_THRESHOLD, 64 * 1024);
+	// Aggressively trim trailing heap pages back to OS.
+	mallopt(M_TRIM_THRESHOLD, 32 * 1024);
+	mallopt(M_TOP_PAD, 0);
 #endif // __GLIBC__
 }
 
 void ConfigureQtCaches() {
 	QPixmapCache::setCacheLimit(kDefaultPixmapCacheLimitKb);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
+	QImageReader::setAllocationLimit(48);
+#endif // Qt >= 6.0
 }
 
 void InitRamGovernor(

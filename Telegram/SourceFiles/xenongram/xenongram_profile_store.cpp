@@ -6,6 +6,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "api/api_premium.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
+#include "base/weak_ptr.h"
 #include "data/components/recent_shared_media_gifts.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -64,6 +65,16 @@ struct ApplyingGuard final {
 		--gApplyingDepth;
 	}
 };
+
+std::map<PeerOverrideKey, mtpRequestId> &ChannelResolveRequests() {
+	static std::map<PeerOverrideKey, mtpRequestId> map;
+	return map;
+}
+
+std::map<PeerOverrideKey, mtpRequestId> &GiftResolveRequests() {
+	static std::map<PeerOverrideKey, mtpRequestId> map;
+	return map;
+}
 
 std::atomic<uint64> gAvatarRevision{ 1 };
 std::atomic<int32> gSyntheticGiftCounter{ 1 };
@@ -224,16 +235,22 @@ void ApplyEffectiveState(
 	}
 	user->setUsernames(effectiveUsernames);
 
-	const auto primaryUsername = effectiveUsernames.empty()
-		? QString()
-		: effectiveUsernames.front().username;
+	QString editableUsername;
+	for (const auto &u : effectiveUsernames) {
+		if (u.editable) {
+			editableUsername = u.username;
+			break;
+		}
+	}
+	const auto clearNameOrPhone = isDeleted
+		|| entry.firstName.has_value()
+		|| entry.lastName.has_value()
+		|| entry.anonymousPhone.has_value();
 	user->setName(
 		effectiveFirst,
 		effectiveLast,
-		entry.anonymousPhone.has_value()
-			? QString()
-			: orig.nameOrPhone,
-		primaryUsername);
+		clearNameOrPhone ? QString() : orig.nameOrPhone,
+		editableUsername);
 
 	// 4. Phone number.
 	const auto effectivePhone = entry.anonymousPhone.has_value()
@@ -570,13 +587,29 @@ void RemoveCustomGift(not_null<UserData*> user, uint64 giftId) {
 }
 
 void ClearAllCustomGifts(not_null<UserData*> user) {
+	auto removed = std::vector<std::pair<Data::SavedStarGiftId, QString>>();
 	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		for (const auto &g : entry.customGifts) {
+			removed.emplace_back(
+				g.manageId,
+				g.info.unique ? g.info.unique->slug : QString());
+		}
 		entry.customGifts.clear();
 	});
+	for (const auto &[id, slug] : removed) {
+		if (id || !slug.isEmpty()) {
+			user->session().data().notifyGiftUpdate({
+				.id = id,
+				.slug = slug,
+				.action = Data::GiftUpdate::Action::Unpin,
+			});
+		}
+	}
 }
 
 void ResetProfileOverride(not_null<UserData*> user) {
 	auto copy = LocalProfileOverride();
+	auto removed = std::vector<std::pair<Data::SavedStarGiftId, QString>>();
 	{
 		QMutexLocker lock(&ProfileMutex());
 		const PeerOverrideKey key{ &user->session(), user->id };
@@ -584,11 +617,25 @@ void ResetProfileOverride(not_null<UserData*> user) {
 		if (it == ProfileMap().end()) {
 			return;
 		}
+		for (const auto &g : it->second.customGifts) {
+			removed.emplace_back(
+				g.manageId,
+				g.info.unique ? g.info.unique->slug : QString());
+		}
 		copy.original = it->second.original;
 		ProfileMap().erase(it);
 	}
 	if (copy.original.captured) {
 		ApplyEffectiveState(user, copy);
+	}
+	for (const auto &[id, slug] : removed) {
+		if (id || !slug.isEmpty()) {
+			user->session().data().notifyGiftUpdate({
+				.id = id,
+				.slug = slug,
+				.action = Data::GiftUpdate::Action::Unpin,
+			});
+		}
 	}
 }
 
@@ -597,6 +644,12 @@ void ResolvePersonalChannel(
 		const QString &usernameOrLink,
 		Fn<void(bool ok, QString message)> done) {
 	const auto clean = NormalizeHandle(usernameOrLink);
+	const PeerOverrideKey reqKey{ &user->session(), user->id };
+	if (const auto prev = ChannelResolveRequests().find(reqKey);
+			prev != ChannelResolveRequests().end()) {
+		user->session().api().request(prev->second).cancel();
+		ChannelResolveRequests().erase(prev);
+	}
 	if (clean.isEmpty()) {
 		SetPersonalChannelOverride(user, std::nullopt, 0);
 		if (done) {
@@ -605,13 +658,20 @@ void ResolvePersonalChannel(
 		return;
 	}
 
-	const auto attachChannel = [=](not_null<ChannelData*> channel) {
+	const auto weakUser = base::make_weak(user);
+	const auto attachChannel = [weakUser, clean, done](
+			not_null<ChannelData*> channel) {
+		const auto targetUser = weakUser.get();
+		if (!targetUser) {
+			return;
+		}
 		channel->updateFull();
 		const auto channelId = peerToChannel(channel->id);
 		const auto msgId = LatestChannelPostId(channel);
-		SetPersonalChannelOverride(user, channelId, msgId);
+		SetPersonalChannelOverride(targetUser, channelId, msgId);
 		if (!msgId) {
-			user->session().api().request(MTPmessages_GetHistory(
+			const auto weakChannel = base::make_weak(channel);
+			targetUser->session().api().request(MTPmessages_GetHistory(
 				channel->input(),
 				MTP_int(0),
 				MTP_int(0),
@@ -620,17 +680,23 @@ void ResolvePersonalChannel(
 				MTP_int(0),
 				MTP_int(0),
 				MTP_long(0)
-			)).done([=](const MTPmessages_Messages &res) {
+			)).done([weakUser, weakChannel, channelId](
+					const MTPmessages_Messages &res) {
+				const auto u = weakUser.get();
+				const auto c = weakChannel.get();
+				if (!u || !c) {
+					return;
+				}
 				res.match([&](const MTPDmessages_messagesNotModified &) {
 				}, [&](const auto &d) {
-					channel->owner().processUsers(d.vusers());
-					channel->owner().processChats(d.vchats());
-					channel->owner().processMessages(
+					c->owner().processUsers(d.vusers());
+					c->owner().processChats(d.vchats());
+					c->owner().processMessages(
 						d.vmessages(),
 						NewMessageType::Existing);
 				});
-				if (const auto loaded = LatestChannelPostId(channel)) {
-					SetPersonalChannelOverride(user, channelId, loaded);
+				if (const auto loaded = LatestChannelPostId(c)) {
+					SetPersonalChannelOverride(u, channelId, loaded);
 				}
 			}).send();
 		}
@@ -646,26 +712,34 @@ void ResolvePersonalChannel(
 		}
 	}
 
-	user->session().api().request(MTPcontacts_ResolveUsername(
+	const auto reqId = user->session().api().request(MTPcontacts_ResolveUsername(
 		MTP_flags(0),
 		MTP_string(clean),
 		MTP_string(QString())
-	)).done([=](const MTPcontacts_ResolvedPeer &result) {
+	)).done([weakUser, reqKey, clean, done, attachChannel](
+			const MTPcontacts_ResolvedPeer &result) {
+		ChannelResolveRequests().erase(reqKey);
+		const auto targetUser = weakUser.get();
+		if (!targetUser) {
+			return;
+		}
 		const auto &data = result.data();
-		user->owner().processUsers(data.vusers());
-		user->owner().processChats(data.vchats());
-		const auto peer = user->owner().peerLoaded(peerFromMTP(data.vpeer()));
+		targetUser->owner().processUsers(data.vusers());
+		targetUser->owner().processChats(data.vchats());
+		const auto peer = targetUser->owner().peerLoaded(peerFromMTP(data.vpeer()));
 		if (const auto channel = peer ? peer->asChannel() : nullptr) {
 			attachChannel(channel);
 		} else if (done) {
 			done(false, QStringLiteral("@%1 не является каналом.").arg(clean));
 		}
-	}).fail([=](const MTP::Error &error) {
+	}).fail([reqKey, clean, done](const MTP::Error &error) {
+		ChannelResolveRequests().erase(reqKey);
 		if (done) {
 			done(false, QStringLiteral("Не удалось найти @%1 (%2)")
 				.arg(clean, error.type()));
 		}
 	}).send();
+	ChannelResolveRequests().emplace(reqKey, reqId);
 }
 
 void AddNftGiftFromLinkOrSlug(
@@ -680,13 +754,26 @@ void AddNftGiftFromLinkOrSlug(
 		}
 		return;
 	}
-	user->session().api().request(
+	const PeerOverrideKey reqKey{ &user->session(), user->id };
+	if (const auto prev = GiftResolveRequests().find(reqKey);
+			prev != GiftResolveRequests().end()) {
+		user->session().api().request(prev->second).cancel();
+		GiftResolveRequests().erase(prev);
+	}
+	const auto weakUser = base::make_weak(user);
+	const auto reqId = user->session().api().request(
 		MTPpayments_GetUniqueStarGift(MTP_string(slug))
-	).done([=](const MTPpayments_UniqueStarGift &result) {
+	).done([weakUser, reqKey, slug, setAsStatus, done](
+			const MTPpayments_UniqueStarGift &result) {
+		GiftResolveRequests().erase(reqKey);
+		const auto targetUser = weakUser.get();
+		if (!targetUser) {
+			return;
+		}
 		const auto &data = result.data();
-		user->owner().processUsers(data.vusers());
-		user->owner().processChats(data.vchats());
-		const auto parsed = Api::FromTL(&user->session(), data.vgift());
+		targetUser->owner().processUsers(data.vusers());
+		targetUser->owner().processChats(data.vchats());
+		const auto parsed = Api::FromTL(&targetUser->session(), data.vgift());
 		if (!parsed || !parsed->unique) {
 			if (done) {
 				done(false, QStringLiteral("Не удалось разобрать NFT %1.").arg(slug));
@@ -696,28 +783,43 @@ void AddNftGiftFromLinkOrSlug(
 		auto saved = Data::SavedStarGift{
 			.info = *parsed,
 		};
-		saved.fromId = user->id;
+		saved.fromId = targetUser->id;
 		saved.date = base::unixtime::now();
 		saved.giftNum = parsed->unique->number;
 		saved.pinned = true;
-		saved.mine = user->isSelf();
+		saved.mine = targetUser->isSelf();
 		const auto displayName = Data::UniqueGiftName(*parsed->unique);
-		AddCustomGift(user, std::move(saved), setAsStatus);
+		AddCustomGift(targetUser, std::move(saved), setAsStatus);
 		if (done) {
 			done(true, setAsStatus
 				? QStringLiteral("NFT %1 добавлен и установлен как статус.")
 					.arg(displayName)
 				: QStringLiteral("NFT %1 добавлен в профиль.").arg(displayName));
 		}
-	}).fail([=](const MTP::Error &error) {
+	}).fail([reqKey, slug, done](const MTP::Error &error) {
+		GiftResolveRequests().erase(reqKey);
 		if (done) {
 			done(false, QStringLiteral("NFT \"%1\" не найден (%2).")
 				.arg(slug, error.type()));
 		}
 	}).send();
+	GiftResolveRequests().emplace(reqKey, reqId);
 }
 
 DocumentData *FindFallbackGiftDocument(not_null<Main::Session*> session) {
+	DocumentData *nonLottieFallback = nullptr;
+	const auto pick = [&](DocumentData *doc) -> DocumentData* {
+		if (!doc || !doc->sticker()) {
+			return nullptr;
+		}
+		if (doc->sticker()->isLottie()) {
+			return doc;
+		}
+		if (!nonLottieFallback) {
+			nonLottieFallback = doc;
+		}
+		return nullptr;
+	};
 	auto &statuses = session->data().emojiStatuses();
 	for (const auto type : {
 			Data::EmojiStatuses::Type::Recent,
@@ -725,27 +827,29 @@ DocumentData *FindFallbackGiftDocument(not_null<Main::Session*> session) {
 			Data::EmojiStatuses::Type::Colored }) {
 		for (const auto &entry : statuses.list(type)) {
 			if (entry.documentId) {
-				const auto doc = session->data().document(entry.documentId);
-				if (doc && doc->sticker()) {
+				if (const auto doc = pick(session->data().document(entry.documentId))) {
 					return doc;
 				}
 			}
 		}
 	}
 	for (const auto &setEntry : session->data().stickers().sets()) {
+		if (!setEntry.second) {
+			continue;
+		}
 		for (const auto doc : setEntry.second->stickers) {
-			if (doc && doc->sticker()) {
-				return doc;
+			if (const auto found = pick(doc)) {
+				return found;
 			}
 		}
 	}
 	for (const auto &[doc, usedCount] : session->data().stickers().getRecentPack()) {
 		(void)usedCount;
-		if (doc->sticker()) {
-			return doc;
+		if (const auto found = pick(doc)) {
+			return found;
 		}
 	}
-	return nullptr;
+	return nonLottieFallback;
 }
 
 std::optional<Data::SavedStarGift> CreateSyntheticCustomGift(
@@ -893,7 +997,17 @@ UserDataFlags FilterServerFlags(
 	}
 	auto &entry = it->second;
 	EnsureSnapshotCapturedLocked(entry, user);
-	entry.original.flags = which;
+	const auto prevOrig = entry.original.flags;
+	auto nextOrig = which;
+	if (entry.deleted.has_value()) {
+		nextOrig = (nextOrig & ~UserDataFlag::Deleted)
+			| (prevOrig & UserDataFlag::Deleted);
+	}
+	if (entry.premium.has_value()) {
+		nextOrig = (nextOrig & ~UserDataFlag::Premium)
+			| (prevOrig & UserDataFlag::Premium);
+	}
+	entry.original.flags = nextOrig;
 	if (entry.deleted.has_value()) {
 		if (*entry.deleted) {
 			which |= UserDataFlag::Deleted;

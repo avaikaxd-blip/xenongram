@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_slider.h"
 
+#include "xenongram/xenongram_theme.h"
+
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/side_bar_button.h"
 
@@ -245,6 +247,18 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 
 	auto index = 0;
 	auto raisedIndex = -1;
+	const auto preShift = (activeIndex >= 0
+		&& activeIndex < int(_sections.size()))
+		? _sections[activeIndex].horizontalShift
+		: 0;
+	if (range.width > 0) {
+		const auto pillRect = myrtlrect(
+			std::max(range.left - 8, 2),
+			4,
+			std::min(width() - 4, range.width + 16),
+			std::max(16, height() - 8)).translated(preShift, 0);
+		Xenongram::Theme::PaintLiquidGlassTabPill(p, pillRect, 1.);
+	}
 	auto activeHorizontalShift = 0;
 	const auto drawSection = [&](Section &section) {
 		// const auto activeWidth = _st.barSnapToLabel
@@ -358,28 +372,7 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		index = raisedIndex;
 		drawSection(*_sections[raisedIndex].section);
 	}
-	if (_st.barSnapToLabel) {
-		const auto drawRect = [&](QRect rect, bool active) {
-			const auto &bar = active ? _barActive : _bar;
-			if (bar) {
-				bar->paint(p, rect);
-			} else {
-				p.fillRect(rect, active ? _st.barFgActive : _st.barFg);
-			}
-		};
-		const auto add = _st.barStroke / 2;
-		const auto from = std::max(range.left - add, 0);
-		const auto till = std::min(range.left + range.width + add, width());
-		if (from < till) {
-			drawRect(
-				myrtlrect(
-					from,
-					_st.barTop,
-					till - from,
-					_st.barStroke).translated(activeHorizontalShift, 0),
-				true);
-		}
-	}
+	Q_UNUSED(activeHorizontalShift);
 }
 
 void ChatsFiltersTabs::mousePressEvent(QMouseEvent *e) {

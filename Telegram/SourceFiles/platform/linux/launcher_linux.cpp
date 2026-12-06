@@ -120,6 +120,9 @@ Launcher::Launcher(int argc, char *argv[])
 : Core::Launcher(argc, argv) {
 #ifdef __GLIBC__
 	mallopt(M_ARENA_MAX, 1);
+	mallopt(M_MMAP_THRESHOLD, 64 * 1024);
+	mallopt(M_TRIM_THRESHOLD, 32 * 1024);
+	mallopt(M_TOP_PAD, 0);
 #endif // __GLIBC__
 }
 

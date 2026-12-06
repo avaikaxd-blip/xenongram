@@ -1221,9 +1221,19 @@ bool ShowCollectiblePhone(
 	}
 	const auto phone = match->captured(1);
 	const auto peerId = PeerId(match->captured(2).toULongLong());
-	controller->resolveCollectible(
-		peerId,
-		phone.startsWith('+') ? phone : '+' + phone);
+	const auto normalized = phone.startsWith('+') ? phone : ('+' + phone);
+	const auto weak = base::make_weak(controller);
+	controller->resolveCollectible(peerId, normalized, [weak, normalized](
+			const QString &e) {
+		if (e == u"COLLECTIBLE_NOT_FOUND"_q) {
+			if (const auto strong = weak.get()) {
+				TextUtilities::SetClipboardText({ normalized });
+				strong->showToast(Ui::Toast::Config{
+					.text = { QStringLiteral("Номер %1 скопирован").arg(normalized) },
+				});
+			}
+		}
+	});
 	return true;
 }
 

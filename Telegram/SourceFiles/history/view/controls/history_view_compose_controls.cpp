@@ -400,13 +400,28 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
-		Xenongram::Theme::PaintFrostedBar(
-			p,
-			this,
-			rect(),
-			true,
-			false,
-			212);
+		if (parentWidget()) {
+			auto *wrapParent = parentWidget()->parentWidget();
+			auto *srcInner = wrapParent
+				? qobject_cast<QWidget*>(
+					wrapParent->property("xgBackdropInner").value<QObject*>())
+				: nullptr;
+			auto *srcViewport = wrapParent
+				? qobject_cast<QWidget*>(
+					wrapParent->property("xgBackdropViewport").value<QObject*>())
+				: nullptr;
+			Xenongram::Theme::LiquidGlassStyle st;
+			st.radius = 18.;
+			st.baseAlpha = 152;
+			st.floatingShadow = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				QRectF(rect()).adjusted(12., 2., -12., 0.),
+				this,
+				st,
+				srcInner,
+				srcViewport);
+		}
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -5885,16 +5900,32 @@ void ComposeControls::updateAttachBotsMenu() {
 }
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
+	auto *parentHost = _wrap->parentWidget();
+	auto *srcInner = parentHost
+		? qobject_cast<QWidget*>(
+			parentHost->property("xgBackdropInner").value<QObject*>())
+		: nullptr;
+	auto *srcViewport = parentHost
+		? qobject_cast<QWidget*>(
+			parentHost->property("xgBackdropViewport").value<QObject*>())
+		: nullptr;
+	if (srcInner) {
+		Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, _wrap.get());
+	}
 	if (_backgroundRect) {
 		const auto r = _st.radius;
 		if (_commentsShown && !_commentsShown->isHidden()) {
-			Xenongram::Theme::PaintFrostedRoundedSurface(
+			Xenongram::Theme::LiquidGlassStyle cStyle;
+			cStyle.radius = r;
+			cStyle.baseAlpha = 152;
+			cStyle.floatingShadow = true;
+			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
-				_wrap.get(),
 				QRectF(_commentsShown->geometry()),
-				r,
-				false,
-				212);
+				_wrap.get(),
+				cStyle,
+				srcInner,
+				srcViewport);
 			full.setLeft(full.left()
 				+ _commentsShown->width()
 				+ _st.commentsSkip);
@@ -5904,21 +5935,29 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 				- _starsReaction->width()
 				- _st.starsSkip);
 		}
-		Xenongram::Theme::PaintFrostedRoundedSurface(
+		Xenongram::Theme::LiquidGlassStyle mainStyle;
+		mainStyle.radius = r;
+		mainStyle.baseAlpha = 152;
+		mainStyle.floatingShadow = true;
+		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,
-			_wrap.get(),
 			QRectF(full),
-			r,
-			false,
-			212);
-	} else {
-		Xenongram::Theme::PaintFrostedBar(
-			p,
 			_wrap.get(),
-			clip,
-			true,
-			false,
-			214);
+			mainStyle,
+			srcInner,
+			srcViewport);
+	} else {
+		Xenongram::Theme::LiquidGlassStyle barStyle;
+		barStyle.radius = 22.;
+		barStyle.baseAlpha = 152;
+		barStyle.floatingShadow = true;
+		Xenongram::Theme::PaintLiquidGlassSurface(
+			p,
+			QRectF(full).adjusted(12., 4., -12., -6.),
+			_wrap.get(),
+			barStyle,
+			srcInner,
+			srcViewport);
 	}
 }
 

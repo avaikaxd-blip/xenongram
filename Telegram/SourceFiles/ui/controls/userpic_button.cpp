@@ -54,6 +54,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "webrtc/webrtc_video_track.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -557,6 +558,9 @@ void UserpicButton::openPeerPhoto() {
 		return;
 	}
 
+	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(_peer)) {
+		return;
+	}
 	const auto id = _peer->userpicPhotoId();
 	if (!id) {
 		return;

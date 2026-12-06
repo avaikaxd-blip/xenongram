@@ -2014,17 +2014,17 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		QRegularExpression(QStringLiteral("^#?[0-9A-Fa-f]{0,6}$")),
 		_solidHexEdit));
 
-	QObject::connect(_solidSwatchBtn, &QPushButton::clicked, this, [=] {
+	QObject::connect(_solidSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
 		const QColor picked = QColorDialog::getColor(
 			_nameEffect.solidColor,
 			window(),
 			QStringLiteral("Цвет ника"));
-		if (picked.isValid()) {
-			_nameEffect.solidColor = picked;
-			UpdateColorButtonSwatch(_solidSwatchBtn, picked, true);
-			QSignalBlocker blocker(_solidHexEdit);
-			_solidHexEdit->setText(HexString(picked));
-			schedulePreviewRebuild();
+		if (weak && picked.isValid()) {
+			weak->_nameEffect.solidColor = picked;
+			UpdateColorButtonSwatch(weak->_solidSwatchBtn, picked, true);
+			QSignalBlocker blocker(weak->_solidHexEdit);
+			weak->_solidHexEdit->setText(HexString(picked));
+			weak->schedulePreviewRebuild();
 		}
 	});
 	QObject::connect(_solidHexEdit, &QLineEdit::textEdited, this, [=](const QString &text) {
@@ -2067,15 +2067,15 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		_glowSwatchBtn->setVisible(!checked);
 		schedulePreviewRebuild();
 	});
-	QObject::connect(_glowSwatchBtn, &QPushButton::clicked, this, [=] {
+	QObject::connect(_glowSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
 		const QColor picked = QColorDialog::getColor(
 			_nameEffect.glowColor,
 			window(),
 			QStringLiteral("Цвет свечения"));
-		if (picked.isValid()) {
-			_nameEffect.glowColor = picked;
-			UpdateColorButtonSwatch(_glowSwatchBtn, picked, true);
-			schedulePreviewRebuild();
+		if (weak && picked.isValid()) {
+			weak->_nameEffect.glowColor = picked;
+			UpdateColorButtonSwatch(weak->_glowSwatchBtn, picked, true);
+			weak->schedulePreviewRebuild();
 		}
 	});
 
@@ -2139,7 +2139,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 	_addMultiColorBtn = new QPushButton(QStringLiteral("+ Добавить цвет"), _multiPanel);
 	_addMultiColorBtn->setObjectName(QStringLiteral("XenonBtn"));
 	_addMultiColorBtn->setCursor(Qt::PointingHandCursor);
-	QObject::connect(_addMultiColorBtn, &QPushButton::clicked, this, [=] {
+	QObject::connect(_addMultiColorBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
 		if (int(_nameEffect.multiColors.size()) >= kMaxMultiColors) {
 			return;
 		}
@@ -2147,10 +2147,11 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 			kXenonCrimsonHover,
 			window(),
 			QStringLiteral("Добавить цвет"));
-		if (picked.isValid()) {
-			_nameEffect.multiColors.push_back(picked);
-			rebuildMultiColorChips();
-			schedulePreviewRebuild();
+		if (weak && picked.isValid()
+				&& int(weak->_nameEffect.multiColors.size()) < kMaxMultiColors) {
+			weak->_nameEffect.multiColors.push_back(picked);
+			weak->rebuildMultiColorChips();
+			weak->schedulePreviewRebuild();
 		}
 	});
 	multiBottomRow->addWidget(_addMultiColorBtn);
@@ -2579,7 +2580,10 @@ void QuoteBox::rebuildMultiColorChips() {
 		swatchBtn->setFixedHeight(24);
 		swatchBtn->setCursor(Qt::PointingHandCursor);
 		UpdateColorButtonSwatch(swatchBtn, _nameEffect.multiColors[i], true);
-		QObject::connect(swatchBtn, &QPushButton::clicked, this, [=] {
+		QObject::connect(swatchBtn, &QPushButton::clicked, this, [
+				=,
+				weak = QPointer<QuoteBox>(this),
+				weakBtn = QPointer<QPushButton>(swatchBtn)] {
 			if (i >= int(_nameEffect.multiColors.size())) {
 				return;
 			}
@@ -2587,10 +2591,12 @@ void QuoteBox::rebuildMultiColorChips() {
 				_nameEffect.multiColors[i],
 				window(),
 				QStringLiteral("Цвет текста"));
-			if (picked.isValid()) {
-				_nameEffect.multiColors[i] = picked;
-				UpdateColorButtonSwatch(swatchBtn, picked, true);
-				schedulePreviewRebuild();
+			if (weak && picked.isValid() && i < int(weak->_nameEffect.multiColors.size())) {
+				weak->_nameEffect.multiColors[i] = picked;
+				if (weakBtn) {
+					UpdateColorButtonSwatch(weakBtn, picked, true);
+				}
+				weak->schedulePreviewRebuild();
 			}
 		});
 		chipLayout->addWidget(swatchBtn, 1);
@@ -3110,23 +3116,24 @@ void QuoteBox::openAvatarPaint() {
 }
 
 void QuoteBox::chooseAvatarFile() {
+	QPointer<QuoteBox> weak(this);
 	const QString path = QFileDialog::getOpenFileName(
 		window(),
 		QStringLiteral("Выбрать аватарку"),
 		QString(),
 		QStringLiteral("Изображения (*.png *.jpg *.jpeg *.webp *.bmp)"));
-	if (path.isEmpty()) {
+	if (!weak || path.isEmpty()) {
 		return;
 	}
 	QImage loaded(path);
 	if (loaded.isNull()) {
-		showToast(QStringLiteral("Не удалось открыть изображение"));
+		weak->showToast(QStringLiteral("Не удалось открыть изображение"));
 		return;
 	}
-	_customAvatar = MakeCircularAvatar(loaded, kAvatarRenderSize);
-	_avatarMode = AvatarMode::Custom;
-	updateAvatarPreview();
-	schedulePreviewRebuild();
+	weak->_customAvatar = MakeCircularAvatar(loaded, kAvatarRenderSize);
+	weak->_avatarMode = AvatarMode::Custom;
+	weak->updateAvatarPreview();
+	weak->schedulePreviewRebuild();
 }
 
 void QuoteBox::addNextMessage() {
@@ -3205,30 +3212,37 @@ void QuoteBox::sendQuote() {
 		_sendButton->setDisabled(true);
 	}
 
-	QPointer<QuoteBox> weakBox(this);
+	const auto weakSelf = base::make_weak(this);
+	const auto weakController = base::make_weak(_controller);
 	const auto weakSession = _sessionWeak;
-	const auto targetHistory = _history;
+	const auto targetPeerId = _history->peer->id;
 
-	crl::async([spec, weakBox, weakSession, targetHistory, replyTo]() mutable {
+	crl::async([spec, weakSelf, weakController, weakSession, targetPeerId, replyTo]() mutable {
 		auto rendered = EncodeQuoteSticker(spec);
-		crl::on_main(weakBox, [
-			weakBox,
+		crl::on_main(weakSelf, [
+			weakSelf,
+			weakController,
 			weakSession,
-			targetHistory,
+			targetPeerId,
 			replyTo,
 			rendered = std::move(rendered)
 		]() mutable {
+			const auto strongSelf = weakSelf.get();
 			const auto session = weakSession.get();
-			if (!weakBox || !session || !targetHistory) {
+			if (!strongSelf || !session) {
+				return;
+			}
+			const auto targetHistory = session->data().historyLoaded(targetPeerId);
+			if (!targetHistory) {
 				return;
 			}
 			if (rendered.bytes.isEmpty()) {
-				weakBox->_sending = false;
-				weakBox->showLoading(false);
-				if (weakBox->_sendButton) {
-					weakBox->_sendButton->setDisabled(false);
+				strongSelf->_sending = false;
+				strongSelf->showLoading(false);
+				if (strongSelf->_sendButton) {
+					strongSelf->_sendButton->setDisabled(false);
 				}
-				weakBox->showToast(QStringLiteral("Ошибка кодирования стикера"));
+				strongSelf->showToast(QStringLiteral("Ошибка кодирования стикера"));
 				return;
 			}
 
@@ -3244,9 +3258,10 @@ void QuoteBox::sendQuote() {
 					MsgId()));
 
 			Api::SendConfirmedFile(session, prepared);
-			const auto controller = weakBox->_controller;
-			weakBox->closeBox();
-			controller->showToast(QStringLiteral("Квота отправлена"));
+			strongSelf->closeBox();
+			if (const auto controller = weakController.get()) {
+				controller->showToast(QStringLiteral("Квота отправлена"));
+			}
 		});
 	});
 }
@@ -3323,7 +3338,7 @@ void QuoteBox::submitLocalFakeSingle() {
 		meta.date = qint64(base::unixtime::now());
 	}
 
-	const auto controller = _controller;
+	const auto weakController = base::make_weak(_controller);
 	bool editedExisting = false;
 	if (_editingFakeId) {
 		if (const auto existing = session->data().message(_editingFakeId)) {
@@ -3337,9 +3352,11 @@ void QuoteBox::submitLocalFakeSingle() {
 	}
 
 	closeBox();
-	controller->showToast(editedExisting
-		? QStringLiteral("Локальное смс обновлено")
-		: QStringLiteral("Локальное смс добавлено в чат"));
+	if (const auto controller = weakController.get()) {
+		controller->showToast(editedExisting
+			? QStringLiteral("Локальное смс обновлено")
+			: QStringLiteral("Локальное смс добавлено в чат"));
+	}
 }
 
 void QuoteBox::submitLocalFakeBatch() {
@@ -3360,9 +3377,11 @@ void QuoteBox::submitLocalFakeBatch() {
 		: FullMsgId();
 	CreateLocalFakeBatch(_history, msgs, replyTarget);
 	const auto count = int(msgs.size());
-	const auto controller = _controller;
+	const auto weakController = base::make_weak(_controller);
 	closeBox();
-	controller->showToast(QStringLiteral("Добавлено локальных смс: %1").arg(count));
+	if (const auto controller = weakController.get()) {
+		controller->showToast(QStringLiteral("Добавлено локальных смс: %1").arg(count));
+	}
 }
 
 } // namespace

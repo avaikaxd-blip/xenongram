@@ -550,6 +550,12 @@ void CornerButtons::updatePositions() {
 	const auto unreadReactionsShown = shown(_reactions);
 	const auto unreadPollVotesShown = shown(_pollVotes);
 	const auto stashShown = shown(_stash);
+	const auto bottomInset = std::max(
+		0,
+		_parent->property("xgBottomOverlayInset").toInt());
+	const auto effectiveBottom = std::max(
+		_down.widget->height() + st::historyToDownPosition.y(),
+		_parent->height() - bottomInset);
 	const auto skip = st::historyUnreadThingsSkip;
 	{
 		const auto top = anim::interpolate(
@@ -558,7 +564,7 @@ void CornerButtons::updatePositions() {
 			historyDownShown);
 		_down.widget->moveToRight(
 			st::historyToDownPosition.x(),
-			_parent->height() - top);
+			effectiveBottom - top);
 	}
 	{
 		const auto right = anim::interpolate(
@@ -569,7 +575,7 @@ void CornerButtons::updatePositions() {
 			0,
 			_down.widget->height() + skip,
 			historyDownShown);
-		const auto top = _parent->height()
+		const auto top = effectiveBottom
 			- _mentions.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -588,7 +594,7 @@ void CornerButtons::updatePositions() {
 			0,
 			_mentions.widget->height() + skip,
 			unreadMentionsShown);
-		const auto top = _parent->height()
+		const auto top = effectiveBottom
 			- _reactions.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -611,7 +617,7 @@ void CornerButtons::updatePositions() {
 				0,
 				_reactions.widget->height() + skip,
 				unreadReactionsShown);
-		const auto top = _parent->height()
+		const auto top = effectiveBottom
 			- _pollVotes.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;
@@ -638,7 +644,7 @@ void CornerButtons::updatePositions() {
 				0,
 				_pollVotes.widget->height() + skip,
 				unreadPollVotesShown);
-		const auto top = _parent->height()
+		const auto top = effectiveBottom
 			- _stash.widget->height()
 			- st::historyToDownPosition.y()
 			- shift;

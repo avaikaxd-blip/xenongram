@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
@@ -226,6 +227,21 @@ void SendButton::paintEvent(QPaintEvent *e) {
 }
 
 void SendButton::paintRecord(QPainter &p, bool over) {
+	if (width() >= 34 && height() >= 34 && !_state.forbidden) {
+		const auto side = std::min({ width() - 6, height() - 6, 36 });
+		const auto orb = QRectF(
+			(width() - side) * 0.5,
+			(height() - side) * 0.5,
+			side,
+			side);
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			orb,
+			this,
+			false,
+			over ? 1.0 : 0.0,
+			false);
+	}
 	if (!isDisabled() && !_state.forbidden) {
 		paintRipple(
 			p,
@@ -242,6 +258,21 @@ void SendButton::paintRecord(QPainter &p, bool over) {
 }
 
 void SendButton::paintRound(QPainter &p, bool over) {
+	if (width() >= 34 && height() >= 34 && !_state.forbidden) {
+		const auto side = std::min({ width() - 6, height() - 6, 36 });
+		const auto orb = QRectF(
+			(width() - side) * 0.5,
+			(height() - side) * 0.5,
+			side,
+			side);
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			orb,
+			this,
+			false,
+			over ? 1.0 : 0.0,
+			false);
+	}
 	if (!isDisabled() && !_state.forbidden) {
 		paintRipple(
 			p,
@@ -271,6 +302,21 @@ void SendButton::paintLottieIcon(QPainter &p, int index, bool over) {
 }
 
 void SendButton::paintSave(QPainter &p, bool over) {
+	if (width() >= 34 && height() >= 34 && !isDisabled()) {
+		const auto side = std::min({ width() - 6, height() - 6, 36 });
+		const auto orb = QRectF(
+			(width() - side) * 0.5,
+			(height() - side) * 0.5,
+			side,
+			side);
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			orb,
+			this,
+			true,
+			over ? 1.0 : 0.0,
+			false);
+	}
 	if (!isDisabled()) {
 		auto color = _st.sendIconFg->c;
 		color.setAlpha(25);
@@ -283,7 +329,11 @@ void SendButton::paintSave(QPainter &p, bool over) {
 	const auto &saveIcon = over
 		? st::historyEditSaveIconOver
 		: st::historyEditSaveIcon;
-	saveIcon.paintInCenter(p, rect());
+	if (!isDisabled()) {
+		saveIcon.paintInCenter(p, rect(), QColor(255, 255, 255));
+	} else {
+		saveIcon.paintInCenter(p, rect());
+	}
 }
 
 void SendButton::paintCancel(QPainter &p, bool over) {
@@ -302,35 +352,53 @@ void SendButton::paintSend(QPainter &p, bool over) {
 	const auto &sendIcon = over ? _st.inner.iconOver : _st.inner.icon;
 	if (const auto padding = _st.sendIconFillPadding; padding > 0) {
 		const auto ellipse = sendEllipseRect();
-		{
-			auto hq = PainterHighQualityEnabler(p);
-			p.setPen(Qt::NoPen);
-			if (_state.fillBgOverride.isValid()) {
-				p.setBrush(_state.fillBgOverride);
-			} else {
-				p.setBrush(st::windowBgActive);
-			}
-			p.drawEllipse(ellipse);
-		}
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			QRectF(ellipse),
+			this,
+			true,
+			over ? 1.0 : 0.0,
+			false);
 		if (!isDisabled()) {
 			auto color = _st.sendIconFg->c;
 			color.setAlpha(25);
 			paintRipple(p, ellipse.topLeft(), &color);
 		}
-	} else if (!isDisabled()) {
-		auto color = _st.sendIconFg->c;
-		color.setAlpha(25);
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y(),
-			&color);
+	} else {
+		if (!isDisabled() && width() >= 34 && height() >= 34) {
+			const auto side = std::min({ width() - 6, height() - 6, 36 });
+			const auto orb = QRectF(
+				(width() - side) * 0.5,
+				(height() - side) * 0.5,
+				side,
+				side);
+			Xenongram::Theme::PaintLiquidGlassOrb(
+				p,
+				orb,
+				this,
+				true,
+				over ? 1.0 : 0.0,
+				false);
+		}
+		if (!isDisabled()) {
+			auto color = _st.sendIconFg->c;
+			color.setAlpha(25);
+			paintRipple(
+				p,
+				(width() - _st.inner.rippleAreaSize) / 2,
+				_st.inner.rippleAreaPosition.y(),
+				&color);
+		}
 	}
 	if (isDisabled()) {
 		const auto color = st::historyRecordVoiceFg->c;
 		sendIcon.paint(p, _st.sendIconPosition, width(), color);
 	} else {
-		sendIcon.paint(p, _st.sendIconPosition, width());
+		sendIcon.paint(
+			p,
+			_st.sendIconPosition,
+			width(),
+			QColor(255, 255, 255));
 	}
 }
 

@@ -77,12 +77,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/basic_click_handlers.h"
+#include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "xenongram/xenongram_profile_box.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -93,6 +95,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
+#include "styles/style_widgets.h"
 
 namespace Settings {
 namespace {
@@ -195,6 +198,11 @@ Cover::Cover(
 
 	initViewers();
 	setupChildGeometry();
+	Xenongram::Theme::InstallGlassCardDecoration(
+		this,
+		20.,
+		[] { return st::boxDividerBg->c; },
+		true);
 
 	_userpic->setVideoAllowed(true);
 	_userpic->switchChangePhotoOverlay(_user->isSelf(), [=](
@@ -473,13 +481,15 @@ void BuildSectionButtons(SectionBuilder &builder) {
 	});
 }
 
-void BuildInterfaceScale(SectionBuilder &builder) {
+void BuildInterfaceScale(SectionBuilder &builder, bool withDivider = true) {
 	if (!HasInterfaceScale()) {
 		return;
 	}
 
-	builder.addDivider();
-	builder.addSkip();
+	if (withDivider) {
+		builder.addDivider();
+		builder.addSkip();
+	}
 
 	builder.add([](const WidgetContext &ctx) {
 		const auto window = &ctx.controller->window();
@@ -497,7 +507,7 @@ void BuildInterfaceScale(SectionBuilder &builder) {
 	builder.addSkip();
 }
 
-void BuildPremiumSection(SectionBuilder &builder) {
+void BuildPremiumSection(SectionBuilder &builder, bool withDivider = true) {
 	const auto session = builder.session();
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
@@ -506,8 +516,10 @@ void BuildPremiumSection(SectionBuilder &builder) {
 		return;
 	}
 
-	builder.addDivider();
-	builder.addSkip();
+	if (withDivider) {
+		builder.addDivider();
+		builder.addSkip();
+	}
 
 	builder.addPremiumButton({
 		.id = u"main/premium"_q,
@@ -586,9 +598,11 @@ protected:
 	}
 };
 
-void BuildHelpSection(SectionBuilder &builder) {
-	builder.addDivider();
-	builder.addSkip();
+void BuildHelpSection(SectionBuilder &builder, bool withDivider = true) {
+	if (withDivider) {
+		builder.addDivider();
+		builder.addSkip();
+	}
 
 	const auto controller = builder.controller();
 	const auto faq = builder.addButton({
@@ -708,10 +722,16 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 	}
 	addAction(
 		QStringLiteral("Локальный профиль"),
-		[=] {
-			Xenongram::ShowLocalProfileBox(
-				controller(),
-				controller()->session().user());
+		[weak = base::make_weak(controller())] {
+			base::call_delayed(
+				st::defaultPopupMenu.showDuration,
+				[weak] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowLocalProfileBox(
+							strong,
+							strong->session().user());
+					}
+				});
 		},
 		&st::menuIconProfile);
 	const auto window = &controller()->window();
@@ -733,13 +753,16 @@ void Main::keyPressEvent(QKeyEvent *e) {
 
 void Main::setupContent() {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
+	content->paintRequest(
+	) | rpl::on_next([content](QRect clip) {
+		QPainter(content).fillRect(clip, st::boxDividerBg);
+	}, content->lifetime());
 
 	const auto window = controller();
 	const auto session = &window->session();
-	const auto cover = content->add(object_ptr<Cover>(
-		content,
-		window,
-		session->user()));
+	const auto cover = content->add(
+		object_ptr<Cover>(content, window, session->user()),
+		style::margins(14, 12, 14, 6));
 	_userpic = cover->userpic();
 
 	const SectionBuildMethod buildMethod = [](
@@ -752,21 +775,65 @@ void Main::setupContent() {
 		const auto isPaused = Window::PausedIn(
 			controller,
 			Window::GifPauseReason::Layer);
-		auto builder = SectionBuilder(WidgetContext{
-			.container = container,
-			.controller = controller,
-			.showOther = std::move(showOther),
-			.isPaused = isPaused,
-			.highlights = highlights,
+		const auto addGlassCard = [&](
+				bool crimsonRim,
+				const QMargins &margin,
+				Fn<void(SectionBuilder&)> fill) {
+			auto card = object_ptr<Ui::VerticalLayout>(container);
+			auto cardBuilder = SectionBuilder(WidgetContext{
+				.container = card.data(),
+				.controller = controller,
+				.showOther = showOther,
+				.isPaused = isPaused,
+				.highlights = highlights,
+			});
+			fill(cardBuilder);
+			if (card->count() > 0) {
+				Xenongram::Theme::InstallGlassCardDecoration(
+					card.data(),
+					16.,
+					[] { return st::boxDividerBg->c; },
+					crimsonRim);
+				container->add(std::move(card), margin);
+			}
+		};
+
+		addGlassCard(true, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
+			b.addButton({
+				.id = u"main/xenon-local-profile"_q,
+				.title = rpl::single(QStringLiteral("Локальный профиль")),
+				.icon = { &st::menuIconProfile },
+				.onClick = [weak = base::make_weak(controller)] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowLocalProfileBox(
+							strong,
+							strong->session().user());
+					}
+				},
+				.keywords = { u"local"_q, u"xenon"_q, u"nft"_q, u"profile"_q },
+			});
 		});
-		builder.addDivider();
-		builder.addSkip();
-		BuildValidationSuggestions(builder);
-		BuildSectionButtons(builder);
-		builder.addSkip();
-		BuildInterfaceScale(builder);
-		BuildPremiumSection(builder);
-		BuildHelpSection(builder);
+
+		addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
+			BuildValidationSuggestions(b);
+			BuildSectionButtons(b);
+		});
+
+		if (HasInterfaceScale()) {
+			addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
+				BuildInterfaceScale(b, false);
+			});
+		}
+
+		if (controller->session().premiumPossible()) {
+			addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
+				BuildPremiumSection(b, false);
+			});
+		}
+
+		addGlassCard(false, style::margins(14, 6, 14, 14), [&](SectionBuilder &b) {
+			BuildHelpSection(b, false);
+		});
 
 		std::move(showFinished) | rpl::on_next([=] {
 			for (const auto &[id, entry] : *highlights) {

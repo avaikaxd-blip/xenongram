@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_info.h"
 #include "styles/style_profile.h"
+#include "styles/style_widgets.h"
 
 namespace Info {
 namespace {
@@ -90,7 +91,9 @@ ContentWidget::ContentWidget(
 		if (value != Wrap::Layer) {
 			applyAdditionalScroll(0);
 		}
-		_bg = (value == Wrap::Layer)
+		_bg = (_controller->section().type() == Section::Type::Profile)
+			? st::boxDividerBg
+			: (value == Wrap::Layer)
 			? st::boxBg
 			: st::profileBg;
 		update();

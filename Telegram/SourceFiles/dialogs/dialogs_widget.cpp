@@ -7,7 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
 
+#include "xenongram/xenongram_theme.h"
+
 #include "api/api_authorizations.h"
+
+#include <QtGui/QLinearGradient>
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -280,6 +284,84 @@ Widget::Widget(
 			_childListPeerId.value(),
 			_childListShown.value(),
 			makeChildListShown)));
+	_searchControls->raise();
+	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _searchControls);
+	_searchControls->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		Q_UNUSED(clip);
+		if (Xenongram::Theme::InBackdropCapture()
+			|| _searchControls->width() <= 0
+			|| _searchControls->height() <= 0) {
+			return;
+		}
+		QPainter p(_searchControls.data());
+		p.setRenderHint(QPainter::Antialiasing, true);
+
+		auto topFade = QLinearGradient(
+			0.,
+			0.,
+			0.,
+			qreal(_searchControls->height()));
+		topFade.setColorAt(0.0, QColor(7, 7, 11, 214));
+		topFade.setColorAt(0.65, QColor(7, 7, 11, 138));
+		topFade.setColorAt(1.0, QColor(7, 7, 11, 0));
+		p.fillRect(_searchControls->rect(), topFade);
+
+		if (!_subsectionTopBar || _subsectionTopBar->isHidden()) {
+			if (_mainMenu.toggle && _mainMenu.toggle->isVisible()) {
+				const auto c = QRectF(_mainMenu.toggle->geometry()).center();
+				const auto orbRect = QRectF(
+					c.x() - 18.,
+					c.y() - 18.,
+					36.,
+					36.);
+				Xenongram::Theme::PaintLiquidGlassOrb(
+					p,
+					orbRect,
+					_searchControls.data(),
+					false,
+					0.,
+					true,
+					_inner,
+					_scroll->viewport());
+			}
+			const auto pillRect = QRectF(_search->geometry());
+			if (pillRect.width() >= 24. && pillRect.height() >= 18.) {
+				Xenongram::Theme::LiquidGlassStyle glassStyle;
+				glassStyle.radius = std::min(18., pillRect.height() * 0.5);
+				glassStyle.baseAlpha = 148;
+				glassStyle.floatingShadow = true;
+				glassStyle.drawCrimsonEdge = true;
+				Xenongram::Theme::PaintLiquidGlassSurface(
+					p,
+					pillRect,
+					_searchControls.data(),
+					glassStyle,
+					_inner,
+					_scroll->viewport());
+			}
+		} else {
+			const auto barRect = QRectF(_searchControls->rect()).adjusted(
+				6.,
+				4.,
+				-6.,
+				-4.);
+			if (barRect.width() >= 24. && barRect.height() >= 18.) {
+				Xenongram::Theme::LiquidGlassStyle glassStyle;
+				glassStyle.radius = std::min(18., barRect.height() * 0.5);
+				glassStyle.baseAlpha = 152;
+				glassStyle.floatingShadow = true;
+				Xenongram::Theme::PaintLiquidGlassSurface(
+					p,
+					barRect,
+					_searchControls.data(),
+					glassStyle,
+					_inner,
+					_scroll->viewport());
+			}
+		}
+	}, _searchControls->lifetime());
+
 	controller->activeChatsFilter(
 	) | rpl::on_next([=](FilterId id) {
 		switchToChatsFilter(id);
@@ -2013,10 +2095,40 @@ void Widget::toggleFiltersMenu(bool enabled) {
 			&& !_openedForum
 			&& !_searchState.community
 			&& !searchInPeer());
-		raw->stackUnder(_scroll);
+		raw->raise();
 		raw->resizeToWidth(width());
 		const auto shadow = Ui::CreateChild<Ui::PlainShadow>(raw);
-		shadow->show();
+		shadow->hide();
+		Xenongram::Theme::InstallBackdropDirtyTracker(_inner, raw);
+		raw->paintRequest(
+		) | rpl::on_next([=](QRect clip) {
+			Q_UNUSED(clip);
+			if (Xenongram::Theme::InBackdropCapture()
+				|| raw->width() < 32
+				|| raw->height() < 16) {
+				return;
+			}
+			QPainter p(raw);
+			p.setRenderHint(QPainter::Antialiasing, true);
+
+			auto fade = QLinearGradient(0., 0., 0., qreal(raw->height()));
+			fade.setColorAt(0.0, QColor(7, 7, 11, 148));
+			fade.setColorAt(1.0, QColor(7, 7, 11, 0));
+			p.fillRect(raw->rect(), fade);
+
+			Xenongram::Theme::LiquidGlassStyle trayStyle;
+			trayStyle.radius = std::min(16., (raw->height() - 4.) * 0.5);
+			trayStyle.baseAlpha = 148;
+			trayStyle.floatingShadow = true;
+			trayStyle.drawCaustic = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				QRectF(raw->rect()).adjusted(8., 2., -8., -2.),
+				raw,
+				trayStyle,
+				_inner,
+				_scroll->viewport());
+		}, raw->lifetime());
 		inner->sizeValue() | rpl::on_next([=, this](const QSize &s) {
 			raw->resize(s);
 			shadow->setGeometry(
@@ -4851,13 +4963,39 @@ void Widget::updateControlsGeometry() {
 		if (tabsSkip) {
 			_suggestions->setGeometry(0, scrollTop, scrollWidth, tabsSkip);
 		}
-		const auto scrollHeight = height() - scrollTop - tabsSkip - bottomSkip;
+		const auto overlayHeight = scrollTop + tabsSkip;
+		const auto fullBleedGlass = (_layout != Layout::Child)
+			&& !_childList
+			&& !_frozenAccountBar
+			&& !_moreChatsBar
+			&& !_forumGroupCallBar
+			&& !_forumRequestsBar
+			&& !_forumReportBar
+			&& !tabsSkip
+			&& (!_stories || _aboveScrollAdded == 0)
+			&& _widthAnimationCache.isNull()
+			&& (narrowRatio == 0.);
+		const auto targetScrollTop = fullBleedGlass ? 0 : overlayHeight;
+		const auto targetInset = fullBleedGlass ? overlayHeight : 0;
+		const auto scrollHeight = height() - targetScrollTop - bottomSkip;
 		const auto wasScrollHeight = _scroll->height();
+		_scroll->setVerticalBarTopSkip(targetInset);
 		_scroll->setGeometry(
 			0,
-			scrollTop + tabsSkip,
+			targetScrollTop,
 			scrollWidth,
 			scrollHeight);
+		if (_inner->property("xgTopOverlayInset").toInt() != targetInset) {
+			_inner->setProperty("xgTopOverlayInset", targetInset);
+			_inner->refresh();
+		}
+		if (fullBleedGlass) {
+			_scroll->lower();
+			if (_chatFilters) {
+				_chatFilters->raise();
+			}
+			_searchControls->raise();
+		}
 		if (_chatsFilterSlideCanvas) {
 			_chatsFilterSlideCanvas->setGeometry(_scroll->geometry());
 		}

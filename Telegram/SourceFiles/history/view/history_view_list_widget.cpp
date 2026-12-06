@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_video_userpic.h"
 #include "history/view/media/history_view_gram_transfer.h"
+#include "xenongram/xenongram_theme.h"
 #include "history/view/media/history_view_media.h"
 #include "history/view/media/history_view_sticker.h"
 #include "history/view/reactions/history_view_reactions.h"
@@ -120,7 +121,7 @@ constexpr auto kPreloadedScreensCount = 4;
 constexpr auto kPreloadIfLessThanScreens = 2;
 constexpr auto kPreloadedScreensCountFull
 	= kPreloadedScreensCount + 1 + kPreloadedScreensCount;
-constexpr auto kClearUserpicsAfter = 50;
+constexpr auto kClearUserpicsAfter = 20;
 constexpr auto kScrollDateHideOnDayCrossingTimeout = crl::time(3000);
 constexpr auto kSendingLandingArmTimeout = crl::time(1000);
 constexpr auto kSendingLandingSettleTimeout = crl::time(600);
@@ -486,7 +487,10 @@ void ListWidget::enumerateDates(Method method) {
 				itemtop);
 
 			// Attach date to the top of the visible area with the same margin as it has in service message.
-			auto dateTop = std::max(itemtop - collapsed, _visibleTop)
+			const auto topInset = std::max(
+				0,
+				property("xgTopOverlayInset").toInt());
+			auto dateTop = std::max(itemtop - collapsed, _visibleTop + topInset)
 				+ st::msgServiceMargin.top();
 
 			// Do not let the date go below the single-day messages pack bottom line.
@@ -540,14 +544,15 @@ void ListWidget::enumerateForumThreadBars(Method method) {
 
 		// Call method on a bar for all messages that have it and for those who are not showing it
 		// because they are in a one day together with the previous message if they are top-most visible.
-		if (view->displayForumThreadBar() || (!item->isEmpty() && itemtop <= _visibleTop)) {
+		const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+		if (view->displayForumThreadBar() || (!item->isEmpty() && itemtop <= _visibleTop + topInset)) {
 			if (lowestInOneBunchItemBottom < 0) {
 				lowestInOneBunchItemBottom = itembottom - view->marginBottom();
 			}
 			// Attach bar to the top of the visible area with the same margin as it has in service message.
 			int barTop = std::max(
 				itemtop + view->displayedDateHeight(),
-				_visibleTop + skip)
+				_visibleTop + topInset + skip)
 				+ st::msgServiceMargin.top();
 
 			// Do not let the bar go below the single-bar messages pack bottom line.
@@ -1795,6 +1800,11 @@ void ListWidget::visibleTopBottomUpdated(
 	if (_userpics.size() > kClearUserpicsAfter) {
 		_userpicsCache = std::move(_userpics);
 	}
+	const auto visibleHeight = visibleBottom - visibleTop;
+	session().data().unloadHeavyViewParts(
+		this,
+		_visibleTop - visibleHeight,
+		_visibleBottom + visibleHeight);
 
 	if (initializing) {
 		checkUnreadBarCreation();
@@ -1927,7 +1937,8 @@ void ListWidget::toggleScrollDateShown() {
 }
 
 void ListWidget::repaintScrollDateCallback() {
-	auto updateTop = _visibleTop;
+	const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
+	auto updateTop = _visibleTop + topInset;
 	auto updateHeight = st::msgServiceMargin.top() + st::msgServicePadding.top() + st::msgServiceFont->height + st::msgServicePadding.bottom();
 	if (_delegate->listShowForumThreadBars()) {
 		updateHeight *= 2;
@@ -3461,12 +3472,18 @@ Ui::ChatPaintContext ListWidget::preparePaintContext(
 }
 
 bool ListWidget::markingContentsRead() const {
+	if (Xenongram::Theme::InBackdropCapture()) {
+		return false;
+	}
 	return _showFinished
 		&& !_refreshingViewer
 		&& _delegate->listMarkingContentRead();
 }
 
 bool ListWidget::countingReads() const {
+	if (Xenongram::Theme::InBackdropCapture()) {
+		return false;
+	}
 	return _showFinished
 		&& !_refreshingViewer
 		&& controller()->widget()->countingReads();
@@ -3503,16 +3520,18 @@ void ListWidget::checkActivation() {
 }
 
 void ListWidget::paintEvent(QPaintEvent *e) {
-	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
-	if (_readMetricsTracker) {
+	const auto capture = Xenongram::Theme::InBackdropCapture();
+	const auto overlapped = !capture && _delegate->listIgnorePaintEvent(this, e);
+	if (!capture && _readMetricsTracker) {
 		_readMetricsTracker->setScreenActive(countingReads());
 	}
 	if (overlapped) {
 		return;
-	} else if (_translateTracker) {
+	} else if (!capture && _translateTracker) {
 		_translateTracker->startBunch();
 	}
-	const auto metricsStale = _readMetricsTracker
+	const auto metricsStale = !capture
+		&& _readMetricsTracker
 		&& base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(_visibleTop, _visibleBottom);
@@ -3521,10 +3540,13 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = markingMessagesRead();
-	const auto markingContentRead = markingContentsRead();
+	const auto markingAsViewed = !capture && markingMessagesRead();
+	const auto markingContentRead = !capture && markingContentsRead();
 	const auto interactionsWindow = controllerOrNull();
 	const auto guard = gsl::finally([&] {
+		if (capture) {
+			return;
+		}
 		if (_translateTracker) {
 			_delegate->listAddTranslatedItems(_translateTracker.get());
 			_translateTracker->finishBunch();
@@ -3651,9 +3673,15 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
 			view->draw(p, context);
-			if (view == keptToPaint) {
+			if (!capture && view == keptToPaint) {
 				markKeptPainted();
 			}
+		}
+		if (capture) {
+			top += height;
+			context.translate(0, -height);
+			p.translate(0, height);
+			continue;
 		}
 		if (_translateTracker) {
 			_translateTracker->add(view);
@@ -6140,22 +6168,26 @@ AboutView *ListWidget::aboutView() const {
 }
 
 int ListWidget::countBottomPadding() const {
+	const auto bottomInset = std::max(0, property("xgBottomOverlayInset").toInt());
 	const auto about = aboutView();
-	return (about && about->view() && !about->aboveHistory())
+	return ((about && about->view() && !about->aboveHistory())
 		? std::max(st::historyPaddingBottom, about->height)
-		: st::historyPaddingBottom;
+		: st::historyPaddingBottom) + bottomInset;
 }
 
 int ListWidget::countItemsTop() const {
+	const auto topInset = std::max(0, property("xgTopOverlayInset").toInt());
 	const auto full = _itemsHeight
 		+ collapseGapsTotal()
 		+ countBottomPadding();
-	const auto result = std::max(
+	const auto result = std::max({
 		(_minHeight > full) ? (_minHeight - full) : 0,
-		keptRoom());
+		keptRoom(),
+		topInset,
+	});
 	const auto about = aboutView();
 	return (about && about->view() && about->aboveHistory())
-		? std::max(result, about->height)
+		? std::max(result, about->height + topInset)
 		: result;
 }
 

@@ -131,6 +131,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -1152,6 +1153,7 @@ ChatWidget::~ChatWidget() {
 }
 
 void ChatWidget::orderWidgets() {
+	_scroll->lower();
 	if (_topControls) {
 		_topControls->raise();
 	}
@@ -1159,7 +1161,7 @@ void ChatWidget::orderWidgets() {
 		_subsectionTabs->raise();
 	}
 	_topBar->raise();
-	_topBarShadow->raise();
+	_topBarShadow->hide();
 	if (_kbScroll) {
 		_kbScroll->raise();
 	}
@@ -4691,6 +4693,7 @@ void ChatWidget::updateControlsGeometry() {
 		_bottom->setGeometry(0, bottom - bottomHeight, width(), bottomHeight);
 		bottom -= bottomHeight;
 	}
+	auto kbHeight = 0;
 	if (isChoosingTheme()) {
 		bottom -= _chooseTheme->height();
 	} else {
@@ -4710,7 +4713,7 @@ void ChatWidget::updateControlsGeometry() {
 				0,
 				maxFieldHeight - _composeControls->fieldHeightCurrent());
 			_keyboard->resizeToWidth(innerWidth, maxKbHeight);
-			const auto kbHeight = std::min(
+			kbHeight = std::min(
 				_keyboard->height(),
 				maxKbHeight);
 			_kbScroll->setGeometry(
@@ -4733,12 +4736,34 @@ void ChatWidget::updateControlsGeometry() {
 	}
 	bottom -= tabsBottomSkip;
 
-	const auto scrollHeight = bottom - top;
+	const auto fullBleed = !_subsectionTabs;
+	const auto topOverlayInset = fullBleed ? top : 0;
+	const auto bottomOverlayInset = fullBleed
+		? std::max(0, (height() - kbHeight) - bottom)
+		: 0;
+	const auto scrollTop = fullBleed ? 0 : top;
+	const auto scrollHeight = fullBleed
+		? std::max(0, height() - kbHeight)
+		: (bottom - top);
 	const auto scrollSize = QSize(innerWidth, scrollHeight);
+	_inner->setProperty("xgTopOverlayInset", topOverlayInset);
+	_inner->setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
+	setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
+	_topBar->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
+	_topBar->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
+	_topControls->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
+	_topControls->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
+	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _topBar);
+	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _topControls);
+	_scroll->setVerticalBarTopSkip(topOverlayInset);
+	_scroll->setVerticalBarBottomSkip(bottomOverlayInset);
 	// A resize may show a top bar and nest a relayout that must win.
 	_composeControls->move(0, composeTop);
 	_composeControlsTop = composeTop;
-	_scroll->move(tabsLeftSkip, top);
+	_scroll->move(tabsLeftSkip, scrollTop);
+	_topBarShadow->hide();
 	if (_scroll->size() != scrollSize) {
 		_skipScrollEvent = true;
 		_scroll->resize(scrollSize);
@@ -4805,10 +4830,11 @@ void ChatWidget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	const auto aboveHeight = _topBar->height();
-	const auto bg = e->rect().intersected(
-		QRect(0, aboveHeight, width(), height() - aboveHeight));
-	SectionWidget::PaintBackground(controller(), _theme.get(), this, bg);
+	SectionWidget::PaintBackground(
+		controller(),
+		_theme.get(),
+		this,
+		e->rect());
 
 	if (_suggestOptions && !_bottom->isButtonActive()) {
 		auto p = Painter(this);
@@ -4923,9 +4949,7 @@ void ChatWidget::showAnimatedHook(
 	}
 	_topBar->setAnimatingMode(true);
 	_topControls->setAnimatingMode(true);
-	if (params.withTopBarShadow && !params.fromBottom) {
-		_topBarShadow->show();
-	}
+	_topBarShadow->hide();
 	if (params.fromBottom && _subsectionTabs) {
 		_subsectionTabs->show();
 		orderWidgets();

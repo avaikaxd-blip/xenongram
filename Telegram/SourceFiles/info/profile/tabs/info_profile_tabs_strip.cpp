@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/tabs/info_profile_tabs_strip.h"
 
+#include "xenongram/xenongram_theme.h"
+
 #include "ui/effects/animation_value.h"
 #include "ui/effects/animation_value_f.h"
 #include "ui/effects/ripple_animation.h"
@@ -477,23 +479,28 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 	}
 	auto p = QPainter(this);
 	const auto island = islandRect();
-	const auto radius = island.height() / 2.;
-	_shadow.paint(p, island, int(radius));
+	const auto radius = std::min(16., island.height() / 2.);
 
-	auto hq = PainterHighQualityEnabler(p);
-	p.setBrush(_st.bg);
-	p.setPen(Qt::NoPen);
-	p.drawRoundedRect(island, radius, radius);
+	Xenongram::Theme::LiquidGlassStyle pillStyle;
+	pillStyle.radius = radius;
+	pillStyle.floatingShadow = true;
+	pillStyle.drawCaustic = true;
+	pillStyle.drawCrimsonEdge = true;
+	pillStyle.baseAlpha = 156;
+	Xenongram::Theme::PaintLiquidGlassSurface(
+		p,
+		QRectF(island),
+		this,
+		pillStyle);
 
 	validateContent(island);
 
+	auto hq = PainterHighQualityEnabler(p);
 	auto clip = QPainterPath();
 	clip.addRoundedRect(QRectF(island), radius, radius);
 	p.setClipPath(clip);
 	p.drawImage(island.topLeft(), _content);
 	p.setClipping(false);
-
-	PaintIslandOutline(p, QRectF(island), radius, _st.bg);
 }
 
 void TabsStrip::validateContent(QRect island) {
@@ -518,10 +525,10 @@ void TabsStrip::validateContent(QRect island) {
 		const auto highlight = currentHighlightRect().translated(
 			origin.x(),
 			origin.y());
-		const auto highlightRadius = highlight.height() / 2.;
-		p.setBrush(_st.bgActive);
-		p.setPen(Qt::NoPen);
-		p.drawRoundedRect(highlight, highlightRadius, highlightRadius);
+		Xenongram::Theme::PaintLiquidGlassTabPill(
+			p,
+			QRectF(highlight),
+			1.);
 	}
 	for (auto i = 0, c = int(_buttons.size()); i != c; ++i) {
 		auto &button = _buttons[i];

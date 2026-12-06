@@ -1346,7 +1346,7 @@ historyComposeField: InputField(defaultInputField) {
 	textMargins: margins(0px, 0px, 0px, 0px);
 	textAlign: align(left);
 	textFg: historyComposeAreaFg;
-	textBg: historyComposeAreaBg;
+	textBg: transparent;
 	heightMin: 36px;
 	heightMax: 72px;
 	placeholderFg: placeholderFg;
@@ -1768,8 +1768,8 @@ defaultChooseSendAs: ChooseSendAs {
 }
 defaultComposeControls: ComposeControls {
 	bg: historyComposeAreaBg;
-	radius: 0px;
-	padding: margins(historySendRight, historySendPadding, historySendRight, historySendPadding);
+	radius: 22px;
+	padding: margins(16px, 6px, 16px, 10px);
 
 	field: historyComposeField;
 	send: historySend;

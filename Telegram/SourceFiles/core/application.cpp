@@ -126,7 +126,7 @@ namespace {
 
 constexpr auto kQuitPreventTimeoutMs = crl::time(1500);
 constexpr auto kAutoLockTimeoutLateMs = crl::time(3000);
-constexpr auto kClearEmojiImageSourceTimeout = 10 * crl::time(1000);
+constexpr auto kClearEmojiImageSourceTimeout = 4 * crl::time(1000);
 
 LaunchState GlobalLaunchState/* = LaunchState::Running*/;
 
@@ -168,6 +168,8 @@ struct Application::Private {
 	UiIntegration uiIntegration;
 	Settings settings;
 	std::unique_ptr<ProxyRotationManager> proxyRotation;
+	rpl::event_stream<Media::View::ShownMediaState> mediaViewShownChanges;
+	std::unique_ptr<base::Timer> emojiPeriodicClearTimer;
 };
 
 Application::Application()
@@ -482,6 +484,14 @@ void Application::run() {
 
 	_openInMediaViewRequests.events(
 	) | rpl::on_next([=](Media::View::OpenRequest &&request) {
+		if (!_mediaView) {
+			_mediaView = std::make_unique<Media::View::OverlayWidget>();
+			_mediaView->setSystemMediaControls(_mediaControlsManager.get());
+			_mediaView->shownMediaChanges(
+			) | rpl::on_next([=](Media::View::ShownMediaState state) {
+				_private->mediaViewShownChanges.fire(std::move(state));
+			}, _lifetime);
+		}
 		if (_mediaView && !passcodeLocked()) {
 			_mediaView->show(std::move(request));
 		}
@@ -653,26 +663,7 @@ void Application::processCreatedWindow(
 }
 
 void Application::startMediaView() {
-#ifdef Q_OS_MACOS
-	// On macOS we create some windows async, otherwise they're
-	// added to the Dock Menu as a visible window and are removed
-	// only after first show and then hide.
-	InvokeQueued(this, [=] {
-		_mediaView = std::make_unique<Media::View::OverlayWidget>();
-		_mediaView->setSystemMediaControls(_mediaControlsManager.get());
-	});
-#elif defined Q_OS_WIN // Q_OS_MACOS || Q_OS_WIN
-	// On Windows we needed such hack for the main window, otherwise
-	// somewhere inside the media viewer creating code its geometry
-	// was broken / lost to some invalid values.
-	const auto current = _lastActivePrimaryWindow->widget()->geometry();
-	_mediaView = std::make_unique<Media::View::OverlayWidget>();
-	_mediaView->setSystemMediaControls(_mediaControlsManager.get());
-	_lastActivePrimaryWindow->widget()->Ui::RpWidget::setGeometry(current);
-#else
-	_mediaView = std::make_unique<Media::View::OverlayWidget>();
-	_mediaView->setSystemMediaControls(_mediaControlsManager.get());
-#endif // Q_OS_MACOS || Q_OS_WIN
+	// Lazy-created on first media preview request to save GPU/overlay RAM at idle.
 }
 
 void Application::startTray() {
@@ -745,6 +736,7 @@ auto Application::prepareEmojiSourceImages()
 }
 
 void Application::clearEmojiSourceImages() {
+	Ui::Emoji::ClearSourceImages(Ui::Emoji::SourceImages());
 	_emojiImageLoader.with([](Stickers::EmojiImageLoader &loader) {
 		crl::on_main([images = loader.releaseImages()]{
 			Ui::Emoji::ClearSourceImages(images);
@@ -778,10 +770,7 @@ Media::View::ShownMediaState Application::mediaViewShown() const {
 
 auto Application::mediaViewShownChanges() const
 -> rpl::producer<Media::View::ShownMediaState> {
-	if (!_mediaView) {
-		return rpl::never<Media::View::ShownMediaState>();
-	}
-	return _mediaView->shownMediaChanges();
+	return _private->mediaViewShownChanges.events();
 }
 
 bool Application::eventFilter(QObject *object, QEvent *e) {
@@ -1041,20 +1030,22 @@ void Application::startLocalStorage() {
 
 void Application::startEmojiImageLoader() {
 	_emojiImageLoader.with([
-		source = prepareEmojiSourceImages(),
-		large = settings().largeEmoji()
+		source = prepareEmojiSourceImages()
 	](Stickers::EmojiImageLoader &loader) mutable {
-		loader.init(std::move(source), large);
+		loader.init(std::move(source), false);
 	});
 
+	_clearEmojiImageLoaderTimer.callOnce(kClearEmojiImageSourceTimeout);
+	if (!_private->emojiPeriodicClearTimer) {
+		_private->emojiPeriodicClearTimer = std::make_unique<base::Timer>(
+			[=] { clearEmojiSourceImages(); });
+		_private->emojiPeriodicClearTimer->callEach(12 * crl::time(1000));
+	}
+
 	settings().largeEmojiChanges(
-	) | rpl::on_next([=](bool large) {
-		if (large) {
-			_clearEmojiImageLoaderTimer.cancel();
-		} else {
-			_clearEmojiImageLoaderTimer.callOnce(
-				kClearEmojiImageSourceTimeout);
-		}
+	) | rpl::on_next([=](bool) {
+		_clearEmojiImageLoaderTimer.callOnce(
+			kClearEmojiImageSourceTimeout);
 	}, _lifetime);
 
 	Ui::Emoji::Updated(

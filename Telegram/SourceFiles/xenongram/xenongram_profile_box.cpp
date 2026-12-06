@@ -21,12 +21,14 @@ This file is part of Xenongram (based on Telegram Desktop).
 
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QSignalBlocker>
 #include <QtGui/QIcon>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
 #include <QtGui/QPixmap>
 
 #include <algorithm>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QFileDialog>
@@ -281,6 +283,9 @@ QCheckBox::indicator:checked {
 	}
 	if (int(docs.size()) < maxCount) {
 		for (const auto &[setId, set] : session->data().stickers().sets()) {
+			if (!set) {
+				continue;
+			}
 			for (const auto doc : set->stickers) {
 				tryAdd(doc);
 				if (int(docs.size()) >= maxCount) {
@@ -314,17 +319,11 @@ void ShowLocalProfileBox(
 	const auto session = &user->session();
 	const auto peerId = user->id;
 	const auto alive = std::make_shared<bool>(true);
-	session->lifetime().add([alive] { *alive = false; });
 
-	const auto resolveUser = [=]() -> UserData* {
-		if (!*alive) {
-			return nullptr;
-		}
-		const auto peer = session->data().peerLoaded(peerId);
-		return peer ? peer->asUser() : nullptr;
-	};
-
-	auto *parentWidget = controller->window().widget().get();
+	QWidget *parentWidget = controller->widget().get();
+	if (!parentWidget) {
+		parentWidget = QApplication::activeWindow();
+	}
 	auto *dialog = new QDialog(parentWidget);
 	dialog->setAttribute(Qt::WA_DeleteOnClose);
 	dialog->setWindowTitle(
@@ -334,6 +333,20 @@ void ShowLocalProfileBox(
 	dialog->setStyleSheet(StudioStyleSheet());
 
 	const auto dlgPtr = QPointer<QDialog>(dialog);
+	session->lifetime().add([alive, dlgPtr] {
+		*alive = false;
+		if (dlgPtr) {
+			dlgPtr->close();
+		}
+	});
+
+	const auto resolveUser = [=]() -> UserData* {
+		if (!*alive || !dlgPtr) {
+			return nullptr;
+		}
+		const auto peer = session->data().peerLoaded(peerId);
+		return peer ? peer->asUser() : nullptr;
+	};
 
 	auto *rootLayout = new QVBoxLayout(dialog);
 	rootLayout->setContentsMargins(14, 14, 14, 12);
@@ -488,6 +501,9 @@ void ShowLocalProfileBox(
 	auto *avatarPreview = new QLabel(identityCard);
 	avatarPreview->setFixedSize(48, 48);
 	const auto refreshAvatarPreview = [=] {
+		if (!dlgPtr) {
+			return;
+		}
 		if (const auto u = resolveUser()) {
 			if (const auto custom = CustomAvatarImage(u)) {
 				avatarPreview->setPixmap(MakeCircleAvatarPixmap(*custom, 48));
@@ -547,7 +563,7 @@ void ShowLocalProfileBox(
 			QStringLiteral("Выберите аватарку"),
 			QString(),
 			QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp)"));
-		if (path.isEmpty()) {
+		if (!dlgPtr || path.isEmpty()) {
 			return;
 		}
 		QImage img(path);
@@ -574,6 +590,9 @@ void ShowLocalProfileBox(
 			initial,
 			false,
 			[=](QImage painted) {
+				if (!dlgPtr) {
+					return;
+				}
 				if (const auto u = resolveUser()) {
 					SetCustomAvatar(u, std::move(painted));
 					refreshAvatarPreview();
@@ -599,9 +618,11 @@ void ShowLocalProfileBox(
 	auto *channelRow = new QHBoxLayout();
 	QString initialChannel;
 	if (const auto cid = user->personalChannelId()) {
-		if (const auto peer = session->data().peerLoaded(peerFromChannel(cid))) {
+		if (const auto peer = session->data().peer(peerFromChannel(cid))) {
 			if (!peer->username().isEmpty()) {
 				initialChannel = QStringLiteral("@") + peer->username();
+			} else if (!peer->name().isEmpty()) {
+				initialChannel = peer->name();
 			}
 		}
 	}
@@ -652,45 +673,6 @@ void ShowLocalProfileBox(
 	fragmentLayout->addWidget(unameChipsHost);
 	cardsLayout->addWidget(fragmentCard);
 
-	const auto refreshUsernameChips = [=] {
-		ClearLayoutItems(unameChipsLayout);
-		const auto u = resolveUser();
-		if (!u) {
-			return;
-		}
-		const auto ov = GetProfileOverride(u);
-		if (!ov || !ov->nftUsernames.has_value()) {
-			auto *hint = new QLabel(
-				QStringLiteral("Используются серверные юзернеймы."),
-				unameChipsHost);
-			hint->setObjectName(QStringLiteral("MutedLabel"));
-			unameChipsLayout->addWidget(hint);
-			unameChipsLayout->addStretch(1);
-			return;
-		}
-		for (const auto &handle : *ov->nftUsernames) {
-			auto *chip = new QPushButton(
-				QStringLiteral("@%1  ×").arg(handle),
-				unameChipsHost);
-			chip->setObjectName(QStringLiteral("ChipBtn"));
-			QObject::connect(chip, &QPushButton::clicked, dialog, [=] {
-				if (const auto target = resolveUser()) {
-					const auto latest = GetProfileOverride(target);
-					if (!latest || !latest->nftUsernames) {
-						return;
-					}
-					auto next = *latest->nftUsernames;
-					next.erase(
-						std::remove(next.begin(), next.end(), handle),
-						next.end());
-					SetNftUsernamesOverride(target, std::move(next));
-				}
-			});
-			unameChipsLayout->addWidget(chip);
-		}
-		unameChipsLayout->addStretch(1);
-	};
-	// Use a self-rebuilding helper via QTimer / direct lambda pointer
 	auto rebuildChips = std::make_shared<std::function<void()>>();
 	*rebuildChips = [=] {
 		ClearLayoutItems(unameChipsLayout);
@@ -724,14 +706,15 @@ void ShowLocalProfileBox(
 						std::remove(next.begin(), next.end(), handle),
 						next.end());
 					SetNftUsernamesOverride(target, std::move(next));
-					(*rebuildChips)();
+					if (*rebuildChips) {
+						(*rebuildChips)();
+					}
 				}
 			});
 			unameChipsLayout->addWidget(chip);
 		}
 		unameChipsLayout->addStretch(1);
 	};
-	(void)refreshUsernameChips;
 	(*rebuildChips)();
 
 	QObject::connect(setChannelBtn, &QPushButton::clicked, dialog, [=] {
@@ -821,6 +804,12 @@ void ShowLocalProfileBox(
 	// Quick emoji status picker strip
 	auto *emojiRow = new QHBoxLayout();
 	emojiRow->setSpacing(6);
+	struct PendingEmojiThumb {
+		QPointer<QPushButton> btn;
+		std::shared_ptr<Data::DocumentMedia> media;
+	};
+	auto pendingThumbs = std::make_shared<std::vector<PendingEmojiThumb>>();
+	auto downloadLifetime = std::make_shared<rpl::lifetime>();
 	const auto docs = CollectAvailableStatusDocs(session, 10);
 	for (const auto &doc : docs) {
 		auto *btn = new QPushButton(nftCard);
@@ -835,12 +824,14 @@ void ShowLocalProfileBox(
 			btn->setText(doc->sticker() && !doc->sticker()->alt.isEmpty()
 				? doc->sticker()->alt
 				: QStringLiteral("★"));
+			pendingThumbs->push_back({ QPointer<QPushButton>(btn), media });
 		}
 		btn->setToolTip(QStringLiteral("Поставить как эмодзи-статус (ID %1)").arg(doc->id));
 		QObject::connect(btn, &QPushButton::clicked, dialog, [=] {
 			if (const auto u = resolveUser()) {
 				if (!u->isPremium()) {
 					SetPremiumOverride(u, true);
+					const QSignalBlocker blockPremium(premiumCheck);
 					premiumCheck->setChecked(true);
 				}
 				SetEmojiStatusOverride(u, EmojiStatusId{ .documentId = doc->id });
@@ -848,6 +839,29 @@ void ShowLocalProfileBox(
 			}
 		});
 		emojiRow->addWidget(btn);
+	}
+	if (!pendingThumbs->empty()) {
+		session->downloaderTaskFinished(
+		) | rpl::on_next([pendingThumbs, alive, dlgPtr] {
+			if (!*alive || !dlgPtr) {
+				return;
+			}
+			for (auto it = pendingThumbs->begin(); it != pendingThumbs->end();) {
+				if (!it->btn) {
+					it = pendingThumbs->erase(it);
+					continue;
+				}
+				if (const auto img = it->media->getStickerSmallNow();
+						img && !img->isNull() && !img->original().isNull()) {
+					it->btn->setText(QString());
+					it->btn->setIcon(QIcon(QPixmap::fromImage(img->original())));
+					it->btn->setIconSize(QSize(24, 24));
+					it = pendingThumbs->erase(it);
+				} else {
+					++it;
+				}
+			}
+		}, *downloadLifetime);
 	}
 	auto *clearEmojiBtn = new QPushButton(QStringLiteral("Сброс статуса"), nftCard);
 	emojiRow->addStretch(1);
@@ -936,6 +950,7 @@ void ShowLocalProfileBox(
 				if (const auto target = resolveUser(); target && g.info.unique) {
 					if (!target->isPremium()) {
 						SetPremiumOverride(target, true);
+						const QSignalBlocker blockPremium(premiumCheck);
 						premiumCheck->setChecked(true);
 					}
 					const auto statusId = target->owner().emojiStatuses().fromUniqueGift(
@@ -948,7 +963,9 @@ void ShowLocalProfileBox(
 			QObject::connect(delBtn, &QPushButton::clicked, dialog, [=] {
 				if (const auto target = resolveUser()) {
 					RemoveCustomGift(target, g.info.id);
-					(*rebuildGiftsList)();
+					if (*rebuildGiftsList) {
+						(*rebuildGiftsList)();
+					}
 					showStatus(QStringLiteral("Подарок \"%1\" удалён.").arg(titleText));
 				}
 			});
@@ -973,6 +990,7 @@ void ShowLocalProfileBox(
 		if (const auto u = resolveUser()) {
 			if (!u->isPremium()) {
 				SetPremiumOverride(u, true);
+				const QSignalBlocker blockPremium(premiumCheck);
 				premiumCheck->setChecked(true);
 			}
 			SetEmojiStatusOverride(u, EmojiStatusId{ .documentId = DocumentId(idVal) });
@@ -999,11 +1017,14 @@ void ShowLocalProfileBox(
 				if (asStatus) {
 					if (const auto target = resolveUser(); target && !target->isPremium()) {
 						SetPremiumOverride(target, true);
+						const QSignalBlocker blockPremium(premiumCheck);
 						premiumCheck->setChecked(true);
 					}
 				}
 				nftLinkEdit->clear();
-				(*rebuildGiftsList)();
+				if (*rebuildGiftsList) {
+					(*rebuildGiftsList)();
+				}
 			}
 			showStatus(msg);
 		});
@@ -1040,11 +1061,14 @@ void ShowLocalProfileBox(
 		}
 		if (asStatus && !u->isPremium()) {
 			SetPremiumOverride(u, true);
+			const QSignalBlocker blockPremium(premiumCheck);
 			premiumCheck->setChecked(true);
 		}
 		synthTitleEdit->clear();
 		synthNumSpin->setValue(synthNumSpin->value() + 1);
-		(*rebuildGiftsList)();
+		if (*rebuildGiftsList) {
+			(*rebuildGiftsList)();
+		}
 		showStatus(asStatus
 			? QStringLiteral("Локальный NFT добавлен и надет как статус!")
 			: QStringLiteral("Локальный NFT добавлен в профиль!"));
@@ -1059,19 +1083,39 @@ void ShowLocalProfileBox(
 	QObject::connect(resetAllBtn, &QPushButton::clicked, dialog, [=] {
 		if (const auto u = resolveUser()) {
 			ResetProfileOverride(u);
-			frozenCheck->setChecked(false);
-			deletedCheck->setChecked(false);
-			premiumCheck->setChecked(u->isPremium());
+			{
+				const QSignalBlocker blockFrozen(frozenCheck);
+				const QSignalBlocker blockDeleted(deletedCheck);
+				const QSignalBlocker blockPremium(premiumCheck);
+				frozenCheck->setChecked(false);
+				deletedCheck->setChecked(false);
+				premiumCheck->setChecked(u->isPremium());
+			}
 			firstEdit->setText(u->firstName);
 			lastEdit->setText(u->lastName);
 			bioEdit->setPlainText(u->about());
 			phoneEdit->clear();
 			channelEdit->clear();
 			refreshAvatarPreview();
-			(*rebuildChips)();
-			(*rebuildGiftsList)();
+			if (*rebuildChips) {
+				(*rebuildChips)();
+			}
+			if (*rebuildGiftsList) {
+				(*rebuildGiftsList)();
+			}
 			showStatus(QStringLiteral("Все локальные изменения профиля сброшены."));
 		}
+	});
+
+	QObject::connect(dialog, &QObject::destroyed, [
+			rebuildChips,
+			rebuildGiftsList,
+			downloadLifetime,
+			pendingThumbs] {
+		*rebuildChips = nullptr;
+		*rebuildGiftsList = nullptr;
+		downloadLifetime->destroy();
+		pendingThumbs->clear();
 	});
 
 	// Footer

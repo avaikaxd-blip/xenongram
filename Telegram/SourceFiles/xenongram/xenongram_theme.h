@@ -8,11 +8,15 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QRectF>
 #include <QtGui/QBrush>
 #include <QtGui/QColor>
+#include <QtGui/QImage>
+
+#include <functional>
 
 class QPainter;
 class QWidget;
 
 namespace Ui {
+class RpWidget;
 struct BubbleRounding;
 } // namespace Ui
 
@@ -21,6 +25,105 @@ namespace Xenongram::Theme {
 inline constexpr auto kGlassObsidianBase = QColor(11, 11, 16);
 inline constexpr auto kGlassCrimsonAccent = QColor(200, 30, 58);
 inline constexpr auto kGlassCrimsonBright = QColor(240, 68, 97);
+
+// Re-entrancy guard: true while sampling a scroll inner widget into a backdrop buffer.
+// History/List paintEvent uses this to suppress markContentsRead() and metric updates.
+[[nodiscard]] bool InBackdropCapture();
+[[nodiscard]] int BackdropCaptureDepth();
+
+struct LiquidGlassStyle {
+	qreal radius = 20.;
+	bool activeCrimson = false;
+	qreal hover = 0.;
+	bool floatingShadow = true;
+	bool drawCaustic = true;
+	bool drawCrimsonEdge = true;
+	int baseAlpha = 152;
+	QColor outerFill;
+};
+
+// Paint a multi-layer Telegram-iOS Liquid Glass surface with live blurred scene capture
+// (when sourceInner != nullptr), wallpaper underlay, Rust luminance-adaptive obsidian/crimson
+// smoke veil, top caustic gloss, inner crimson bounce, and 1px optical Fresnel specular rim.
+void PaintLiquidGlassSurface(
+	QPainter &p,
+	const QRectF &rect,
+	const QWidget *glassWidget,
+	const LiquidGlassStyle &style,
+	const QWidget *sourceInner = nullptr,
+	const QWidget *sourceViewport = nullptr);
+
+inline void PaintLiquidGlassSurface(
+		QPainter &p,
+		const QRectF &rect,
+		const QWidget *glassWidget,
+		const QWidget *sourceInner = nullptr,
+		const QWidget *sourceViewport = nullptr) {
+	PaintLiquidGlassSurface(
+		p,
+		rect,
+		glassWidget,
+		LiquidGlassStyle{},
+		sourceInner,
+		sourceViewport);
+}
+
+// Paint a circular Liquid Glass orb (corner back/more buttons, send/record orb, jump-down).
+void PaintLiquidGlassOrb(
+	QPainter &p,
+	const QRectF &rect,
+	const QWidget *glassWidget = nullptr,
+	bool crimson = false,
+	qreal hover = 0.,
+	bool floatingShadow = true,
+	const QWidget *sourceInner = nullptr,
+	const QWidget *sourceViewport = nullptr);
+
+// Paint an atmospheric Rust-blurred ambient hero backdrop from a peer avatar (cached by key).
+void PaintAvatarAmbientBackdrop(
+	QPainter &p,
+	const QRect &rect,
+	const QRect &clip,
+	const QImage &avatar,
+	quint64 key,
+	qreal scrollProgress = 0.,
+	qreal cornerRadius = 0.,
+	bool roundBottom = false);
+
+// Paint a rounded inset obsidian Liquid Glass card surface (for grouped Profile / Settings cards).
+void PaintGlassCard(
+	QPainter &p,
+	const QRectF &rect,
+	qreal radius = 16.,
+	bool crimsonTint = false,
+	qreal hover = 0.);
+
+// Paint an anti-bleed rounded corner mask around child hover rects (canvas fill outside r).
+void PaintRoundedCardCornerMask(
+	QPainter &p,
+	const QRect &rect,
+	qreal radius,
+	const QColor &outerCanvasColor,
+	bool paintRim = true,
+	bool crimsonRim = false);
+
+// Turn any Ui::RpWidget container into an inset rounded Liquid Glass card with
+// underlying glass gradient + raised transparent corner-mask overlay (anti-bleed).
+void InstallGlassCardDecoration(
+	Ui::RpWidget *card,
+	qreal radius = 16.,
+	std::function<QColor()> outerCanvasColor = nullptr,
+	bool crimsonRim = false);
+
+// Paint an active sliding Liquid Glass pill for folder/profile segmented bars.
+void PaintLiquidGlassTabPill(
+	QPainter &p,
+	const QRectF &rect,
+	qreal active = 1.);
+
+// Install a lightweight event filter on sourceInner so glass overlays invalidate
+// their cached 0.33x blurred backdrop smoothly whenever underlying content updates.
+void InstallBackdropDirtyTracker(QWidget *sourceInner, QWidget *glassOverlay);
 
 // Paint a dark obsidian frosted glass bar with optional blurred chat
 // wallpaper underlay and crisp 1px specular top/bottom rim highlights.

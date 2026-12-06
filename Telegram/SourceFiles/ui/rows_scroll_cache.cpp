@@ -10,7 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace Ui {
 namespace {
 
-constexpr auto kStopTimeout = crl::time(120);
+constexpr auto kStopTimeout = crl::time(60);
 
 } // namespace
 

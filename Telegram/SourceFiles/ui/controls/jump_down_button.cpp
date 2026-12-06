@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/ripple_animation.h"
 #include "ui/unread_badge_paint.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -39,9 +40,16 @@ void JumpDownButton::paintEvent(QPaintEvent *e) {
 
 	const auto over = isOver();
 	const auto down = isDown();
-	((over || down)
-		? _st.iconBelowOver
-		: _st.iconBelow).paint(p, _st.iconPosition, width());
+	const auto orbRect = QRectF(
+		_st.rippleAreaPosition,
+		QSizeF(_st.rippleAreaSize, _st.rippleAreaSize));
+	Xenongram::Theme::PaintLiquidGlassOrb(
+		p,
+		orbRect,
+		this,
+		false,
+		(over || down) ? 1.0 : 0.0,
+		true);
 	paintRipple(p, _st.rippleAreaPosition.x(), _st.rippleAreaPosition.y());
 	((over || down)
 		? _st.iconAboveOver
