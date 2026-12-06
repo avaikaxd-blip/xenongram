@@ -194,9 +194,10 @@ private:
 		not_null<PeerData*> peer) {
 	return PeerGiftsCountValue(
 		peer
-	) | rpl::distinct_until_changed() | rpl::map([=](int count) {
+	) | rpl::distinct_until_changed(
+	) | rpl::map([=](int count) -> rpl::producer<TextWithEntities> {
 		if (count <= 0) {
-			return rpl::single(TextWithEntities()) | rpl::type_erased();
+			return rpl::single(TextWithEntities());
 		}
 		return rpl::producer<TextWithEntities>([=](auto consumer) {
 			peer->session().recentSharedGifts().request(peer, [=](
@@ -215,7 +216,7 @@ private:
 				consumer.put_next(std::move(result));
 			});
 			return rpl::lifetime();
-		}) | rpl::type_erased();
+		});
 	}) | rpl::flatten_latest();
 }
 
