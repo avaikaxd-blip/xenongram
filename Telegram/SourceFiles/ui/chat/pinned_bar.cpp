@@ -37,10 +37,18 @@ PinnedBar::PinnedBar(
 		const auto entity = _wrap.entity();
 		const auto capsule = QRectF(entity->rect()).adjusted(12., 3., -12., -3.);
 		if (capsule.width() > 24. && capsule.height() > 14.) {
-			auto *srcInner = qobject_cast<QWidget*>(
-				_wrap.property("xgBackdropInner").value<QObject*>());
-			auto *srcViewport = qobject_cast<QWidget*>(
-				_wrap.property("xgBackdropViewport").value<QObject*>());
+			QWidget *srcInner = nullptr;
+			QWidget *srcViewport = nullptr;
+			for (QWidget *owner = &_wrap; owner && (!srcInner || !srcViewport); owner = owner->parentWidget()) {
+				if (!srcInner) {
+					srcInner = qobject_cast<QWidget*>(
+						owner->property("xgBackdropInner").value<QObject*>());
+				}
+				if (!srcViewport) {
+					srcViewport = qobject_cast<QWidget*>(
+						owner->property("xgBackdropViewport").value<QObject*>());
+				}
+			}
 			Xenongram::Theme::LiquidGlassStyle st;
 			st.radius = 15.;
 			st.baseAlpha = 148;

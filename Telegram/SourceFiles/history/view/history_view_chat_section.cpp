@@ -4750,15 +4750,10 @@ void ChatWidget::updateControlsGeometry() {
 	_inner->setProperty("xgBottomOverlayInset", bottomOverlayInset);
 	setProperty("xgBottomOverlayInset", bottomOverlayInset);
 	setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
-	setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
+	setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.get()));
 	_topBar->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
-	_topBar->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
-	_topControls->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
-	_topControls->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.data()));
+	_topBar->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.get()));
 	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _topBar);
-	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _topControls);
-	_scroll->setVerticalBarTopSkip(topOverlayInset);
-	_scroll->setVerticalBarBottomSkip(bottomOverlayInset);
 	// A resize may show a top bar and nest a relayout that must win.
 	_composeControls->move(0, composeTop);
 	_composeControlsTop = composeTop;
