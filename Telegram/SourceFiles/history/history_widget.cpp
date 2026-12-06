@@ -416,7 +416,8 @@ HistoryWidget::HistoryWidget(
 		}
 		Painter p(glassBar);
 		p.setInactive(
-			controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
+			this->controller()->isGifPausedAtLeastFor(
+				Window::GifPauseReason::Any));
 		const auto hasHeader = (_editMsgId
 			|| _replyTo
 			|| readyToForward()
@@ -9020,8 +9021,6 @@ void HistoryWidget::updateHistoryGeometry(
 		_list->setProperty("xgBottomOverlayInset", bottomOverlayInset);
 	}
 	setProperty("xgBottomOverlayInset", bottomOverlayInset);
-	_scroll->setVerticalBarTopSkip(topOverlayInset);
-	_scroll->setVerticalBarBottomSkip(bottomOverlayInset);
 	if (newScrollHeight <= 0) {
 		return;
 	}
