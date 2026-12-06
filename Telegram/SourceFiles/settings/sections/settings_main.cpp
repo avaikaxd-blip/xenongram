@@ -1048,8 +1048,6 @@ void SetupValidatePhoneNumberSuggestion(
 	}, wrap->lifetime());
 	Ui::AddSkip(content);
 	Ui::AddSkip(content);
-	Ui::AddDivider(content);
-	Ui::AddSkip(content);
 }
 
 void SetupValidatePasswordSuggestion(
@@ -1118,8 +1116,6 @@ void SetupValidatePasswordSuggestion(
 		no->moveToRight(0, 0, width);
 	}, wrap->lifetime());
 	Ui::AddSkip(content);
-	Ui::AddSkip(content);
-	Ui::AddDivider(content);
 	Ui::AddSkip(content);
 }
 

@@ -587,7 +587,7 @@ void Application::startDomain() {
 void Application::startSettingsAndBackground() {
 	Local::rewriteSettingsIfNeeded();
 	Window::Theme::Background()->start();
-	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v3"_q;
+	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v4"_q;
 	if (!QFileInfo::exists(xenonThemeMarker)) {
 		QDir().mkpath(cWorkingDir() + u"tdata"_q);
 		if (auto file = QFile(xenonThemeMarker); file.open(QIODevice::WriteOnly)) {

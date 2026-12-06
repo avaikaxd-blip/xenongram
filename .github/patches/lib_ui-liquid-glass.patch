@@ -1,18 +1,18 @@
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
-index bec3661..430e5ad 100644
+index bec3661..9e76b5a 100644
 --- a/ui/layers/box_layer_widget.cpp
 +++ b/ui/layers/box_layer_widget.cpp
 @@ -160,6 +160,20 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
  			p.fillRect(rect, st().bg);
  		}
  	}
-+	if (width() > 8 && height() > 8) {
++	if (width() > 8 && height() > 8 && (_customCornersFilling == RectPart::None)) {
 +		PainterHighQualityEnabler hq(p);
 +		auto rim = QLinearGradient(QPointF(0, 0), QPointF(0, height()));
-+		rim.setColorAt(0.0, QColor(255, 255, 255, 42));
-+		rim.setColorAt(0.28, QColor(255, 255, 255, 14));
-+		rim.setColorAt(0.85, QColor(255, 255, 255, 8));
-+		rim.setColorAt(1.0, QColor(208, 36, 66, 36));
++		rim.setColorAt(0.0, QColor(255, 255, 255, 58));
++		rim.setColorAt(0.28, QColor(255, 255, 255, 18));
++		rim.setColorAt(0.85, QColor(255, 255, 255, 10));
++		rim.setColorAt(1.0, QColor(208, 36, 66, 48));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(
@@ -50,10 +50,10 @@ index 256b889..06801d9 100644
  
  PaintFrameResult Cache::paintCurrentFrame(
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..04be6e6 100644
+index bac6449..a344139 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
-@@ -529,6 +529,34 @@ void RoundButton::paintEvent(QPaintEvent *e) {
+@@ -529,6 +529,37 @@ void RoundButton::paintEvent(QPaintEvent *e) {
  			rounded.topLeft(),
  			_rippleOverride ? &*_rippleOverride : nullptr);
  	}
@@ -73,13 +73,16 @@ index bac6449..04be6e6 100644
 +			const auto radius = rounded.height() / 2.;
 +			p.drawRoundedRect(fillF, radius, radius);
 +		} else if (_cornerRadii) {
-+			p.drawPath(
-+				ComplexRoundedRectPath(
-+					fill,
-+					(*_cornerRadii)[0],
-+					(*_cornerRadii)[1],
-+					(*_cornerRadii)[2],
-+					(*_cornerRadii)[3]));
++			const auto complexPath = ComplexRoundedRectPath(
++				fill,
++				(*_cornerRadii)[0],
++				(*_cornerRadii)[1],
++				(*_cornerRadii)[2],
++				(*_cornerRadii)[3]);
++			p.save();
++			p.setClipPath(complexPath, Qt::IntersectClip);
++			p.drawPath(complexPath);
++			p.restore();
 +		} else {
 +			const auto radius = _st.radius ? _st.radius : st::buttonRadius;
 +			p.drawRoundedRect(fillF, radius, radius);
@@ -117,7 +120,7 @@ index 1365603..2a32a15 100644
  
  void InputField::paintFlatSurrounding(
 diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
-index 6a41ea2..8bc5aed 100644
+index 6a41ea2..fc8a3da 100644
 --- a/ui/widgets/popup_menu.cpp
 +++ b/ui/widgets/popup_menu.cpp
 @@ -275,6 +275,25 @@ void PopupMenu::updateRoundingOverlay() {
@@ -128,15 +131,15 @@ index 6a41ea2..8bc5aed 100644
 +			auto caustic = QLinearGradient(
 +				innerF.topLeft(),
 +				QPointF(innerF.left(), innerF.top() + std::min(28., innerF.height() * 0.35)));
-+			caustic.setColorAt(0.0, QColor(255, 255, 255, 16));
++			caustic.setColorAt(0.0, QColor(255, 255, 255, 32));
 +			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 +			p.setPen(Qt::NoPen);
 +			p.setBrush(caustic);
 +			p.drawRoundedRect(innerF.adjusted(1., 1., -1., -1.), _st.radius - 1., _st.radius - 1.);
 +			auto rimGrad = QLinearGradient(_inner.topLeft(), _inner.bottomLeft());
-+			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 58));
-+			rimGrad.setColorAt(0.45, QColor(255, 255, 255, 16));
-+			rimGrad.setColorAt(1.0, QColor(214, 34, 64, 48));
++			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 84));
++			rimGrad.setColorAt(0.42, QColor(255, 255, 255, 24));
++			rimGrad.setColorAt(1.0, QColor(214, 34, 64, 68));
 +			p.setBrush(Qt::NoBrush);
 +			p.setPen(QPen(QBrush(rimGrad), 1.0));
 +			p.drawRoundedRect(
@@ -147,50 +150,89 @@ index 6a41ea2..8bc5aed 100644
  		}
  	}, _roundingOverlay->lifetime());
 diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
-index 141fe0e..90fef21 100644
+index 141fe0e..41a9113 100644
 --- a/ui/widgets/side_bar_button.cpp
 +++ b/ui/widgets/side_bar_button.cpp
-@@ -175,7 +175,34 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+@@ -10,6 +10,7 @@
+ #include "ui/painter.h"
+ #include "styles/style_widgets.h"
+ 
++#include <QtGui/QPainterPath>
+ #include <QtGui/QtEvents>
+ #include <QAccessible>
+ 
+@@ -174,10 +175,54 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+ 	auto p = Painter(this);
  	const auto clip = e->rect();
  
- 	const auto &bg = _active ? _st.textBgActive : _st.textBg;
+-	const auto &bg = _active ? _st.textBgActive : _st.textBg;
 -	p.fillRect(clip, bg);
 +	p.fillRect(clip, _st.textBg);
+ 
+-	RippleButton::paintRipple(p, 0, 0);
++	const auto hasPill = (width() > 14 && height() > 8);
++	const auto pill = QRectF(rect()).adjusted(6., 3., -6., -3.);
++	const auto r = 12.;
 +
-+	if ((_active || isOver() || isDown()) && width() > 14 && height() > 8) {
++	if ((_active || isOver() || isDown()) && hasPill) {
 +		PainterHighQualityEnabler hq(p);
-+		const auto pill = QRectF(rect()).adjusted(6., 3., -6., -3.);
-+		const auto r = 12.;
 +		auto grad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
 +		if (_active) {
-+			grad.setColorAt(0.0, QColor(118, 18, 38, 195));
-+			grad.setColorAt(1.0, QColor(56, 10, 20, 215));
++			grad.setColorAt(0.0, QColor(142, 22, 46, 178));
++			grad.setColorAt(1.0, QColor(68, 12, 24, 198));
 +		} else {
-+			grad.setColorAt(0.0, QColor(28, 28, 40, 145));
-+			grad.setColorAt(1.0, QColor(16, 16, 24, 165));
++			grad.setColorAt(0.0, QColor(32, 32, 48, 128));
++			grad.setColorAt(1.0, QColor(14, 14, 22, 148));
 +		}
 +		p.setPen(Qt::NoPen);
 +		p.setBrush(grad);
 +		p.drawRoundedRect(pill, r, r);
 +
++		// Top glass caustic highlight.
++		auto caustic = QLinearGradient(
++			pill.topLeft(),
++			QPointF(pill.left(), pill.top() + pill.height() * 0.42));
++		caustic.setColorAt(0.0, QColor(255, 255, 255, _active ? 44 : 26));
++		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
++		p.setBrush(caustic);
++		p.drawRoundedRect(pill, r, r);
++
 +		auto rim = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 68 : 34));
-+		rim.setColorAt(0.5, QColor(255, 255, 255, 10));
-+		rim.setColorAt(1.0, QColor(218, 36, 68, _active ? 92 : 30));
++		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 92 : 48));
++		rim.setColorAt(0.45, QColor(255, 255, 255, 16));
++		rim.setColorAt(1.0, QColor(218, 36, 68, _active ? 104 : 42));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
++	}
++
++	if (hasPill) {
++		p.save();
++		QPainterPath rippleClip;
++		rippleClip.addRoundedRect(pill, r, r);
++		p.setClipPath(rippleClip, Qt::IntersectClip);
++		RippleButton::paintRipple(p, 0, 0);
++		p.restore();
 +	} else {
-+		p.fillRect(clip, bg);
++		RippleButton::paintRipple(p, 0, 0);
 +	}
  
- 	RippleButton::paintRipple(p, 0, 0);
- 
+ 	if (_lock.locked) {
+ 		p.setOpacity(kPremiumLockedOpacity);
+@@ -242,8 +287,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+ 			p.translate(
+ 				(width() - lineWidths.front()) / 2.,
+ 				_st.textTop + (_st.style.font->height - size.height()) / 2.);
+-			p.setOpacity(1.);
+-			p.fillRect(QRect(QPoint(), size), bg);
+ 			p.setOpacity(kPremiumLockedOpacity);
+ 			p.translate(-_st.style.font->spacew / 2., 0);
+ 		} else {
 diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
-index 42e9d7a..853674a 100644
+index 42e9d7a..ab1fee8 100644
 --- a/ui/widgets/tooltip.cpp
 +++ b/ui/widgets/tooltip.cpp
-@@ -178,10 +178,19 @@ void Tooltip::paintEvent(QPaintEvent *e) {
+@@ -178,10 +178,29 @@ void Tooltip::paintEvent(QPaintEvent *e) {
  	Painter p(this);
  
  	if (_useTransparency) {
@@ -200,13 +242,23 @@ index 42e9d7a..853674a 100644
 -		p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1., height() - 1.), st::roundRadiusSmall, st::roundRadiusSmall);
 +		const auto r = QRectF(0.5, 0.5, width() - 1., height() - 1.);
 +		const auto rad = 10.;
++		auto bgGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
++		bgGrad.setColorAt(0.0, QColor(24, 24, 36, 212));
++		bgGrad.setColorAt(1.0, QColor(12, 12, 18, 224));
 +		p.setPen(Qt::NoPen);
-+		p.setBrush(_st->textBg);
++		p.setBrush(bgGrad);
 +		p.drawRoundedRect(r, rad, rad);
++
++		auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.45));
++		sheen.setColorAt(0.0, QColor(255, 255, 255, 26));
++		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
++		p.setBrush(sheen);
++		p.drawRoundedRect(r, rad, rad);
++
 +		auto rim = QLinearGradient(r.topLeft(), r.bottomLeft());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, 48));
-+		rim.setColorAt(0.5, QColor(255, 255, 255, 14));
-+		rim.setColorAt(1.0, QColor(210, 34, 64, 42));
++		rim.setColorAt(0.0, QColor(255, 255, 255, 76));
++		rim.setColorAt(0.45, QColor(255, 255, 255, 20));
++		rim.setColorAt(1.0, QColor(210, 34, 64, 58));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(r, rad, rad);
@@ -227,7 +279,7 @@ index 078cd86..48f07c8 100644
  	showDuration: 200;
  }
 diff --git a/ui/wrap/vertical_blocks.cpp b/ui/wrap/vertical_blocks.cpp
-index 9daebee..de9404c 100644
+index 9daebee..1465bf2 100644
 --- a/ui/wrap/vertical_blocks.cpp
 +++ b/ui/wrap/vertical_blocks.cpp
 @@ -27,7 +27,7 @@ enum class Neighbor {
@@ -261,7 +313,7 @@ index 9daebee..de9404c 100644
  	if (text) {
  		_label.create(this, st::defaultDividerLabel.label);
  		_label->heightValue() | rpl::on_next([=] {
-@@ -115,6 +117,10 @@ int Divider::resizeGetHeight(int newWidth) {
+@@ -115,13 +117,17 @@ int Divider::resizeGetHeight(int newWidth) {
  void Divider::paintEvent(QPaintEvent *e) {
  	auto p = QPainter(this);
  
@@ -272,6 +324,15 @@ index 9daebee..de9404c 100644
  	const auto top = topSkip();
  	const auto bottom = height() - bottomSkip();
  	p.fillRect(0, top, width(), bottom - top, _st.bg);
+-	if (_above != Neighbor::Divider) {
++	if (_drawLines && _above != Neighbor::Divider) {
+ 		_st.top.fill(p, QRect(0, top, width(), _st.top.height()));
+ 	}
+-	if (_below != Neighbor::Divider) {
++	if (_drawLines && _below != Neighbor::Divider) {
+ 		_st.bottom.fill(p, QRect(
+ 			0,
+ 			bottom - _st.bottom.height(),
 @@ -173,7 +179,7 @@ struct VerticalBlocks::State {
  
  VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)

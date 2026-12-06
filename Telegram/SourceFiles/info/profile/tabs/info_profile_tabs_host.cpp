@@ -753,7 +753,7 @@ void TabsHost::paintEvent(QPaintEvent *e) {
 	if (!_slideAnimation) {
 		return;
 	}
-	p.fillRect(_slideRect, st::windowBg);
+	p.fillRect(_slideRect, st::boxDividerBg);
 	_slideAnimation->paintFrame(
 		p,
 		_slideRect.x(),

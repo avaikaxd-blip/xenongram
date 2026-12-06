@@ -1242,17 +1242,17 @@ historyToDownBelowOver: icon {
 	{ "history_down_circle", historyToDownBgOver },
 };
 historyToDown: TwoIconButton {
-	width: 52px;
-	height: 62px;
+	width: 46px;
+	height: 54px;
 
 	iconBelow: historyToDownBelow;
 	iconBelowOver: historyToDownBelowOver;
 	iconAbove: historyToDownAbove;
 	iconAboveOver: historyToDownAboveOver;
-	iconPosition: point(0px, historyToDownPaddingTop);
+	iconPosition: point(-1px, -1px);
 
-	rippleAreaPosition: point(5px, 15px);
-	rippleAreaSize: 42px;
+	rippleAreaPosition: point(5px, 10px);
+	rippleAreaSize: 36px;
 	ripple: RippleAnimation(defaultRippleAnimation) {
 		color: historyToDownBgRipple;
 	}
@@ -1368,14 +1368,15 @@ historySendPadding: 9px;
 // historyMinHeight: 56px;
 
 historyAttach: IconButton(defaultIconButton) {
-	width: 44px;
-	height: 46px;
+	width: 38px;
+	height: 42px;
 
 	icon: icon {{ "chat/input_attach", historyComposeIconFg }};
 	iconOver: icon {{ "chat/input_attach", historyComposeIconFgOver }};
+	iconPosition: point(-1px, -1px);
 
-	rippleAreaPosition: point(2px, 3px);
-	rippleAreaSize: 40px;
+	rippleAreaPosition: point(2px, 4px);
+	rippleAreaSize: 34px;
 	ripple: defaultRippleAnimationBgOver;
 }
 
@@ -1450,7 +1451,7 @@ historyAttachEmojiInner: IconButton(historyAttach) {
 }
 historyAttachEmoji: EmojiButton {
 	inner: historyAttachEmojiInner;
-	bg: historyComposeAreaBg;
+	bg: transparent;
 	lineFg: historyEmojiCircleFg;
 	lineFgOver: historyEmojiCircleFgOver;
 }
@@ -1466,7 +1467,7 @@ boxAttachEmojiTop: 20px;
 
 historySendIcon: icon {{ "chat/input_send", historySendIconFg }};
 historySendIconOver: icon {{ "chat/input_send", historySendIconFgOver }};
-historySendSize: size(44px, 46px);
+historySendSize: size(38px, 42px);
 historyScheduleIcon: icon {{ "chat/input_schedule", historyComposeAreaBg }};
 historyScheduleIconPosition: point(7px, 8px);
 historyEditSaveIcon: icon {{ "chat/input_save", historySendIconFg }};
@@ -1484,7 +1485,7 @@ historyMessagesTTLLabel: FlatLabel(defaultFlatLabel) {
 
 historyCharsLimitationLabel: FlatLabel(defaultFlatLabel) {
 	// The same as a width of the historySendSize.
-	minWidth: 44px;
+	minWidth: 38px;
 	align: align(center);
 	textFg: attentionButtonFg;
 }
@@ -1634,7 +1635,7 @@ defaultRecordBar: RecordBar {
 }
 
 historySend: SendButton {
-	sendIconPosition: point(10px, 11px);
+	sendIconPosition: point(-1px, -1px);
 	inner: IconButton(historyAttach) {
 		icon: historySendIcon;
 		iconOver: historySendIconOver;
@@ -1731,9 +1732,9 @@ defaultRestrictionLabel: FlatLabel(defaultFlatLabel) {
 	align: align(top);
 }
 defaultSendAsButton: SendAsButton {
-	width: 44px;
-	height: 46px;
-	size: 28px;
+	width: 38px;
+	height: 42px;
+	size: 26px;
 	activeBg: activeButtonBg;
 	activeFg: activeButtonFg;
 	cross: CrossAnimation {

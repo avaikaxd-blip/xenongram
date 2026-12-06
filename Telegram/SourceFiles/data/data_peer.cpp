@@ -363,7 +363,7 @@ void PeerData::updateNameDelayed(
 not_null<Ui::EmptyUserpic*> PeerData::ensureEmptyUserpic() const {
 	if (!_userpicEmpty) {
 		const auto user = asUser();
-		const auto deleted = Xenongram::IsPeerLocallyDeleted(this)
+		const auto deleted = Xenongram::IsPeerLocallyInaccessible(this)
 			|| (user && user->isInaccessible());
 		_userpicEmpty = std::make_unique<Ui::EmptyUserpic>(
 			Ui::EmptyUserpic::UserpicColor(colorIndex()),
@@ -415,7 +415,7 @@ void PeerData::setUserpicPhoto(const MTPPhoto &data) {
 }
 
 QImage *PeerData::userpicCloudImage(Ui::PeerUserpicView &view) const {
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		view.cloud = nullptr;
 		view.cached = QImage();
 		return nullptr;
@@ -480,7 +480,7 @@ void PeerData::loadUserpic() {
 }
 
 bool PeerData::hasUserpic() const {
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		return false;
 	}
 	if (Xenongram::CustomAvatarImage(this)) {
@@ -490,7 +490,7 @@ bool PeerData::hasUserpic() const {
 }
 
 Ui::PeerUserpicView PeerData::activeUserpicView() {
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		return {};
 	}
 	if (auto custom = Xenongram::CustomAvatarImage(this)) {
@@ -500,7 +500,7 @@ Ui::PeerUserpicView PeerData::activeUserpicView() {
 }
 
 Ui::PeerUserpicView PeerData::createUserpicView() {
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		return {};
 	}
 	if (auto custom = Xenongram::CustomAvatarImage(this)) {
@@ -515,7 +515,7 @@ Ui::PeerUserpicView PeerData::createUserpicView() {
 }
 
 bool PeerData::useEmptyUserpic(Ui::PeerUserpicView &view) const {
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		return true;
 	}
 	if (Xenongram::CustomAvatarImage(this)) {
@@ -528,7 +528,7 @@ InMemoryKey PeerData::userpicUniqueKey(Ui::PeerUserpicView &view) const {
 	if (const auto broadcast = monoforumBroadcast()) {
 		return broadcast->userpicUniqueKey(view);
 	}
-	if (Xenongram::IsPeerLocallyDeleted(this)) {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
 		return ensureEmptyUserpic()->uniqueKey();
 	}
 	uint64 rev = 0;
@@ -601,6 +601,9 @@ bool PeerData::userpicPhotoUnknown() const {
 }
 
 PhotoId PeerData::userpicPhotoId() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)) {
+		return 0;
+	}
 	return userpicPhotoUnknown() ? 0 : _userpicPhotoId;
 }
 
@@ -1521,7 +1524,37 @@ bool PeerData::clearColorIndex() {
 	return true;
 }
 
+const std::shared_ptr<Ui::ColorCollectible> &PeerData::colorCollectible() const {
+	static const std::shared_ptr<Ui::ColorCollectible> kEmpty;
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return kEmpty;
+	}
+	return _colorCollectible;
+}
+
+std::optional<uint8> PeerData::colorProfileIndex() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return std::nullopt;
+	}
+	return _colorProfileIndex;
+}
+
+const std::shared_ptr<Ui::ColorCollectible> &PeerData::colorProfileCollectible() const {
+	static const std::shared_ptr<Ui::ColorCollectible> kEmpty;
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return kEmpty;
+	}
+	return _colorProfileCollectible;
+}
+
 DocumentId PeerData::backgroundEmojiId() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return 0;
+	}
 	return _backgroundEmojiId;
 }
 
@@ -1582,6 +1615,10 @@ bool PeerData::clearColorProfileIndex() {
 }
 
 DocumentId PeerData::profileBackgroundEmojiId() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return 0;
+	}
 	return _profileBackgroundEmojiId;
 }
 
@@ -1751,7 +1788,7 @@ void PeerData::setStoriesHidden(bool hidden) {
 
 Ui::BotVerifyDetails *PeerData::botVerifyDetails() const {
 	if (const auto user = asUser()) {
-		return user->botVerifyDetails();
+		return user->isInaccessible() ? nullptr : user->botVerifyDetails();
 	} else if (const auto channel = asChannel()) {
 		return channel->botVerifyDetails();
 	}
@@ -2120,6 +2157,10 @@ const Data::WallPaper *PeerData::wallPaper() const {
 }
 
 bool PeerData::hasActiveStories() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return false;
+	}
 	if (const auto user = asUser()) {
 		return user->hasActiveStories();
 	} else if (const auto channel = asChannel()) {
@@ -2129,6 +2170,10 @@ bool PeerData::hasActiveStories() const {
 }
 
 bool PeerData::hasUnreadStories() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return false;
+	}
 	if (const auto user = asUser()) {
 		return user->hasUnreadStories();
 	} else if (const auto channel = asChannel()) {
@@ -2138,6 +2183,10 @@ bool PeerData::hasUnreadStories() const {
 }
 
 bool PeerData::hasActiveVideoStream() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return false;
+	}
 	if (const auto user = asUser()) {
 		return user->hasActiveVideoStream();
 	} else if (const auto channel = asChannel()) {
@@ -2157,6 +2206,10 @@ void PeerData::setStoriesState(StoriesState state) {
 }
 
 int PeerData::peerGiftsCount() const {
+	if (Xenongram::IsPeerLocallyInaccessible(this)
+		|| (asUser() && asUser()->isInaccessible())) {
+		return 0;
+	}
 	const auto extra = Xenongram::CustomGiftsCount(this);
 	if (const auto user = asUser()) {
 		return user->peerGiftsCount() + extra;

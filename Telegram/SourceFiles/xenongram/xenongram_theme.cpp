@@ -10,6 +10,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/rp_widget.h"
 #include "window/themes/window_theme.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+#include "styles/palette.h"
 
 #include <QtCore/QEvent>
 #include <QtCore/QObject>
@@ -30,8 +31,8 @@ constexpr auto kBlurSampleSize = 192;
 constexpr auto kBlurRadius = 22;
 constexpr auto kLiveCaptureScale = 0.24;
 constexpr auto kLiveCaptureIntervalMs = crl::time(24);
-constexpr auto kMaxBackdropCacheEntries = 5;
-constexpr auto kMaxAvatarHeroCacheEntries = 2;
+constexpr auto kMaxBackdropCacheEntries = 14;
+constexpr auto kMaxAvatarHeroCacheEntries = 4;
 
 thread_local int gBackdropCaptureDepth = 0;
 
@@ -133,7 +134,13 @@ struct BackdropCacheEntry {
 	QSize targetSize;
 	uint64 dirtySeq = 0;
 	crl::time lastCaptureMs = 0;
+	uint64 lastUsedTick = 0;
 };
+
+[[nodiscard]] uint64 NextBackdropTick() {
+	static uint64 tick = 0;
+	return ++tick;
+}
 
 struct BackdropDirtyState {
 	uint64 seq = 1;
@@ -244,12 +251,19 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 				++it;
 			}
 		}
-		if (cache.size() >= kMaxBackdropCacheEntries) {
-			cache.clear();
+		while (cache.size() >= kMaxBackdropCacheEntries) {
+			auto victim = cache.begin();
+			for (auto it = std::next(cache.begin()); it != cache.end(); ++it) {
+				if (it->second.lastUsedTick < victim->second.lastUsedTick) {
+					victim = it;
+				}
+			}
+			cache.erase(victim);
 		}
 	}
 
 	auto &entry = cache[glassWidget];
+	entry.lastUsedTick = NextBackdropTick();
 	if (!entry.guard) {
 		auto *nonConst = const_cast<QWidget*>(glassWidget);
 		entry.guard = nonConst;
@@ -342,18 +356,15 @@ struct AvatarHeroEntry {
 
 [[nodiscard]] QImage ResolveBlurredAvatarHero(
 		const QImage &avatar,
-		quint64 key,
-		const QSize &targetSize) {
-	if (avatar.isNull() || targetSize.isEmpty()) {
+		quint64 key) {
+	if (avatar.isNull()) {
 		return {};
 	}
 	auto &cache = AvatarHeroCacheStorage();
 	const auto avKey = avatar.cacheKey();
-	const auto sampleSize = QSize(
-		std::clamp(targetSize.width() / 2, 120, 320),
-		std::clamp(targetSize.height() / 2, 120, 280));
+	constexpr auto sampleSize = QSize(240, 180);
 	for (const auto &it : cache) {
-		if (it.key == key && it.cacheKey == avKey && it.targetSize == sampleSize) {
+		if (it.key == key && it.cacheKey == avKey) {
 			return it.image;
 		}
 	}
@@ -370,7 +381,7 @@ struct AvatarHeroEntry {
 		scaled = std::move(scaled).convertToFormat(
 			QImage::Format_ARGB32_Premultiplied);
 	}
-	BoxBlurRgbaInPlace(scaled, 15, 3);
+	BoxBlurRgbaInPlace(scaled, 14, 3);
 	if (cache.size() >= kMaxAvatarHeroCacheEntries) {
 		cache.pop_back();
 	}
@@ -386,14 +397,14 @@ void DrawSpecularBorder(
 		qreal hover = 0.) {
 	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	if (crimsonAccent) {
-		penGrad.setColorAt(0.0, QColor(255, 168, 184, int(104 + hover * 32)));
-		penGrad.setColorAt(0.42, QColor(228, 44, 76, int(74 + hover * 30)));
-		penGrad.setColorAt(1.0, QColor(255, 255, 255, 28));
+		penGrad.setColorAt(0.0, QColor(255, 194, 208, int(138 + hover * 34)));
+		penGrad.setColorAt(0.40, QColor(235, 50, 82, int(92 + hover * 32)));
+		penGrad.setColorAt(1.0, QColor(255, 255, 255, 38));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(56 + hover * 28)));
-		penGrad.setColorAt(0.36, QColor(255, 255, 255, int(18 + hover * 10)));
-		penGrad.setColorAt(0.80, QColor(255, 255, 255, 10));
-		penGrad.setColorAt(1.0, QColor(214, 34, 64, int(36 + hover * 26)));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(94 + hover * 34)));
+		penGrad.setColorAt(0.34, QColor(255, 255, 255, int(28 + hover * 14)));
+		penGrad.setColorAt(0.76, QColor(255, 255, 255, 14));
+		penGrad.setColorAt(1.0, QColor(214, 34, 64, int(54 + hover * 28)));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
@@ -536,20 +547,18 @@ void PaintLiquidGlassSurface(
 		p.drawPath(outerPath);
 	}
 
-	// Layer 1: Soft contact elevation shadow under floating capsules.
+	// Layer 1: Clipped contact border without bleeding outside widget bounds.
 	if (style.floatingShadow) {
-		p.setPen(Qt::NoPen);
-		p.setBrush(QColor(0, 0, 0, 56));
-		p.drawRoundedRect(inner.adjusted(-1.0, 2.5, 1.0, 4.5), r + 1.0, r + 1.0);
-		p.setBrush(QColor(0, 0, 0, 88));
-		p.drawRoundedRect(inner.adjusted(0.0, 1.0, 0.0, 2.0), r, r);
+		p.setPen(QPen(QColor(0, 0, 0, 96), 1.0));
+		p.setBrush(Qt::NoBrush);
+		p.drawRoundedRect(inner, r, r);
 	}
 
 	// Layer 2: Clipped live scene backdrop + Rust box blur + lens refraction.
 	p.save();
 	p.setClipPath(path);
 
-	double luma = 0.08;
+	double luma = 0.14;
 	if (const auto *entry = AcquireLiveBackdrop(
 			glassWidget,
 			rect,
@@ -558,42 +567,42 @@ void PaintLiquidGlassSurface(
 		luma = entry->luma;
 		const auto zoomSrc = (rect.height() <= 140.)
 			? QRectF(entry->blurred.rect()).adjusted(
-				entry->blurred.width() * 0.025,
-				entry->blurred.height() * 0.025,
-				-entry->blurred.width() * 0.025,
-				-entry->blurred.height() * 0.025)
+				entry->blurred.width() * 0.032,
+				entry->blurred.height() * 0.032,
+				-entry->blurred.width() * 0.032,
+				-entry->blurred.height() * 0.032)
 			: QRectF(entry->blurred.rect());
 		p.drawImage(inner, entry->blurred, zoomSrc);
 	} else {
-		p.fillPath(path, QColor(9, 9, 14, 215));
-		p.setOpacity(0.55);
+		p.fillPath(path, QColor(11, 11, 18, 72));
+		p.setOpacity(0.86);
 		DrawBlurredWallpaperMapped(p, glassWidget, rect);
 		p.setOpacity(1.0);
 	}
 
-	// Layer 3: Rust-luminance-adaptive smoked Obsidian / Razor-Crimson glass veil.
+	// Layer 3: Rust-luminance-adaptive translucent Obsidian / Razor-Crimson glass veil.
 	const auto adapt = std::clamp(luma / 0.65, 0., 1.);
 	const auto alpha = std::clamp(
-		int(style.baseAlpha - 16 + adapt * 52 + style.hover * 20),
-		120,
-		236);
+		int(style.baseAlpha - 44 + adapt * 42 + style.hover * 18),
+		72,
+		166);
 	auto veil = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 	if (style.activeCrimson) {
-		veil.setColorAt(0.0, QColor(172, 22, 48, std::max(alpha, 198)));
-		veil.setColorAt(1.0, QColor(88, 11, 24, std::min(238, std::max(alpha + 24, 218))));
+		veil.setColorAt(0.0, QColor(178, 22, 50, std::max(alpha, 178)));
+		veil.setColorAt(1.0, QColor(92, 11, 25, std::min(212, std::max(alpha + 28, 198))));
 	} else {
-		veil.setColorAt(0.0, QColor(20, 20, 30, alpha));
-		veil.setColorAt(1.0, QColor(9, 9, 15, std::min(236, alpha + 22)));
+		veil.setColorAt(0.0, QColor(28, 28, 42, alpha));
+		veil.setColorAt(1.0, QColor(10, 10, 16, std::min(184, alpha + 18)));
 	}
 	p.fillRect(inner, veil);
 
-	// Layer 4: Upper curved internal caustic sheen.
+	// Layer 4: Upper curved internal caustic sheen + crisp top refraction band.
 	if (style.drawCaustic) {
 		auto caustic = QLinearGradient(
 			inner.topLeft(),
-			QPointF(inner.left(), inner.top() + inner.height() * 0.40));
-		caustic.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 36 : int(20 + style.hover * 10)));
-		caustic.setColorAt(0.55, QColor(255, 255, 255, style.activeCrimson ? 10 : 5));
+			QPointF(inner.left(), inner.top() + inner.height() * 0.44));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 54 : int(38 + style.hover * 18)));
+		caustic.setColorAt(0.45, QColor(255, 255, 255, style.activeCrimson ? 16 : 11));
 		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.fillRect(inner, caustic);
 	}
@@ -601,10 +610,10 @@ void PaintLiquidGlassSurface(
 	// Layer 5: Subtle lower optical crimson bounce inside dark obsidian glass.
 	if (style.drawCrimsonEdge) {
 		auto bounce = QLinearGradient(
-			QPointF(inner.left(), inner.bottom() - inner.height() * 0.22),
+			QPointF(inner.left(), inner.bottom() - inner.height() * 0.24),
 			inner.bottomLeft());
 		bounce.setColorAt(0.0, QColor(214, 34, 64, 0));
-		bounce.setColorAt(1.0, QColor(214, 34, 64, style.activeCrimson ? 42 : int(18 + style.hover * 16)));
+		bounce.setColorAt(1.0, QColor(214, 34, 64, style.activeCrimson ? 52 : int(24 + style.hover * 18)));
 		p.fillRect(inner, bounce);
 	}
 
@@ -632,7 +641,7 @@ void PaintLiquidGlassOrb(
 	style.activeCrimson = crimson;
 	style.hover = hover;
 	style.floatingShadow = floatingShadow;
-	style.baseAlpha = crimson ? 210 : 158;
+	style.baseAlpha = crimson ? 188 : 132;
 	PaintLiquidGlassSurface(
 		p,
 		rect,
@@ -671,26 +680,36 @@ void PaintAvatarAmbientBackdrop(
 		p.setClipRect(rect.intersected(clip));
 	}
 
-	const auto blurred = ResolveBlurredAvatarHero(avatar, key, rect.size());
-	p.fillRect(rect, QColor(8, 8, 12));
+	const auto blurred = ResolveBlurredAvatarHero(avatar, key);
+	const auto baseBg = st::boxDividerBg->c;
+	p.fillRect(rect, QColor(baseBg.red(), baseBg.green(), baseBg.blue()));
 	if (!blurred.isNull()) {
-		p.setOpacity(std::clamp(0.86 - scrollProgress * 0.28, 0.35, 0.88));
-		p.drawImage(rect, blurred);
+		// Preserve aspect ratio without vertical squishing while collapsing.
+		const auto scale = std::max(
+			qreal(rect.width()) / std::max(1, blurred.width()),
+			qreal(rect.height()) / std::max(1, blurred.height()));
+		const auto srcW = rect.width() / scale;
+		const auto srcH = rect.height() / scale;
+		const auto srcX = std::max(0., (blurred.width() - srcW) * 0.5);
+		const auto srcY = std::max(0., (blurred.height() - srcH) * 0.35);
+		p.setOpacity(std::clamp(0.88 - scrollProgress * 0.45, 0.25, 0.88));
+		p.drawImage(QRectF(rect), blurred, QRectF(srcX, srcY, srcW, srcH));
 		p.setOpacity(1.0);
 	}
 
-	// Obsidian depth veil fading cleanly into grouped card canvas #060609.
+	// Obsidian depth veil fading cleanly into grouped card canvas.
 	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
-	veil.setColorAt(0.0, QColor(9, 8, 14, 128));
-	veil.setColorAt(0.55, QColor(8, 8, 12, 184));
-	veil.setColorAt(1.0, QColor(6, 6, 9, 252));
+	veil.setColorAt(0.0, QColor(9, 8, 14, int(112 + scrollProgress * 46)));
+	veil.setColorAt(0.55, QColor(8, 8, 12, int(168 + scrollProgress * 36)));
+	veil.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 252));
 	p.fillRect(rect, veil);
 
 	// Subtle centered crimson optical halo.
+	const auto auraAlphaScale = std::max(0.2, 1.0 - scrollProgress * 0.65);
 	const auto center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.38);
 	auto aura = QRadialGradient(center, std::max(rect.width(), rect.height()) * 0.65);
-	aura.setColorAt(0.0, QColor(186, 26, 56, 46));
-	aura.setColorAt(0.6, QColor(92, 12, 28, 18));
+	aura.setColorAt(0.0, QColor(186, 26, 56, int(52 * auraAlphaScale)));
+	aura.setColorAt(0.6, QColor(92, 12, 28, int(20 * auraAlphaScale)));
 	aura.setColorAt(1.0, QColor(7, 7, 11, 0));
 	p.fillRect(rect, aura);
 
@@ -1185,6 +1204,72 @@ void PaintProfileTopBarBackdrop(
 		rect.width(),
 		1,
 		QColor(255, 255, 255, 16));
+	p.restore();
+}
+
+void PaintFrozenSnowflake(
+		QPainter &p,
+		const QRectF &targetRect,
+		const QColor &color) {
+	if (targetRect.isEmpty()) {
+		return;
+	}
+	const auto side = std::min(targetRect.width(), targetRect.height());
+	if (side < 6.) {
+		return;
+	}
+	const auto c = targetRect.center();
+	const auto radius = side * 0.44;
+	const auto stroke = std::clamp(side * 0.11, 1.2, 2.2);
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+
+	const auto primary = color.isValid() ? color : QColor(94, 206, 255);
+	const auto highlight = QColor(
+		std::min(255, primary.red() + 110),
+		std::min(255, primary.green() + 45),
+		255,
+		std::min(235, primary.alpha()));
+
+	// Subtle icy frost halo matching Telegram frozen badge depth.
+	auto halo = QRadialGradient(c, radius * 1.08);
+	halo.setColorAt(0.0, QColor(125, 222, 255, 58));
+	halo.setColorAt(0.65, QColor(94, 206, 255, 22));
+	halo.setColorAt(1.0, Qt::transparent);
+	p.setPen(Qt::NoPen);
+	p.setBrush(halo);
+	p.drawEllipse(c, radius * 1.08, radius * 1.08);
+
+	auto pen = QPen(primary, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+
+	constexpr double kPi = 3.14159265358979323846;
+	const double branchAt = radius * 0.56;
+	const double branchLen = radius * 0.31;
+	const double branchSpread = 42.0 * (kPi / 180.0);
+
+	for (int i = 0; i < 6; ++i) {
+		const double angle = (i * 60.0 - 90.0) * (kPi / 180.0);
+		const double cosA = std::cos(angle);
+		const double sinA = std::sin(angle);
+		const QPointF tip(c.x() + cosA * radius, c.y() + sinA * radius);
+		p.drawLine(c, tip);
+
+		const QPointF joint(c.x() + cosA * branchAt, c.y() + sinA * branchAt);
+		for (int s : { -1, 1 }) {
+			const double ba = angle + s * branchSpread;
+			const QPointF bTip(
+				joint.x() + std::cos(ba) * branchLen,
+				joint.y() + std::sin(ba) * branchLen);
+			p.drawLine(joint, bTip);
+		}
+	}
+
+	p.setPen(Qt::NoPen);
+	p.setBrush(highlight);
+	p.drawEllipse(c, std::max(1.15, stroke * 0.72), std::max(1.15, stroke * 0.72));
 	p.restore();
 }
 

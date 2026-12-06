@@ -186,6 +186,7 @@ void PinnedBar::updateShadowGeometry(QRect wrapGeometry) {
 	_shadow->setGeometry(_shadowGeometryPostprocess
 		? _shadowGeometryPostprocess(regular)
 		: regular);
+	_shadow->hide();
 }
 
 void PinnedBar::createControls() {
@@ -271,7 +272,7 @@ void PinnedBar::hide() {
 
 void PinnedBar::raise() {
 	_wrap.raise();
-	_shadow->raise();
+	_shadow->hide();
 }
 
 void PinnedBar::customEmojiRepaint() {

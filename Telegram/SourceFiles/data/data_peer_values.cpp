@@ -53,10 +53,9 @@ int OnlinePhraseChangeInSeconds(LastseenStatus status, TimeId now) {
 }
 
 std::optional<QString> OnlineTextSpecial(not_null<UserData*> user) {
-	if (Xenongram::IsPeerLocallyDeleted(user)) {
+	if (Xenongram::IsPeerLocallyInaccessible(user)
+		|| user->isInaccessible()) {
 		return tr::lng_status_offline(tr::now);
-	} else if (Xenongram::IsPeerLocallyFrozen(user)) {
-		return QStringLiteral("аккаунт заморожен");
 	}
 	if (user->isNotificationsUser()) {
 		return tr::lng_status_service_notifications(tr::now);
@@ -551,8 +550,8 @@ QString OnlineTextFull(not_null<UserData*> user, TimeId now) {
 }
 
 bool OnlineTextActive(not_null<UserData*> user, TimeId now) {
-	return !Xenongram::IsPeerLocallyDeleted(user)
-		&& !Xenongram::IsPeerLocallyFrozen(user)
+	return !Xenongram::IsPeerLocallyInaccessible(user)
+		&& !user->isInaccessible()
 		&& !user->isServiceUser()
 		&& !user->isBot()
 		&& user->lastseen().isOnline(now);
@@ -579,7 +578,12 @@ rpl::producer<Data::StarsRating> StarsRatingValue(
 		return user->session().changes().peerFlagsValue(
 			user,
 			Data::PeerUpdate::Flag::StarsRating
+				| Data::PeerUpdate::Flag::FullInfo
 		) | rpl::map([=] {
+			if (user->isInaccessible()
+				|| Xenongram::IsPeerLocallyInaccessible(user)) {
+				return Data::StarsRating();
+			}
 			auto result = user->starsRating();
 			if (!user->isSelf() && result.level < 0) {
 				result.stars = 0;

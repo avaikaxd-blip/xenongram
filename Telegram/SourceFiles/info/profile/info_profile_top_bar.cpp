@@ -214,7 +214,7 @@ void BackdropIconButton::paintEvent(QPaintEvent *e) {
 		const auto diameter = std::clamp(
 			qreal(std::min(width(), height()) - 6),
 			28.,
-			36.);
+			34.);
 		const auto orbRect = QRectF(
 			(width() - diameter) * 0.5,
 			(height() - diameter) * 0.5,
@@ -226,7 +226,7 @@ void BackdropIconButton::paintEvent(QPaintEvent *e) {
 			this,
 			false,
 			_overAnimation.value(isOver() ? 1. : 0.),
-			true);
+			false);
 	}
 	Ui::IconButton::paintEvent(e);
 }
@@ -1522,7 +1522,7 @@ Fn<void()> TopBar::setupUserpicButton(
 	}
 
 	const auto openPhoto = [=, peer = _peer] {
-		if (!peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(peer)) {
+		if (!peer->hasUserpic() || Xenongram::IsPeerLocallyInaccessible(peer)) {
 			return;
 		}
 		if (const auto id = peer->userpicPhotoId()) {
@@ -1579,6 +1579,8 @@ Fn<void()> TopBar::setupUserpicButton(
 		if (const auto user = peer->asUser()) {
 			return !user->isSelf()
 				&& !user->isBot()
+				&& !user->isInaccessible()
+				&& !Xenongram::IsPeerLocallyInaccessible(user)
 				&& !user->starsPerMessageChecked()
 				&& user->owner().history(user)->lastServerMessage();
 		}
@@ -2096,6 +2098,10 @@ void TopBar::setLocalEmojiStatusId(EmojiStatusId emojiStatusId) {
 }
 
 std::optional<Data::ColorProfileSet> TopBar::effectiveColorProfile() const {
+	if (Xenongram::IsPeerLocallyInaccessible(_peer)
+		|| (_peer->isUser() && _peer->asUser()->isInaccessible())) {
+		return std::nullopt;
+	}
 	return _localColorProfileIndex
 		? _peer->session().api().peerColors().colorProfileFor(
 			*_localColorProfileIndex)
@@ -2106,6 +2112,10 @@ std::optional<Data::ColorProfileSet> TopBar::effectiveColorProfile() const {
 
 auto TopBar::effectiveCollectible() const
 -> std::shared_ptr<Data::EmojiStatusCollectible> {
+	if (Xenongram::IsPeerLocallyInaccessible(_peer)
+		|| (_peer->isUser() && _peer->asUser()->isInaccessible())) {
+		return nullptr;
+	}
 	return _localCollectible
 		? _localCollectible
 		: _localColorProfileIndex
@@ -3449,7 +3459,7 @@ void TopBar::fillTopBarMenu(
 }
 
 void TopBar::updateVideoUserpic() {
-	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(_peer)) {
+	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyInaccessible(_peer)) {
 		_videoUserpicPlayer = nullptr;
 		return;
 	}
@@ -3683,6 +3693,16 @@ void TopBar::paintAnimatedPattern(
 
 void TopBar::setupPinnedToTopGifts(
 		not_null<Window::SessionController*> controller) {
+	if (Xenongram::IsPeerLocallyInaccessible(_peer)
+		|| (_peer->isUser() && _peer->asUser()->isInaccessible())) {
+		_giftsHiding = nullptr;
+		_giftsAppearing = nullptr;
+		_pinnedToTopGifts.clear();
+		_giftsLoadingLifetime.destroy();
+		_lottiePlayer = nullptr;
+		updateCollectibleStatus();
+		return;
+	}
 	const auto requestDone = crl::guard(this, [=](
 			std::vector<Data::SavedStarGift> gifts) {
 		const auto shouldHideFirst = _pinnedToTopGiftsFirstTimeShowed
@@ -4034,8 +4054,11 @@ void TopBar::setupStoryOutline(const QRect &geometry) {
 			std::optional<QColor> edgeColor,
 			rpl::empty_value) {
 		const auto geometry = QRectF(userpicGeometry());
-		const auto colorProfile
-			= _peer->session().api().peerColors().colorProfileFor(_peer);
+		const auto inaccessible = Xenongram::IsPeerLocallyInaccessible(_peer)
+			|| (_peer->isUser() && _peer->asUser()->isInaccessible());
+		const auto colorProfile = inaccessible
+			? std::nullopt
+			: _peer->session().api().peerColors().colorProfileFor(_peer);
 		const auto hasProfileColor = colorProfile
 			&& colorProfile->story.size() > 1;
 		if (hasProfileColor) {

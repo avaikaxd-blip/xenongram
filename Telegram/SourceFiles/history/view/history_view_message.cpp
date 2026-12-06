@@ -69,7 +69,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge.h"
 #include "window/window_session_controller.h"
 #include "xenongram/xenongram_fake_store.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_quote_renderer.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QtGui/QPainterPath>
 #include <cmath>
@@ -2726,6 +2728,13 @@ void Message::paintFromName(
 					y + _fromNameStatus->skip),
 				.paused = context.paused || On(PowerSaving::kEmojiStatus),
 			});
+		} else if (from && Xenongram::IsPeerLocallyFrozen(from)) {
+			const auto s = st::dialogsPremiumIcon.icon.width();
+			const auto sy = y + (st::msgNameFont->height - s) / 2;
+			Xenongram::Theme::PaintFrozenSnowflake(
+				p,
+				QRectF(x, sy, s, s),
+				QColor(94, 206, 255));
 		} else if (from && from->isPremium()) {
 			st::dialogsPremiumIcon.icon.paint(p, x, y, width(), color);
 		}
@@ -5704,7 +5713,8 @@ void Message::validateFromNameText(PeerData *from) const {
 			from->name(),
 			Ui::NameTextOptions());
 	}
-	if (from->isPremium()
+	if ((from && Xenongram::IsPeerLocallyFrozen(from))
+		|| from->isPremium()
 		|| (from->isChannel()
 			&& from->emojiStatusId()
 			&& from != history()->peer)) {

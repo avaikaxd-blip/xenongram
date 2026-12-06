@@ -21,6 +21,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_info.h"
 
@@ -100,6 +101,8 @@ void Badge::setContent(Content content) {
 			return tr::lng_fake_badge(tr::now);
 		case BadgeType::Direct:
 			return tr::lng_direct_badge(tr::now);
+		case BadgeType::Frozen:
+			return QStringLiteral("Frozen account");
 		}
 		Unexpected("badge type");
 	}());
@@ -209,6 +212,23 @@ void Badge::setContent(Content content) {
 						: st::attentionButtonFg));
 			}, _view->lifetime());
 	} break;
+	case BadgeType::Frozen: {
+		const auto &style = st();
+		const auto iconSize = std::max(16, style.premium.width());
+		_view->resize(iconSize, iconSize);
+		_view->paintRequest(
+		) | rpl::on_next([=, badge = _view.data()] {
+			QPainter p(badge);
+			const auto isBrightSurface = _overrideSt
+				&& (_overrideSt->premiumFg->c.lightness() > 210);
+			Xenongram::Theme::PaintFrozenSnowflake(
+				p,
+				QRectF(badge->rect()).adjusted(1., 1., -1., -1.),
+				isBrightSurface
+					? QColor(216, 246, 255)
+					: QColor(94, 206, 255));
+		}, _view->lifetime());
+	} break;
 	}
 
 	if (!HasPremiumClick(_content) || !_premiumClickCallback) {
@@ -250,7 +270,8 @@ void Badge::move(int left, int top, int bottom) {
 	const auto &style = st();
 	const auto star = !_emojiStatus
 		&& (_content.badge == BadgeType::Premium
-			|| _content.badge == BadgeType::Verified);
+			|| _content.badge == BadgeType::Verified
+			|| _content.badge == BadgeType::Frozen);
 	const auto fake = !_emojiStatus && !star;
 	const auto skip = fake ? 0 : style.position.x();
 	const auto badgeLeft = left + skip;
@@ -281,6 +302,9 @@ rpl::producer<Badge::Content> BadgeContentForPeer(not_null<PeerData*> peer) {
 		BadgeValue(peer),
 		ShownEmojiStatusIdValue(peer)
 	) | rpl::map([=](BadgeType badge, EmojiStatusId emojiStatusId) {
+		if (badge == BadgeType::Frozen) {
+			return Badge::Content{ BadgeType::Frozen, EmojiStatusId() };
+		}
 		if (emojiStatusId.collectible && (badge == BadgeType::Verified)) {
 			return Badge::Content{ BadgeType::Premium, emojiStatusId };
 		}

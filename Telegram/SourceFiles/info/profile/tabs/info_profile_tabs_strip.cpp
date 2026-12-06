@@ -577,23 +577,27 @@ void TabsStrip::validateContent(QRect island) {
 	}
 
 	if (_scrollMax > 0) {
-		const auto &icon = st::defaultEmojiSuggestions;
-		const auto &c = _st.bg->c;
-		constexpr auto kF = 0.5;
 		const auto height = island.height();
-		const auto rightWidth = icon.fadeRight.width();
-		const auto opacityRight = (_scrollMax - _scroll)
-			/ (rightWidth * kF);
-		p.setOpacity(std::clamp(opacityRight, 0., 1.));
-		icon.fadeRight.fill(
-			p,
-			QRect(island.width() - rightWidth, 0, rightWidth, height),
-			c);
-
-		const auto leftWidth = icon.fadeLeft.width();
-		const auto opacityLeft = _scroll / (leftWidth * kF);
-		p.setOpacity(std::clamp(opacityLeft, 0., 1.));
-		icon.fadeLeft.fill(p, QRect(0, 0, leftWidth, height), c);
+		const auto w = island.width();
+		constexpr auto kFadeW = 24;
+		const auto opacityRight = std::clamp(qreal(_scrollMax - _scroll) / kFadeW, 0., 1.);
+		const auto opacityLeft = std::clamp(qreal(_scroll) / kFadeW, 0., 1.);
+		p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+		if (opacityRight > 0.) {
+			const auto rightRect = QRect(w - kFadeW, 0, kFadeW, height);
+			QLinearGradient g(rightRect.left(), 0, rightRect.right(), 0);
+			g.setColorAt(0.0, QColor(255, 255, 255, 255));
+			g.setColorAt(1.0, QColor(255, 255, 255, int(255 * (1.0 - opacityRight))));
+			p.fillRect(rightRect, g);
+		}
+		if (opacityLeft > 0.) {
+			const auto leftRect = QRect(0, 0, kFadeW, height);
+			QLinearGradient g(leftRect.left(), 0, leftRect.right(), 0);
+			g.setColorAt(0.0, QColor(255, 255, 255, int(255 * (1.0 - opacityLeft))));
+			g.setColorAt(1.0, QColor(255, 255, 255, 255));
+			p.fillRect(leftRect, g);
+		}
+		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 	}
 }
 

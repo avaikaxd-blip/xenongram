@@ -149,20 +149,23 @@ thread_local! {
 }
 
 fn box_blur_h_row(src_row: &[u8], dst_row: &mut [u8], w: usize, radius: i32) {
+    if w == 0 {
+        return;
+    }
     let diameter = 2 * radius + 1;
+    let max_x = (w as i32) - 1;
     let mut sum_b = 0i32;
     let mut sum_g = 0i32;
     let mut sum_r = 0i32;
     let mut sum_a = 0i32;
 
     for k in -radius..=radius {
-        if k >= 0 && (k as usize) < w {
-            let off = (k as usize) * 4;
-            sum_b += src_row[off] as i32;
-            sum_g += src_row[off + 1] as i32;
-            sum_r += src_row[off + 2] as i32;
-            sum_a += src_row[off + 3] as i32;
-        }
+        let ck = k.clamp(0, max_x) as usize;
+        let off = ck * 4;
+        sum_b += src_row[off] as i32;
+        sum_g += src_row[off + 1] as i32;
+        sum_r += src_row[off + 2] as i32;
+        sum_a += src_row[off + 3] as i32;
     }
 
     for x in 0..w {
@@ -172,22 +175,19 @@ fn box_blur_h_row(src_row: &[u8], dst_row: &mut [u8], w: usize, radius: i32) {
         dst_row[dst_off + 2] = (sum_r / diameter).clamp(0, 255) as u8;
         dst_row[dst_off + 3] = (sum_a / diameter).clamp(0, 255) as u8;
 
-        let out_idx = (x as i32) - radius;
-        let in_idx = (x as i32) + radius + 1;
-        if out_idx >= 0 && (out_idx as usize) < w {
-            let off = (out_idx as usize) * 4;
-            sum_b -= src_row[off] as i32;
-            sum_g -= src_row[off + 1] as i32;
-            sum_r -= src_row[off + 2] as i32;
-            sum_a -= src_row[off + 3] as i32;
-        }
-        if in_idx >= 0 && (in_idx as usize) < w {
-            let off = (in_idx as usize) * 4;
-            sum_b += src_row[off] as i32;
-            sum_g += src_row[off + 1] as i32;
-            sum_r += src_row[off + 2] as i32;
-            sum_a += src_row[off + 3] as i32;
-        }
+        let out_idx = ((x as i32) - radius).clamp(0, max_x) as usize;
+        let in_idx = ((x as i32) + radius + 1).clamp(0, max_x) as usize;
+        let out_off = out_idx * 4;
+        sum_b -= src_row[out_off] as i32;
+        sum_g -= src_row[out_off + 1] as i32;
+        sum_r -= src_row[out_off + 2] as i32;
+        sum_a -= src_row[out_off + 3] as i32;
+
+        let in_off = in_idx * 4;
+        sum_b += src_row[in_off] as i32;
+        sum_g += src_row[in_off + 1] as i32;
+        sum_r += src_row[in_off + 2] as i32;
+        sum_a += src_row[in_off + 3] as i32;
     }
 }
 
@@ -201,20 +201,23 @@ fn box_blur_v_col(
     x: usize,
     radius: i32,
 ) {
+    if h == 0 {
+        return;
+    }
     let diameter = 2 * radius + 1;
+    let max_y = (h as i32) - 1;
     let mut sum_b = 0i32;
     let mut sum_g = 0i32;
     let mut sum_r = 0i32;
     let mut sum_a = 0i32;
 
     for k in -radius..=radius {
-        if k >= 0 && (k as usize) < h {
-            let off = (k as usize) * src_stride + x * 4;
-            sum_b += src[off] as i32;
-            sum_g += src[off + 1] as i32;
-            sum_r += src[off + 2] as i32;
-            sum_a += src[off + 3] as i32;
-        }
+        let ck = k.clamp(0, max_y) as usize;
+        let off = ck * src_stride + x * 4;
+        sum_b += src[off] as i32;
+        sum_g += src[off + 1] as i32;
+        sum_r += src[off + 2] as i32;
+        sum_a += src[off + 3] as i32;
     }
 
     let _ = w;
@@ -225,22 +228,19 @@ fn box_blur_v_col(
         dst[dst_off + 2] = (sum_r / diameter).clamp(0, 255) as u8;
         dst[dst_off + 3] = (sum_a / diameter).clamp(0, 255) as u8;
 
-        let out_idx = (y as i32) - radius;
-        let in_idx = (y as i32) + radius + 1;
-        if out_idx >= 0 && (out_idx as usize) < h {
-            let off = (out_idx as usize) * src_stride + x * 4;
-            sum_b -= src[off] as i32;
-            sum_g -= src[off + 1] as i32;
-            sum_r -= src[off + 2] as i32;
-            sum_a -= src[off + 3] as i32;
-        }
-        if in_idx >= 0 && (in_idx as usize) < h {
-            let off = (in_idx as usize) * src_stride + x * 4;
-            sum_b += src[off] as i32;
-            sum_g += src[off + 1] as i32;
-            sum_r += src[off + 2] as i32;
-            sum_a += src[off + 3] as i32;
-        }
+        let out_idx = ((y as i32) - radius).clamp(0, max_y) as usize;
+        let in_idx = ((y as i32) + radius + 1).clamp(0, max_y) as usize;
+        let out_off = out_idx * src_stride + x * 4;
+        sum_b -= src[out_off] as i32;
+        sum_g -= src[out_off + 1] as i32;
+        sum_r -= src[out_off + 2] as i32;
+        sum_a -= src[out_off + 3] as i32;
+
+        let in_off = in_idx * src_stride + x * 4;
+        sum_b += src[in_off] as i32;
+        sum_g += src[in_off + 1] as i32;
+        sum_r += src[in_off + 2] as i32;
+        sum_a += src[in_off + 3] as i32;
     }
 }
 
@@ -323,10 +323,17 @@ pub extern "C" fn xg_measure_luminance_rgba(
             let b = row[off] as f64;
             let g = row[off + 1] as f64;
             let r = row[off + 2] as f64;
-            let a = (row[off + 3] as f64) / 255.0;
+            let a_byte = row[off + 3] as f64;
+            let a = a_byte / 255.0;
             if a > 0.05 {
-                let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                total_lum += lum * a;
+                let lum_norm = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+                // Format_ARGB32_Premultiplied already scales RGB by alpha; clamp if unpremultiplied.
+                let weighted_lum = if r.max(g).max(b) > a_byte + 1.0 {
+                    lum_norm.clamp(0.0, 1.0) * a
+                } else {
+                    lum_norm.clamp(0.0, a)
+                };
+                total_lum += weighted_lum;
                 total_weight += a;
             }
             x += step_x;
@@ -334,7 +341,7 @@ pub extern "C" fn xg_measure_luminance_rgba(
         y += step_y;
     }
     if total_weight > 0.01 {
-        total_lum / total_weight
+        (total_lum / total_weight).clamp(0.0, 1.0)
     } else {
         0.0
     }
@@ -483,6 +490,23 @@ mod tests {
     fn blur_works_without_oob() {
         let mut img = vec![255u8; 32 * 32 * 4];
         assert!(xg_box_blur_rgba(img.as_mut_ptr(), 32, 32, 32 * 4, 3, 2));
+        // Edge-clamped blur must not darken solid opaque corners/edges.
+        assert_eq!(&img[..4], &[255, 255, 255, 255]);
+        assert_eq!(&img[img.len() - 4..], &[255, 255, 255, 255]);
         assert!(xg_process_rss_kb() > 0);
+    }
+
+    #[test]
+    fn luminance_is_normalized_unit_range() {
+        let white_premul = vec![128u8; 16 * 16 * 4];
+        let lum = xg_measure_luminance_rgba(white_premul.as_ptr(), 16, 16, 16 * 4);
+        assert!(lum > 0.98 && lum <= 1.0, "unexpected lum={lum}");
+
+        let mut mid = Vec::with_capacity(16 * 16 * 4);
+        for _ in 0..(16 * 16) {
+            mid.extend_from_slice(&[64, 64, 64, 255]);
+        }
+        let lum_mid = xg_measure_luminance_rgba(mid.as_ptr(), 16, 16, 16 * 4);
+        assert!(lum_mid > 0.20 && lum_mid < 0.30, "unexpected lum_mid={lum_mid}");
     }
 }

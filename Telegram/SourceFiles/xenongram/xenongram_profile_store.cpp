@@ -189,37 +189,61 @@ void ApplyEffectiveState(
 	const auto &orig = entry.original;
 	const auto isDeleted = entry.deleted.value_or(
 		(orig.flags & UserDataFlag::Deleted) != 0);
+	const auto isFrozen = entry.frozen.value_or(false);
+	const auto hideFrozenIdentity = isFrozen
+		&& (!user->isSelf() || !entry.selfKeepIdentity.value_or(false));
+	const auto isInaccessible = isDeleted || hideFrozenIdentity;
 
-	// 1. Flags (Deleted + Premium, keeping Self flag).
+	// 1. Flags (Deleted + badges/premium, keeping Self flag).
 	auto targetFlags = orig.flags;
-	if (entry.deleted.has_value()) {
-		if (*entry.deleted) {
+	if (entry.deleted.has_value() || hideFrozenIdentity) {
+		if (isInaccessible) {
 			targetFlags |= UserDataFlag::Deleted;
 		} else {
 			targetFlags &= ~UserDataFlag::Deleted;
 		}
 	}
-	if (entry.premium.has_value()) {
-		if (*entry.premium) {
-			targetFlags |= UserDataFlag::Premium;
-		} else {
-			targetFlags &= ~UserDataFlag::Premium;
+	const auto applyFlag = [&](std::optional<bool> opt, UserDataFlag flag) {
+		if (opt.has_value()) {
+			if (*opt) {
+				targetFlags |= flag;
+			} else {
+				targetFlags &= ~flag;
+			}
 		}
+	};
+	if (isInaccessible) {
+		targetFlags &= ~(UserDataFlag::Verified
+			| UserDataFlag::Scam
+			| UserDataFlag::Fake
+			| UserDataFlag::Premium
+			| UserDataFlag::Support
+			| UserDataFlag::BotInlineGeo
+			| UserDataFlag::RequiresPremiumToWrite
+			| UserDataFlag::HasRequirePremiumToWrite
+			| UserDataFlag::HasStarsPerMessage
+			| UserDataFlag::StoriesHidden
+			| UserDataFlag::PersonalPhoto);
+	} else {
+		applyFlag(entry.premium, UserDataFlag::Premium);
+		applyFlag(entry.verified, UserDataFlag::Verified);
+		applyFlag(entry.scam, UserDataFlag::Scam);
+		applyFlag(entry.fake, UserDataFlag::Fake);
 	}
 	user->setFlags((user->flags() & UserDataFlag::Self)
 		| (targetFlags & ~UserDataFlag::Self));
 
 	// 2. Visible Name.
-	const auto effectiveFirst = isDeleted
+	const auto effectiveFirst = isInaccessible
 		? tr::lng_deleted(tr::now)
 		: entry.firstName.value_or(orig.firstName);
-	const auto effectiveLast = isDeleted
+	const auto effectiveLast = isInaccessible
 		? QString()
 		: entry.lastName.value_or(orig.lastName);
 
 	// 3. Effective Usernames.
 	auto effectiveUsernames = Data::Usernames();
-	if (entry.nftUsernames.has_value()) {
+	if (!isInaccessible && entry.nftUsernames.has_value()) {
 		for (const auto &h : *entry.nftUsernames) {
 			const auto clean = NormalizeHandle(h);
 			if (!clean.isEmpty()) {
@@ -230,7 +254,7 @@ void ApplyEffectiveState(
 				});
 			}
 		}
-	} else if (!isDeleted) {
+	} else if (!isInaccessible) {
 		effectiveUsernames = orig.usernames;
 	}
 	user->setUsernames(effectiveUsernames);
@@ -242,7 +266,7 @@ void ApplyEffectiveState(
 			break;
 		}
 	}
-	const auto clearNameOrPhone = isDeleted
+	const auto clearNameOrPhone = isInaccessible
 		|| entry.firstName.has_value()
 		|| entry.lastName.has_value()
 		|| entry.anonymousPhone.has_value();
@@ -253,33 +277,44 @@ void ApplyEffectiveState(
 		editableUsername);
 
 	// 4. Phone number.
-	const auto effectivePhone = entry.anonymousPhone.has_value()
-		? *entry.anonymousPhone
-		: (isDeleted ? QString() : orig.phone);
+	const auto effectivePhone = isInaccessible
+		? QString()
+		: (entry.anonymousPhone.has_value()
+			? *entry.anonymousPhone
+			: orig.phone);
 	user->setPhone(effectivePhone);
 
 	// 5. Bio / About.
-	const auto effectiveAbout = entry.about.has_value()
-		? *entry.about
-		: (isDeleted ? QString() : orig.about);
+	const auto effectiveAbout = isInaccessible
+		? QString()
+		: (entry.about.has_value()
+			? *entry.about
+			: orig.about);
 	user->setAbout(effectiveAbout);
 
 	// 6. Personal channel.
-	const auto channelId = entry.personalChannelId.has_value()
-		? *entry.personalChannelId
-		: (isDeleted ? ChannelId(0) : orig.personalChannelId);
-	const auto channelMsgId = entry.personalChannelId.has_value()
-		? entry.personalChannelMessageId
-		: (isDeleted ? MsgId(0) : orig.personalChannelMessageId);
+	const auto channelId = isInaccessible
+		? ChannelId(0)
+		: (entry.personalChannelId.has_value()
+			? *entry.personalChannelId
+			: orig.personalChannelId);
+	const auto channelMsgId = isInaccessible
+		? MsgId(0)
+		: (entry.personalChannelId.has_value()
+			? entry.personalChannelMessageId
+			: orig.personalChannelMessageId);
 	user->setPersonalChannel(channelId, channelMsgId);
 
 	// 7. Emoji Status.
-	const auto effectiveStatus = entry.emojiStatusId.has_value()
-		? *entry.emojiStatusId
-		: (isDeleted ? EmojiStatusId() : orig.emojiStatusId);
+	const auto effectiveStatus = isInaccessible
+		? EmojiStatusId()
+		: (entry.emojiStatusId.has_value()
+			? *entry.emojiStatusId
+			: orig.emojiStatusId);
 	user->setEmojiStatus(effectiveStatus, 0);
 
 	// 8. Notify observers & refresh freeze/gifts/avatar caches.
+	user->invalidateEmptyUserpic();
 	user->session().recentSharedGifts().clearLastRequestTime(user);
 	if (user->isSelf()) {
 		user->session().refreshXenonFreezeState();
@@ -297,6 +332,18 @@ void ApplyEffectiveState(
 			| UpdateFlag::EmojiStatus
 			| UpdateFlag::PersonalChannel
 			| UpdateFlag::PeerGifts
+			| UpdateFlag::Rights
+			| UpdateFlag::Color
+			| UpdateFlag::ColorProfile
+			| UpdateFlag::BackgroundEmoji
+			| UpdateFlag::VerifyInfo
+			| UpdateFlag::Birthday
+			| UpdateFlag::StarsRating
+			| UpdateFlag::StoriesState
+			| UpdateFlag::CanShareContact
+			| UpdateFlag::HasCalls
+			| UpdateFlag::IsContact
+			| UpdateFlag::ContactNote
 			| UpdateFlag::FullInfo);
 }
 
@@ -333,6 +380,10 @@ void UpdateOverrideAndApply(
 bool LocalProfileOverride::hasAnyOverride() const {
 	return frozen.has_value()
 		|| deleted.has_value()
+		|| selfKeepIdentity.has_value()
+		|| verified.has_value()
+		|| scam.has_value()
+		|| fake.has_value()
 		|| firstName.has_value()
 		|| lastName.has_value()
 		|| about.has_value()
@@ -376,15 +427,34 @@ bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
 	return (it != ProfileMap().end()) && it->second.deleted.value_or(false);
 }
 
+[[nodiscard]] bool EntryMakesPeerInaccessible(
+		not_null<const PeerData*> peer,
+		const LocalProfileOverride &entry) {
+	if (entry.deleted.value_or(false)) {
+		return true;
+	}
+	if (entry.frozen.value_or(false)) {
+		return !peer->isSelf() || !entry.selfKeepIdentity.value_or(false);
+	}
+	return false;
+}
+
+bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &peer->session(), peer->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	return EntryMakesPeerInaccessible(peer, it->second);
+}
+
 std::shared_ptr<QImage> CustomAvatarImage(
 		not_null<const PeerData*> peer,
 		uint64 *revisionOut) {
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
-	if (it == ProfileMap().end()) {
-		return nullptr;
-	}
-	if (it->second.deleted.value_or(false)) {
+	if (it == ProfileMap().end()
+		|| EntryMakesPeerInaccessible(peer, it->second)) {
 		return nullptr;
 	}
 	if (revisionOut) {
@@ -396,7 +466,8 @@ std::shared_ptr<QImage> CustomAvatarImage(
 std::vector<Data::SavedStarGift> CustomGifts(not_null<const PeerData*> peer) {
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
-	if (it == ProfileMap().end()) {
+	if (it == ProfileMap().end()
+		|| EntryMakesPeerInaccessible(peer, it->second)) {
 		return {};
 	}
 	return it->second.customGifts;
@@ -405,7 +476,8 @@ std::vector<Data::SavedStarGift> CustomGifts(not_null<const PeerData*> peer) {
 int CustomGiftsCount(not_null<const PeerData*> peer) {
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
-	if (it == ProfileMap().end()) {
+	if (it == ProfileMap().end()
+		|| EntryMakesPeerInaccessible(peer, it->second)) {
 		return 0;
 	}
 	return int(it->second.customGifts.size());
@@ -417,11 +489,39 @@ void SetFrozenOverride(not_null<UserData*> user, std::optional<bool> frozen) {
 	});
 }
 
+void SetSelfKeepIdentityOverride(
+		not_null<UserData*> user,
+		std::optional<bool> keepIdentity) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.selfKeepIdentity = keepIdentity;
+	});
+}
+
 void SetDeletedOverride(
 		not_null<UserData*> user,
 		std::optional<bool> deleted) {
 	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
 		entry.deleted = deleted;
+	});
+}
+
+void SetVerifiedOverride(
+		not_null<UserData*> user,
+		std::optional<bool> verified) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.verified = verified;
+	});
+}
+
+void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.scam = scam;
+	});
+}
+
+void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake) {
+	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+		entry.fake = fake;
 	});
 }
 
@@ -1012,28 +1112,53 @@ UserDataFlags FilterServerFlags(
 	EnsureSnapshotCapturedLocked(entry, user);
 	const auto prevOrig = entry.original.flags;
 	auto nextOrig = which;
-	if (entry.deleted.has_value()) {
-		nextOrig = (nextOrig & ~UserDataFlag::Deleted)
-			| (prevOrig & UserDataFlag::Deleted);
-	}
-	if (entry.premium.has_value()) {
-		nextOrig = (nextOrig & ~UserDataFlag::Premium)
-			| (prevOrig & UserDataFlag::Premium);
-	}
+	const auto preserveFlag = [&](std::optional<bool> opt, UserDataFlag flag) {
+		if (opt.has_value()) {
+			nextOrig = (nextOrig & ~flag) | (prevOrig & flag);
+		}
+	};
+	preserveFlag(entry.deleted, UserDataFlag::Deleted);
+	preserveFlag(entry.premium, UserDataFlag::Premium);
+	preserveFlag(entry.verified, UserDataFlag::Verified);
+	preserveFlag(entry.scam, UserDataFlag::Scam);
+	preserveFlag(entry.fake, UserDataFlag::Fake);
 	entry.original.flags = nextOrig;
-	if (entry.deleted.has_value()) {
-		if (*entry.deleted) {
+	const auto hideFrozenIdentity = entry.frozen.value_or(false)
+		&& (!user->isSelf() || !entry.selfKeepIdentity.value_or(false));
+	const auto isInaccessible = entry.deleted.value_or(false) || hideFrozenIdentity;
+	if (entry.deleted.has_value() || hideFrozenIdentity) {
+		if (isInaccessible) {
 			which |= UserDataFlag::Deleted;
 		} else {
 			which &= ~UserDataFlag::Deleted;
 		}
 	}
-	if (entry.premium.has_value()) {
-		if (*entry.premium) {
-			which |= UserDataFlag::Premium;
-		} else {
-			which &= ~UserDataFlag::Premium;
+	const auto applyFlag = [&](std::optional<bool> opt, UserDataFlag flag) {
+		if (opt.has_value()) {
+			if (*opt) {
+				which |= flag;
+			} else {
+				which &= ~flag;
+			}
 		}
+	};
+	if (isInaccessible) {
+		which &= ~(UserDataFlag::Verified
+			| UserDataFlag::Scam
+			| UserDataFlag::Fake
+			| UserDataFlag::Premium
+			| UserDataFlag::Support
+			| UserDataFlag::BotInlineGeo
+			| UserDataFlag::RequiresPremiumToWrite
+			| UserDataFlag::HasRequirePremiumToWrite
+			| UserDataFlag::HasStarsPerMessage
+			| UserDataFlag::StoriesHidden
+			| UserDataFlag::PersonalPhoto);
+	} else {
+		applyFlag(entry.premium, UserDataFlag::Premium);
+		applyFlag(entry.verified, UserDataFlag::Verified);
+		applyFlag(entry.scam, UserDataFlag::Scam);
+		applyFlag(entry.fake, UserDataFlag::Fake);
 	}
 	return which;
 }

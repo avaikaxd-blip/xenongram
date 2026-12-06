@@ -178,6 +178,9 @@ UserData::UserData(not_null<Data::Session*> owner, PeerId id)
 UserData::~UserData() = default;
 
 bool UserData::canShareThisContact() const {
+	if (isInaccessible()) {
+		return false;
+	}
 	return canShareThisContactFast()
 		|| !owner().findContactPhone(peerToUser(id)).isEmpty();
 }
@@ -737,7 +740,8 @@ bool UserData::isSupport() const {
 }
 
 bool UserData::isInaccessible() const {
-	return flags() & UserDataFlag::Deleted;
+	return (flags() & UserDataFlag::Deleted)
+		|| Xenongram::IsPeerLocallyInaccessible(this);
 }
 
 bool UserData::applyMinPhoto() const {
@@ -761,7 +765,9 @@ bool UserData::hasStarsPerMessage() const {
 }
 
 bool UserData::requiresPremiumToWrite() const {
-	return !isSelf() && (flags() & UserDataFlag::RequiresPremiumToWrite);
+	return !isSelf()
+		&& !isInaccessible()
+		&& (flags() & UserDataFlag::RequiresPremiumToWrite);
 }
 
 bool UserData::messageMoneyRestrictionsKnown() const {
@@ -792,7 +798,7 @@ void UserData::setNoForwardsFlags(bool myEnabled, bool peerEnabled) {
 }
 
 int UserData::starsPerMessage() const {
-	return _starsPerMessage;
+	return isInaccessible() ? 0 : _starsPerMessage;
 }
 
 void UserData::setStoriesCorrespondent(bool is) {
@@ -823,23 +829,24 @@ void UserData::setStarsRating(Data::StarsRating value) {
 }
 
 Data::StarsRating UserData::starsRating() const {
-	return _starsRating;
+	return isInaccessible() ? Data::StarsRating() : _starsRating;
 }
 
 bool UserData::canShareThisContactFast() const {
-	return !_phone.isEmpty();
+	return !isInaccessible() && !_phone.isEmpty();
 }
 
 QString UserData::username() const {
-	return _username.username();
+	return isInaccessible() ? QString() : _username.username();
 }
 
 QString UserData::editableUsername() const {
-	return _username.editableUsername();
+	return isInaccessible() ? QString() : _username.editableUsername();
 }
 
 const std::vector<QString> &UserData::usernames() const {
-	return _username.usernames();
+	static const std::vector<QString> kEmpty;
+	return isInaccessible() ? kEmpty : _username.usernames();
 }
 
 bool UserData::isUsernameEditable(QString username) const {
@@ -887,11 +894,12 @@ void UserData::setBotVerifyDetailsIcon(DocumentId iconId) {
 }
 
 const QString &UserData::phone() const {
-	return _phone;
+	static const QString kEmpty;
+	return isInaccessible() ? kEmpty : _phone;
 }
 
 UserData::ContactStatus UserData::contactStatus() const {
-	return _contactStatus;
+	return isInaccessible() ? ContactStatus::NotContact : _contactStatus;
 }
 
 bool UserData::isContact() const {
@@ -899,7 +907,7 @@ bool UserData::isContact() const {
 }
 
 bool UserData::isCloseFriend() const {
-	return (flags() & UserDataFlag::CloseFriend);
+	return !isInaccessible() && (flags() & UserDataFlag::CloseFriend);
 }
 
 void UserData::setIsCloseFriend(bool is) {
@@ -911,7 +919,7 @@ void UserData::setIsCloseFriend(bool is) {
 }
 
 UserData::CallsStatus UserData::callsStatus() const {
-	return _callsStatus;
+	return isInaccessible() ? CallsStatus::Disabled : _callsStatus;
 }
 
 int UserData::commonChatsCount() const {
@@ -926,7 +934,7 @@ void UserData::setCallsStatus(CallsStatus callsStatus) {
 }
 
 Data::Birthday UserData::birthday() const {
-	return _birthday;
+	return isInaccessible() ? Data::Birthday() : _birthday;
 }
 
 void UserData::setBirthday(Data::Birthday value) {
@@ -965,7 +973,8 @@ void UserData::setDisallowedGiftTypes(Api::DisallowedGiftTypes types) {
 }
 
 const TextWithEntities &UserData::note() const {
-	return _note;
+	static const TextWithEntities kEmpty;
+	return isInaccessible() ? kEmpty : _note;
 }
 
 void UserData::setNote(const TextWithEntities &note) {

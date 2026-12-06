@@ -10,6 +10,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/radial_animation.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
+#include "xenongram/xenongram_theme.h"
+
+#include <QtGui/QPainterPath>
 
 #include "styles/style_chat_helpers.h"
 
@@ -24,15 +27,49 @@ EmojiButton::EmojiButton(QWidget *parent, const style::EmojiButton &st)
 
 void EmojiButton::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
-
-	p.fillRect(e->rect(), _st.bg);
 	const auto &st = _st.inner;
-	paintRipple(p, st.rippleAreaPosition.x(), st.rippleAreaPosition.y(), _rippleOverride ? &(*_rippleOverride)->c : nullptr);
-
-	const auto over = isOver();
+	const auto over = isOver() || isDown();
 	const auto loadingState = _loading
 		? _loading->computeState()
 		: RadialState{ 0., 0, RadialState::kFull };
+	const auto isLoading = _loading && _loading->animating();
+
+	const auto hasOrb = (width() >= 34 && height() >= 34 && st.rippleAreaSize > 0);
+	const auto orbSide = hasOrb
+		? std::min({ qreal(width() - 4), qreal(height() - 4), 34. })
+		: 0.;
+	const auto orbRect = QRectF(
+		(width() - orbSide) * 0.5,
+		(height() - orbSide) * 0.5,
+		orbSide,
+		orbSide);
+
+	if (hasOrb) {
+		Xenongram::Theme::PaintLiquidGlassOrb(
+			p,
+			orbRect,
+			this,
+			(_colorOverride != nullptr) || isDown(),
+			over ? 1.0 : (isLoading ? 0.65 : 0.28),
+			false);
+		p.save();
+		auto clipPath = QPainterPath();
+		clipPath.addEllipse(orbRect);
+		p.setClipPath(clipPath, Qt::IntersectClip);
+		paintRipple(
+			p,
+			st.rippleAreaPosition.x(),
+			st.rippleAreaPosition.y(),
+			_rippleOverride ? &(*_rippleOverride)->c : nullptr);
+		p.restore();
+	} else {
+		paintRipple(
+			p,
+			st.rippleAreaPosition.x(),
+			st.rippleAreaPosition.y(),
+			_rippleOverride ? &(*_rippleOverride)->c : nullptr);
+	}
+
 	const auto icon = _iconOverride ? _iconOverride : &(over ? st.iconOver : st.icon);
 	auto position = st.iconPosition;
 	if (position.x() < 0) {

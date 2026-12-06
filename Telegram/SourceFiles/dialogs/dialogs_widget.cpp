@@ -311,17 +311,17 @@ Widget::Widget(
 			if (_mainMenu.toggle && _mainMenu.toggle->isVisible()) {
 				const auto c = QRectF(_mainMenu.toggle->geometry()).center();
 				const auto orbRect = QRectF(
-					c.x() - 18.,
-					c.y() - 18.,
-					36.,
-					36.);
+					c.x() - 16.,
+					c.y() - 16.,
+					32.,
+					32.);
 				Xenongram::Theme::PaintLiquidGlassOrb(
 					p,
 					orbRect,
 					_searchControls.data(),
 					false,
 					0.,
-					true,
+					false,
 					_inner,
 					_scroll->viewport());
 			}
@@ -1236,11 +1236,13 @@ void Widget::setupTopBarSuggestions() {
 }
 
 void Widget::updateFrozenAccountBar() {
+	auto changed = false;
 	if (_layout == Layout::Child
 		|| _openedForum
 		|| _openedFolder
 		|| _openedCommunity
 		|| !session().frozen()) {
+		changed = (_frozenAccountBar != nullptr);
 		_frozenAccountBar = nullptr;
 	} else if (!_frozenAccountBar) {
 		_frozenAccountBar = FrozenWriteRestriction(
@@ -1248,6 +1250,11 @@ void Widget::updateFrozenAccountBar() {
 			controller()->uiShow(),
 			FrozenWriteRestrictionType::DialogsList);
 		_frozenAccountBar->show();
+		changed = true;
+	}
+	if (changed) {
+		updateControlsGeometry();
+		update();
 	}
 }
 

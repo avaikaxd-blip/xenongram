@@ -167,11 +167,6 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 		glassStyle.drawCaustic = true;
 		glassStyle.drawCrimsonEdge = true;
 		glassStyle.baseAlpha = 148;
-		if (_bgColor.alpha() > 0) {
-			glassStyle.outerFill = anim::with_alpha(
-				_bgColor,
-				std::clamp(int(128 + hovered * 44), 100, 204));
-		}
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,
 			QRectF(rect()),

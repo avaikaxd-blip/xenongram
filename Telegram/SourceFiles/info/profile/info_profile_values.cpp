@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h" // Ui::FormatPhone
 #include "ui/text/text_utilities.h"
 #include "ui/wrap/slide_wrap.h"
+#include "xenongram/xenongram_profile_store.h"
 
 namespace Info {
 namespace Profile {
@@ -441,13 +442,15 @@ rpl::producer<bool> CanShareContactValue(not_null<UserData*> user) {
 }
 
 rpl::producer<bool> CanAddContactValue(not_null<UserData*> user) {
-	using namespace rpl::mappers;
-	if (user->isBot() || user->isSelf() || user->isInaccessible()) {
+	if (user->isBot() || user->isSelf()) {
 		return rpl::single(false);
 	}
-	return IsContactValue(
-		user
-	) | rpl::map(!_1);
+	return rpl::combine(
+		IsContactValue(user),
+		Data::PeerFlagsValue(user.get(), UserDataFlag::Deleted)
+	) | rpl::map([=](bool isContact, auto) {
+		return !isContact && !user->isInaccessible();
+	});
 }
 
 rpl::producer<Data::Birthday> BirthdayValue(not_null<UserData*> user) {
@@ -720,9 +723,14 @@ rpl::producer<BadgeType> BadgeValueFromFlags(Peer peer) {
 		Data::PeerFlagsValue(
 			peer,
 			Flag::Verified | Flag::Scam | Flag::Fake),
-		Data::PeerPremiumValue(peer)
-	) | rpl::map([=](base::flags<Flag> value, bool premium) {
-		return (value & Flag::Scam)
+		Data::PeerPremiumValue(peer),
+		peer->session().changes().peerFlagsValue(
+			peer,
+			UpdateFlag::FullInfo)
+	) | rpl::map([=](base::flags<Flag> value, bool premium, auto) {
+		return Xenongram::IsPeerLocallyFrozen(peer)
+			? BadgeType::Frozen
+			: (value & Flag::Scam)
 			? BadgeType::Scam
 			: (value & Flag::Fake)
 			? BadgeType::Fake

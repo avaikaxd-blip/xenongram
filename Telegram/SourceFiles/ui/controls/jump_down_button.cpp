@@ -11,6 +11,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge_paint.h"
 #include "xenongram/xenongram_theme.h"
 
+#include <QtGui/QPainterPath>
+
 #include "styles/style_chat_helpers.h"
 
 namespace Ui {
@@ -36,6 +38,7 @@ QPoint JumpDownButton::prepareRippleStartPosition() const {
 }
 
 void JumpDownButton::paintEvent(QPaintEvent *e) {
+	Q_UNUSED(e);
 	auto p = QPainter(this);
 
 	const auto over = isOver();
@@ -48,12 +51,20 @@ void JumpDownButton::paintEvent(QPaintEvent *e) {
 		orbRect,
 		this,
 		false,
-		(over || down) ? 1.0 : 0.0,
-		true);
+		(over || down) ? 1.0 : 0.25,
+		false);
+	p.save();
+	auto clip = QPainterPath();
+	clip.addEllipse(orbRect);
+	p.setClipPath(clip, Qt::IntersectClip);
 	paintRipple(p, _st.rippleAreaPosition.x(), _st.rippleAreaPosition.y());
-	((over || down)
-		? _st.iconAboveOver
-		: _st.iconAbove).paint(p, _st.iconPosition, width());
+	p.restore();
+	const auto &icon = (over || down) ? _st.iconAboveOver : _st.iconAbove;
+	if (_st.iconPosition.x() < 0 || _st.iconPosition.y() < 0) {
+		icon.paintInCenter(p, orbRect.toRect());
+	} else {
+		icon.paint(p, _st.iconPosition, width());
+	}
 	if (_unreadCount > 0) {
 		auto unreadString = QString::number(_unreadCount);
 

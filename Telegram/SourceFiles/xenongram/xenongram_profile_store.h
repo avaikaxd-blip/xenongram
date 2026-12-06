@@ -44,6 +44,10 @@ struct OriginalProfileSnapshot {
 struct LocalProfileOverride {
 	std::optional<bool> frozen;
 	std::optional<bool> deleted;
+	std::optional<bool> selfKeepIdentity;
+	std::optional<bool> verified;
+	std::optional<bool> scam;
+	std::optional<bool> fake;
 	std::optional<QString> firstName;
 	std::optional<QString> lastName;
 	std::optional<QString> about;
@@ -68,6 +72,7 @@ struct LocalProfileOverride {
 [[nodiscard]] bool IsPeerLocallyFrozen(not_null<const PeerData*> peer);
 [[nodiscard]] bool IsSelfLocallyFrozen(not_null<const Main::Session*> session);
 [[nodiscard]] bool IsPeerLocallyDeleted(not_null<const PeerData*> peer);
+[[nodiscard]] bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer);
 
 [[nodiscard]] std::shared_ptr<QImage> CustomAvatarImage(
 	not_null<const PeerData*> peer,
@@ -78,9 +83,17 @@ struct LocalProfileOverride {
 [[nodiscard]] int CustomGiftsCount(not_null<const PeerData*> peer);
 
 void SetFrozenOverride(not_null<UserData*> user, std::optional<bool> frozen);
+void SetSelfKeepIdentityOverride(
+	not_null<UserData*> user,
+	std::optional<bool> keepIdentity);
 void SetDeletedOverride(
 	not_null<UserData*> user,
 	std::optional<bool> deleted);
+void SetVerifiedOverride(
+	not_null<UserData*> user,
+	std::optional<bool> verified);
+void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam);
+void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake);
 void SetNameOverride(
 	not_null<UserData*> user,
 	std::optional<QString> firstName,

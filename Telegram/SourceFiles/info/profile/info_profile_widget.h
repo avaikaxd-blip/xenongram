@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "info/info_content_widget.h"
 #include "ui/effects/animations.h"
+#include "ui/round_rect.h"
 
 namespace Data {
 class ForumTopic;
@@ -96,6 +97,9 @@ public:
 	void checkBeforeCloseByEscape(Fn<void()> close) override;
 	bool searchAvailable() const override;
 	void showSearch() override;
+	const Ui::RoundRect *bottomSkipRounding() const override {
+		return &_bottomSkipRounding;
+	}
 
 	rpl::producer<QString> title() override;
 	rpl::producer<Dialogs::Stories::Content> titleStories() override;
@@ -113,6 +117,7 @@ private:
 
 	FlexibleScrollData _flexibleScroll;
 	InnerWidget *_inner = nullptr;
+	Ui::RoundRect _bottomSkipRounding;
 	base::weak_qptr<Ui::RpWidget> _pinnedToTop;
 	base::weak_qptr<Ui::RpWidget> _pinnedToBottom;
 	std::unique_ptr<FlexibleScrollHelper> _flexibleScrollHelper;

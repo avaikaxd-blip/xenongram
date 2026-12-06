@@ -232,9 +232,7 @@ public:
 		return _colorIndex;
 	}
 	[[nodiscard]] auto colorCollectible() const
-	-> const std::shared_ptr<Ui::ColorCollectible> & {
-		return _colorCollectible;
-	}
+	-> const std::shared_ptr<Ui::ColorCollectible> &;
 	bool changeColorCollectible(Ui::ColorCollectible data);
 	bool clearColorCollectible();
 	bool changeColorIndex(uint8 index);
@@ -242,13 +240,9 @@ public:
 	[[nodiscard]] DocumentId backgroundEmojiId() const;
 	bool changeBackgroundEmojiId(DocumentId id);
 
-	[[nodiscard]] std::optional<uint8> colorProfileIndex() const {
-		return _colorProfileIndex;
-	}
+	[[nodiscard]] std::optional<uint8> colorProfileIndex() const;
 	[[nodiscard]] auto colorProfileCollectible() const
-	-> const std::shared_ptr<Ui::ColorCollectible> & {
-		return _colorProfileCollectible;
-	}
+	-> const std::shared_ptr<Ui::ColorCollectible> &;
 	bool changeColorProfileCollectible(Ui::ColorCollectible data);
 	bool changeColorProfileCollectible(
 		const tl::conditional<MTPPeerColor> &cloudColor);
@@ -613,6 +607,8 @@ public:
 
 	[[nodiscard]] MTPInputPeer input() const;
 
+	void invalidateEmptyUserpic();
+
 	const PeerId id;
 
 protected:
@@ -622,7 +618,6 @@ protected:
 		const QString &newUsername);
 	void updateUserpic(PhotoId photoId, MTP::DcId dcId, bool hasVideo);
 	void clearUserpic();
-	void invalidateEmptyUserpic();
 	void checkTrustedPayForMessage();
 
 private:

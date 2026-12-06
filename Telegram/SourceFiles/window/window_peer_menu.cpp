@@ -1964,6 +1964,7 @@ void Filler::fillContextMenuActions() {
 	addHidePromotion();
 	addToggleArchive();
 	addTogglePin();
+	addXenonLocalProfile();
 	if (ViewProfileInChatsListContextMenu.value()) {
 		addInfo();
 	}
@@ -2002,6 +2003,7 @@ void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
 	addCreateTopic();
 	addInfo();
+	addXenonLocalProfile();
 	addViewAsTopics();
 	addManageChat();
 	addPostStory();

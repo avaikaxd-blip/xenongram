@@ -17,6 +17,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "xenongram/xenongram_theme.h"
 
+#include <QtGui/QPainterPath>
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 
@@ -227,26 +229,31 @@ void SendButton::paintEvent(QPaintEvent *e) {
 }
 
 void SendButton::paintRecord(QPainter &p, bool over) {
-	if (width() >= 34 && height() >= 34 && !_state.forbidden) {
-		const auto side = std::min({ width() - 6, height() - 6, 36 });
-		const auto orb = QRectF(
-			(width() - side) * 0.5,
-			(height() - side) * 0.5,
-			side,
-			side);
+	const auto side = std::min({ width() - 4, height() - 4, 34 });
+	const auto orb = QRectF(
+		(width() - side) * 0.5,
+		(height() - side) * 0.5,
+		side,
+		side);
+	if (side >= 28 && !_state.forbidden) {
 		Xenongram::Theme::PaintLiquidGlassOrb(
 			p,
 			orb,
 			this,
 			false,
-			over ? 1.0 : 0.0,
+			over ? 1.0 : 0.2,
 			false);
 	}
 	if (!isDisabled() && !_state.forbidden) {
+		p.save();
+		auto clip = QPainterPath();
+		clip.addEllipse(orb);
+		p.setClipPath(clip, Qt::IntersectClip);
 		paintRipple(
 			p,
 			(width() - _st.inner.rippleAreaSize) / 2,
 			_st.inner.rippleAreaPosition.y());
+		p.restore();
 	}
 	if (_state.forbidden) {
 		p.setOpacity(kForbiddenOpacity);
@@ -258,26 +265,31 @@ void SendButton::paintRecord(QPainter &p, bool over) {
 }
 
 void SendButton::paintRound(QPainter &p, bool over) {
-	if (width() >= 34 && height() >= 34 && !_state.forbidden) {
-		const auto side = std::min({ width() - 6, height() - 6, 36 });
-		const auto orb = QRectF(
-			(width() - side) * 0.5,
-			(height() - side) * 0.5,
-			side,
-			side);
+	const auto side = std::min({ width() - 4, height() - 4, 34 });
+	const auto orb = QRectF(
+		(width() - side) * 0.5,
+		(height() - side) * 0.5,
+		side,
+		side);
+	if (side >= 28 && !_state.forbidden) {
 		Xenongram::Theme::PaintLiquidGlassOrb(
 			p,
 			orb,
 			this,
 			false,
-			over ? 1.0 : 0.0,
+			over ? 1.0 : 0.2,
 			false);
 	}
 	if (!isDisabled() && !_state.forbidden) {
+		p.save();
+		auto clip = QPainterPath();
+		clip.addEllipse(orb);
+		p.setClipPath(clip, Qt::IntersectClip);
 		paintRipple(
 			p,
 			(width() - _st.inner.rippleAreaSize) / 2,
 			_st.inner.rippleAreaPosition.y());
+		p.restore();
 	}
 	if (_state.forbidden) {
 		p.setOpacity(kForbiddenOpacity);
@@ -302,13 +314,13 @@ void SendButton::paintLottieIcon(QPainter &p, int index, bool over) {
 }
 
 void SendButton::paintSave(QPainter &p, bool over) {
-	if (width() >= 34 && height() >= 34 && !isDisabled()) {
-		const auto side = std::min({ width() - 6, height() - 6, 36 });
-		const auto orb = QRectF(
-			(width() - side) * 0.5,
-			(height() - side) * 0.5,
-			side,
-			side);
+	const auto side = std::min({ width() - 4, height() - 4, 34 });
+	const auto orb = QRectF(
+		(width() - side) * 0.5,
+		(height() - side) * 0.5,
+		side,
+		side);
+	if (side >= 28 && !isDisabled()) {
 		Xenongram::Theme::PaintLiquidGlassOrb(
 			p,
 			orb,
@@ -320,11 +332,16 @@ void SendButton::paintSave(QPainter &p, bool over) {
 	if (!isDisabled()) {
 		auto color = _st.sendIconFg->c;
 		color.setAlpha(25);
+		p.save();
+		auto clip = QPainterPath();
+		clip.addEllipse(orb);
+		p.setClipPath(clip, Qt::IntersectClip);
 		paintRipple(
 			p,
 			(width() - _st.inner.rippleAreaSize) / 2,
 			_st.inner.rippleAreaPosition.y(),
 			&color);
+		p.restore();
 	}
 	const auto &saveIcon = over
 		? st::historyEditSaveIconOver
@@ -350,6 +367,12 @@ void SendButton::paintCancel(QPainter &p, bool over) {
 
 void SendButton::paintSend(QPainter &p, bool over) {
 	const auto &sendIcon = over ? _st.inner.iconOver : _st.inner.icon;
+	const auto side = std::min({ width() - 4, height() - 4, 34 });
+	const auto defaultOrb = QRectF(
+		(width() - side) * 0.5,
+		(height() - side) * 0.5,
+		side,
+		side);
 	if (const auto padding = _st.sendIconFillPadding; padding > 0) {
 		const auto ellipse = sendEllipseRect();
 		Xenongram::Theme::PaintLiquidGlassOrb(
@@ -362,19 +385,18 @@ void SendButton::paintSend(QPainter &p, bool over) {
 		if (!isDisabled()) {
 			auto color = _st.sendIconFg->c;
 			color.setAlpha(25);
+			p.save();
+			auto clip = QPainterPath();
+			clip.addEllipse(QRectF(ellipse));
+			p.setClipPath(clip, Qt::IntersectClip);
 			paintRipple(p, ellipse.topLeft(), &color);
+			p.restore();
 		}
 	} else {
-		if (!isDisabled() && width() >= 34 && height() >= 34) {
-			const auto side = std::min({ width() - 6, height() - 6, 36 });
-			const auto orb = QRectF(
-				(width() - side) * 0.5,
-				(height() - side) * 0.5,
-				side,
-				side);
+		if (!isDisabled() && side >= 28) {
 			Xenongram::Theme::PaintLiquidGlassOrb(
 				p,
-				orb,
+				defaultOrb,
 				this,
 				true,
 				over ? 1.0 : 0.0,
@@ -383,20 +405,30 @@ void SendButton::paintSend(QPainter &p, bool over) {
 		if (!isDisabled()) {
 			auto color = _st.sendIconFg->c;
 			color.setAlpha(25);
+			p.save();
+			auto clip = QPainterPath();
+			clip.addEllipse(defaultOrb);
+			p.setClipPath(clip, Qt::IntersectClip);
 			paintRipple(
 				p,
 				(width() - _st.inner.rippleAreaSize) / 2,
 				_st.inner.rippleAreaPosition.y(),
 				&color);
+			p.restore();
 		}
 	}
+	const auto iconPos = (_st.sendIconPosition.x() < 0 || _st.sendIconPosition.y() < 0)
+		? QPoint(
+			(width() - sendIcon.width()) / 2 + 1,
+			(height() - sendIcon.height()) / 2)
+		: _st.sendIconPosition;
 	if (isDisabled()) {
 		const auto color = st::historyRecordVoiceFg->c;
-		sendIcon.paint(p, _st.sendIconPosition, width(), color);
+		sendIcon.paint(p, iconPos, width(), color);
 	} else {
 		sendIcon.paint(
 			p,
-			_st.sendIconPosition,
+			iconPos,
 			width(),
 			QColor(255, 255, 255));
 	}

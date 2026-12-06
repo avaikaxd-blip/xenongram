@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "ui/widgets/scroll_area.h"
 #include "ui/ui_utility.h"
+#include "styles/style_layers.h"
 
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QScrollBar>
@@ -149,6 +150,7 @@ Widget::Widget(
 		_flexibleScroll)
 	: setInnerWidget(
 		object_ptr<InnerWidget>(this, controller, origin)))
+, _bottomSkipRounding(st::boxRadius, st::boxDividerBg)
 , _pinnedToTop(_inner->createPinnedToTop(this))
 , _pinnedToBottom(_inner->createPinnedToBottom(this)) {
 	controller->setSearchEnabledByContent(false);

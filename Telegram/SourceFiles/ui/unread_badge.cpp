@@ -19,6 +19,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/unread_badge_paint.h"
+#include "xenongram/xenongram_profile_store.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_dialogs.h"
 
@@ -280,6 +282,31 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 	Expects(descriptor.customEmojiRepaint != nullptr);
 
 	const auto peer = descriptor.peer;
+	if (Xenongram::IsPeerLocallyFrozen(peer)) {
+		if (_emojiStatus) {
+			_emojiStatus->painted = false;
+		}
+		const auto size = std::max(
+			15,
+			descriptor.premium
+				? descriptor.premium->width()
+				: st::dialogsPremiumIcon.icon.width());
+		const auto rectForName = descriptor.rectForName;
+		const auto skip = st::dialogsScamSkip;
+		const auto left = rectForName.x()
+			+ std::min(
+				descriptor.nameWidth + skip,
+				rectForName.width() - size);
+		const auto top = rectForName.y() + (rectForName.height() - size) / 2;
+		const auto color = descriptor.premiumFg
+			? (*descriptor.premiumFg)->c
+			: QColor(94, 206, 255);
+		Xenongram::Theme::PaintFrozenSnowflake(
+			p,
+			QRectF(left, top, size, size),
+			(color.lightness() > 210) ? QColor(210, 244, 255) : QColor(94, 206, 255));
+		return skip + size;
+	}
 	if (const auto type = ChooseTextBadge(descriptor)) {
 		if (_emojiStatus) {
 			_emojiStatus->painted = false;

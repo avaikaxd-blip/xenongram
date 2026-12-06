@@ -558,7 +558,7 @@ void UserpicButton::openPeerPhoto() {
 		return;
 	}
 
-	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyDeleted(_peer)) {
+	if (!_peer->hasUserpic() || Xenongram::IsPeerLocallyInaccessible(_peer)) {
 		return;
 	}
 	const auto id = _peer->userpicPhotoId();

@@ -79,6 +79,12 @@ void PaintLiquidGlassOrb(
 	const QWidget *sourceInner = nullptr,
 	const QWidget *sourceViewport = nullptr);
 
+// Paint crisp vector Telegram frozen-account snowflake icon inside targetRect.
+void PaintFrozenSnowflake(
+	QPainter &p,
+	const QRectF &targetRect,
+	const QColor &color = QColor(94, 206, 255));
+
 // Paint an atmospheric Rust-blurred ambient hero backdrop from a peer avatar (cached by key).
 void PaintAvatarAmbientBackdrop(
 	QPainter &p,

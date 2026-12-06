@@ -742,6 +742,8 @@ void InnerWidget::loadMore() {
 		if (_entries->filter == _descriptor.current().filter) {
 			if (_offset.isEmpty()
 				&& _list->empty()
+				&& !Xenongram::IsPeerLocallyInaccessible(_peer)
+				&& (!_peer->isUser() || !_peer->asUser()->isInaccessible())
 				&& (!_entries->filter || !_entries->filter->skipUnique)) {
 				const auto custom = Xenongram::CustomGifts(_peer);
 				for (const auto &gift : custom) {
@@ -776,6 +778,13 @@ void InnerWidget::loaded(const MTPpayments_SavedStarGifts &result) {
 	}
 	const auto descriptor = _descriptor.current();
 	const auto filter = descriptor.filter;
+	if (Xenongram::IsPeerLocallyInaccessible(_peer)
+		|| (_peer->isUser() && _peer->asUser()->isInaccessible())) {
+		_entries->total = 0;
+		_entries->allLoaded = true;
+		_list->clear();
+		return;
+	}
 	const auto custom = (wasFirstPage && !filter.skipUnique && !descriptor.collectionId)
 		? Xenongram::CustomGifts(_peer)
 		: std::vector<Data::SavedStarGift>();

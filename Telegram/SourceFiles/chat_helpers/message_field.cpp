@@ -44,11 +44,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/basic_click_handlers.h"
+#include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat.h"
@@ -1360,7 +1362,21 @@ std::unique_ptr<Ui::RpWidget> TextErrorSendRestriction(
 		st::historySendPremiumRequired);
 	label->setAttribute(Qt::WA_TransparentForMouseEvents);
 	raw->paintRequest() | rpl::on_next([=](QRect clip) {
-		QPainter(raw).fillRect(clip, st::windowBg);
+		Q_UNUSED(clip);
+		auto p = QPainter(raw);
+		const auto pill = QRectF(raw->rect()).adjusted(12., 4., -12., -6.);
+		if (pill.width() > 24. && pill.height() > 14.) {
+			Xenongram::Theme::LiquidGlassStyle glassStyle;
+			glassStyle.radius = std::min(18., pill.height() * 0.5);
+			glassStyle.baseAlpha = 148;
+			glassStyle.drawCaustic = true;
+			glassStyle.drawCrimsonEdge = true;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				pill,
+				raw,
+				glassStyle);
+		}
 	}, raw->lifetime());
 	raw->sizeValue(
 	) | rpl::on_next([=](QSize size) {
@@ -1439,13 +1455,42 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 		FreezeInfoStyleOverride st) {
 	using namespace Ui;
 
-	auto result = std::make_unique<FlatButton>(
-		parent,
-		QString(),
-		st::historyComposeButton);
+	auto result = std::make_unique<AbstractButton>(parent);
 	const auto raw = result.get();
+	raw->resize(parent->width(), st::historyComposeButton.height);
+	raw->setPointerCursor(true);
 
 	const auto bar = (type == FrozenWriteRestrictionType::DialogsList);
+	raw->paintRequest() | rpl::on_next([=](QRect clip) {
+		Q_UNUSED(clip);
+		auto p = QPainter(raw);
+		const auto capsule = bar
+			? QRectF(raw->rect()).adjusted(8., 3., -8., -3.)
+			: QRectF(raw->rect()).adjusted(12., 4., -12., -6.);
+		if (capsule.width() > 24. && capsule.height() > 14.) {
+			Xenongram::Theme::LiquidGlassStyle glassStyle;
+			glassStyle.radius = std::min(18., capsule.height() * 0.5);
+			glassStyle.baseAlpha = 148;
+			glassStyle.hover = raw->isOver() ? 0.85 : 0.25;
+			glassStyle.drawCaustic = true;
+			glassStyle.drawCrimsonEdge = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				capsule,
+				raw,
+				glassStyle);
+			p.save();
+			PainterHighQualityEnabler hq(p);
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QColor(94, 206, 255, raw->isOver() ? 132 : 84), 1.0));
+			p.drawRoundedRect(
+				capsule.adjusted(0.5, 0.5, -0.5, -0.5),
+				glassStyle.radius,
+				glassStyle.radius);
+			p.restore();
+		}
+	}, raw->lifetime());
+
 	const auto title = CreateChild<FlatLabel>(
 		raw,
 		(bar ? tr::lng_frozen_bar_title : tr::lng_frozen_restrict_title)(
@@ -1465,9 +1510,9 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 	subtitle->setAttribute(Qt::WA_TransparentForMouseEvents);
 	subtitle->show();
 
-	const auto shadow = bar ? CreateChild<PlainShadow>(raw) : nullptr;
 	const auto icon = bar ? CreateChild<RpWidget>(raw) : nullptr;
 	if (icon) {
+		icon->setAttribute(Qt::WA_TransparentForMouseEvents);
 		icon->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(icon);
 			st::menuIconDisableAttention.paintInCenter(p, icon->rect());
@@ -1490,20 +1535,15 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 			icon->setGeometry(0, 0, size.width(), size.height());
 		}
 		const auto skip = bar
-			? st::defaultDialogRow.padding.left()
-			: 2 * st::normalFont->spacew;
-		const auto available = size.width() - skip * 2;
+			? (st::defaultDialogRow.padding.left() + 6)
+			: (2 * st::normalFont->spacew + 10);
+		const auto available = std::max(0, size.width() - skip * 2);
 		title->resizeToWidth(available);
 		subtitle->resizeToWidth(available);
 		const auto height = title->height() + subtitle->height();
 		const auto top = (size.height() - height) / 2;
 		title->moveToLeft(skip, top, size.width());
 		subtitle->moveToLeft(skip, top + title->height(), size.width());
-
-		const auto line = st::lineWidth;
-		if (shadow) {
-			shadow->setGeometry(0, size.height() - line, size.width(), line);
-		}
 	}, title->lifetime());
 
 	raw->setClickedCallback([=] {

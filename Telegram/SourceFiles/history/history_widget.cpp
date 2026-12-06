@@ -775,6 +775,16 @@ HistoryWidget::HistoryWidget(
 		refreshAttachBotsMenu();
 	}, lifetime());
 
+	session().frozenValue(
+	) | rpl::skip(1) | rpl::on_next([=] {
+		if (_peer) {
+			updateCanSendMessage();
+			updateSendRestriction();
+			updateControlsVisibility();
+			updateControlsGeometry();
+		}
+	}, lifetime());
+
 	_botKeyboardShow->addClickHandler([=] { toggleKeyboard(); });
 	_botKeyboardHide->addClickHandler([=] { toggleKeyboard(); });
 	_botCommandStart->addClickHandler([=] { startBotCommand(); });
@@ -1092,14 +1102,16 @@ HistoryWidget::HistoryWidget(
 	}) | rpl::map([](const Data::PeerUpdate &update) {
 		return update.flags;
 	}) | rpl::on_next([=](Data::PeerUpdate::Flags flags) {
-		if (flags & PeerUpdateFlag::Rights) {
+		if (flags & (PeerUpdateFlag::Rights | PeerUpdateFlag::FullInfo)) {
+			const auto canSendChanged = updateCanSendMessage();
+			updateSendRestriction();
 			updateFieldPlaceholder();
 			updateSendButtonType();
 			_preview->checkNow(false);
 
 			const auto was = (_sendAs != nullptr);
 			refreshSendAsToggle();
-			if (was != (_sendAs != nullptr)) {
+			if (canSendChanged || was != (_sendAs != nullptr)) {
 				updateControlsVisibility();
 				updateControlsGeometry();
 				orderWidgets();
@@ -4518,7 +4530,7 @@ void HistoryWidget::updateControlsVisibility() {
 	};
 
 	if (!_showAnimation) {
-		_topShadow->setVisible(_peer != nullptr);
+		_topShadow->hide();
 		_topBar->setVisible(_peer != nullptr);
 	}
 	_cornerButtons.updateJumpDownVisibility();
@@ -6615,18 +6627,14 @@ void HistoryWidget::showAnimated(
 		_requestsBar->finishAnimating();
 	}
 	const auto fromBottom = (direction == Window::SlideDirection::FromBottom);
-	_topShadow->setVisible(fromBottom
-		? params.withTopBarShadow
-		: !params.withTopBarShadow);
+	_topShadow->hide();
 	_preserveScrollTop = false;
 	_stickerToast = nullptr;
 
 	auto newContentCache = Ui::GrabWidget(this);
 
 	hideChildWidgets();
-	if (params.withTopBarShadow && !fromBottom) {
-		_topShadow->show();
-	}
+	_topShadow->hide();
 
 	if (_history && !fromBottom) {
 		_topBar->show();
@@ -6784,7 +6792,7 @@ void HistoryWidget::finishAnimating() {
 		return;
 	}
 	_showAnimation = nullptr;
-	_topShadow->setVisible(_peer != nullptr);
+	_topShadow->hide();
 	_topBar->setVisible(_peer != nullptr);
 	_cornerButtons.finishAnimations();
 }

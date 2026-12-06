@@ -95,28 +95,6 @@ void AddUnofficialSecurityRiskWarning(
 			delete content->widgetAt(0);
 		}
 		const auto risk = user->unofficialSecurityRisk();
-		const auto localFrozen = Xenongram::IsPeerLocallyFrozen(user);
-		if (localFrozen) {
-			auto helper = Ui::Text::CustomEmojiHelper();
-			auto icon = helper.paletteDependent(Ui::AttentionMarkEmoji());
-			auto text = rpl::single(std::move(icon)
-				.append(' ')
-				.append(QStringLiteral(
-					"Аккаунт заморожен. Ограничения вступили в силу "
-					"за нарушение правил платформы Telegram.")));
-			auto label = object_ptr<Ui::FlatLabel>(
-				content,
-				std::move(text),
-				st::defaultDividerLabel.label,
-				st::defaultPopupMenu,
-				helper.context([=] { content->update(); }));
-			content->add(object_ptr<Ui::DividerLabel>(
-				content,
-				std::move(label),
-				st::defaultBoxDividerLabelPadding,
-				st::defaultDividerLabel.bar,
-				RectParts()));
-		}
 		if (risk) {
 			auto helper = Ui::Text::CustomEmojiHelper();
 			auto icon = helper.paletteDependent(Ui::AttentionMarkEmoji());
@@ -139,7 +117,7 @@ void AddUnofficialSecurityRiskWarning(
 				RectParts()));
 		}
 		content->resizeToWidth(content->width());
-		wrap->toggle(risk || localFrozen, anim::type::instant);
+		wrap->toggle(risk, anim::type::instant);
 	}, content->lifetime());
 }
 

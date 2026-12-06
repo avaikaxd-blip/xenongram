@@ -218,25 +218,28 @@ TopBarWidget::TopBarWidget(
 		| UpdateFlag::Name
 		| UpdateFlag::BarSettings
 		| UpdateFlag::SpamMark
+		| UpdateFlag::FullInfo
 	) | rpl::on_next([=](const Data::PeerUpdate &update) {
 		if ((update.flags
 				& (UpdateFlag::Name
 					| UpdateFlag::BarSettings
-					| UpdateFlag::SpamMark))
+					| UpdateFlag::SpamMark
+					| UpdateFlag::FullInfo))
 			&& (update.peer == titleNamePeer())) {
+			_titleNameVersion = 0;
 			TopBarWidget::update();
 		}
-		if (update.flags & UpdateFlag::HasCalls) {
-			if (update.peer->isUser()
-				&& (update.peer->isSelf()
-					|| _activeChat.key.peer() == update.peer)) {
-				updateControlsVisibility();
-			}
-		} else if ((update.flags & UpdateFlag::Rights)
+		if ((update.flags & (UpdateFlag::HasCalls | UpdateFlag::FullInfo))
+			&& update.peer->isUser()
+			&& (update.peer->isSelf()
+				|| _activeChat.key.peer() == update.peer)) {
+			updateControlsVisibility();
+		}
+		if ((update.flags & UpdateFlag::Rights)
 			&& (_activeChat.key.peer() == update.peer)) {
 			updateControlsVisibility();
 		}
-		if ((update.flags & UpdateFlag::OnlineStatus)
+		if ((update.flags & (UpdateFlag::OnlineStatus | UpdateFlag::FullInfo))
 			&& trackOnlineOf(update.peer)) {
 			updateOnlineDisplay();
 		} else if (update.flags
@@ -246,7 +249,7 @@ TopBarWidget::TopBarWidget(
 				updateOnlineDisplay();
 			}
 		}
-		if ((update.flags & UpdateFlag::EmojiStatus)
+		if ((update.flags & (UpdateFlag::EmojiStatus | UpdateFlag::FullInfo))
 			&& (_activeChat.key.peer() == update.peer)) {
 			this->update();
 		}
@@ -570,10 +573,10 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 				return;
 			}
 			const auto orb = QRectF(
-				btn->x() + (btn->width() - 34.) * 0.5,
-				btn->y() + (btn->height() - 34.) * 0.5,
-				34.,
-				34.);
+				btn->x() + (btn->width() - 32.) * 0.5,
+				btn->y() + (btn->height() - 32.) * 0.5,
+				32.,
+				32.);
 			if (pillRect.contains(orb)) {
 				Xenongram::Theme::PaintLiquidGlassOrb(
 					p,

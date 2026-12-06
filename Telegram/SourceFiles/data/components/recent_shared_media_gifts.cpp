@@ -34,6 +34,10 @@ constexpr auto kMaxPinnedGifts = 6;
 		not_null<PeerData*> peer,
 		std::vector<Data::SavedStarGift> base,
 		bool onlyPinnedToTop) {
+	if (Xenongram::IsPeerLocallyInaccessible(peer)
+		|| (peer->isUser() && peer->asUser()->isInaccessible())) {
+		return {};
+	}
 	auto custom = Xenongram::CustomGifts(peer);
 	if (custom.empty()) {
 		return base;
