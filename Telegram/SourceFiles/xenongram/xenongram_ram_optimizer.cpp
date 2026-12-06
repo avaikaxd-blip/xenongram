@@ -15,6 +15,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QCoreApplication>
 #include <QtCore/QPointer>
@@ -33,9 +34,9 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram {
 namespace {
 
-constexpr auto kDefaultPixmapCacheLimitKb = 8192; // 8 MB active cap.
-constexpr auto kMinimizedPixmapCacheLimitKb = 2048; // 2 MB minimized cap.
-constexpr auto kGovernorPollIntervalMs = 8000;
+constexpr auto kDefaultPixmapCacheLimitKb = 4096; // 4 MB active cap.
+constexpr auto kMinimizedPixmapCacheLimitKb = 1024; // 1 MB minimized cap.
+constexpr auto kGovernorPollIntervalMs = 5000;
 
 base::weak_ptr<Main::Session> GlobalSession;
 base::weak_ptr<Window::SessionController> GlobalController;
@@ -84,13 +85,16 @@ void ExecuteMemoryActions(uint32_t actions) {
 				controller->currentChatTheme()->clearBackgroundState();
 			}
 		}
+		Xenongram::Theme::TrimCachedBackdrops(minimized || ((actions & 4u) != 0));
 	}
 	if (actions & 4u) {
 		QPixmapCache::clear();
+		Xenongram::Theme::TrimCachedBackdrops(true);
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}
 #ifdef __GLIBC__
 	if (actions != 0) {
+		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 		malloc_trim(0);
 	}
 #endif // __GLIBC__

@@ -26,12 +26,12 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram::Theme {
 namespace {
 
-constexpr auto kBlurSampleSize = 224;
-constexpr auto kBlurRadius = 26;
-constexpr auto kLiveCaptureScale = 0.34;
-constexpr auto kLiveCaptureIntervalMs = crl::time(16);
-constexpr auto kMaxBackdropCacheEntries = 10;
-constexpr auto kMaxAvatarHeroCacheEntries = 6;
+constexpr auto kBlurSampleSize = 192;
+constexpr auto kBlurRadius = 22;
+constexpr auto kLiveCaptureScale = 0.24;
+constexpr auto kLiveCaptureIntervalMs = crl::time(24);
+constexpr auto kMaxBackdropCacheEntries = 5;
+constexpr auto kMaxAvatarHeroCacheEntries = 2;
 
 thread_local int gBackdropCaptureDepth = 0;
 
@@ -53,8 +53,13 @@ struct BlurredWallpaperCache {
 	QImage blurred;
 };
 
-[[nodiscard]] const QImage &ResolveBlurredWallpaper() {
+[[nodiscard]] BlurredWallpaperCache &WallpaperCacheStorage() {
 	static BlurredWallpaperCache cache;
+	return cache;
+}
+
+[[nodiscard]] const QImage &ResolveBlurredWallpaper() {
+	auto &cache = WallpaperCacheStorage();
 	const auto bg = Window::Theme::Background();
 	if (!bg) {
 		static const QImage kEmpty;
@@ -104,7 +109,10 @@ void DrawBlurredWallpaperMapped(
 	const auto winSize = (topLevel && !topLevel->size().isEmpty())
 		? topLevel->size()
 		: QSize(960, 720);
-	const auto origin = (widget && topLevel && widget != topLevel)
+	const auto origin = (widget
+		&& topLevel
+		&& widget != topLevel
+		&& topLevel->isAncestorOf(widget))
 		? widget->mapTo(topLevel, localRect.topLeft().toPoint())
 		: localRect.topLeft().toPoint();
 	const auto sx = qreal(blurred.width()) / std::max(1, winSize.width());
@@ -130,6 +138,8 @@ struct BackdropCacheEntry {
 struct BackdropDirtyState {
 	uint64 seq = 1;
 	QPointer<QWidget> overlay;
+	crl::time lastTriggerMs = 0;
+	bool awaitingEchoPaint = false;
 };
 
 class BackdropDirtyFilter final : public QObject {
@@ -146,24 +156,45 @@ public:
 		}
 	}
 
-	uint64 sequence() const {
+	[[nodiscard]] uint64 sequence() const {
 		return _state.seq;
+	}
+
+	void notifyOverlayPainted() {
+		_state.awaitingEchoPaint = false;
 	}
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override {
 		if (!InBackdropCapture()) {
-			switch (event->type()) {
-			case QEvent::Paint:
-			case QEvent::Resize:
-			case QEvent::UpdateRequest:
+			const auto type = event->type();
+			if (type == QEvent::Move || type == QEvent::Resize) {
 				++_state.seq;
+				_state.awaitingEchoPaint = false;
 				if (_state.overlay && _state.overlay->isVisible()) {
-					_state.overlay->update();
+					const auto now = crl::now();
+					if (now - _state.lastTriggerMs >= 32) {
+						_state.lastTriggerMs = now;
+						_state.awaitingEchoPaint = true;
+						_state.overlay->update();
+					}
 				}
-				break;
-			default:
-				break;
+			} else if (type == QEvent::Paint) {
+				const auto now = crl::now();
+				if (_state.awaitingEchoPaint
+					&& (now - _state.lastTriggerMs) <= 45) {
+					_state.awaitingEchoPaint = false;
+				} else {
+					_state.awaitingEchoPaint = false;
+					++_state.seq;
+					if (_state.overlay
+						&& _state.overlay->isVisible()
+						&& (now - _state.lastTriggerMs) >= 64) {
+						_state.lastTriggerMs = now;
+						_state.awaitingEchoPaint = true;
+						_state.overlay->update();
+					}
+				}
 			}
 		}
 		return QObject::eventFilter(watched, event);
@@ -197,7 +228,10 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		return nullptr;
 	}
 	const auto win = glassWidget->window();
-	if (!win || win != sourceInner->window()) {
+	if (!win
+		|| win != sourceInner->window()
+		|| !win->isAncestorOf(glassWidget)
+		|| !win->isAncestorOf(sourceInner)) {
 		return nullptr;
 	}
 
@@ -224,15 +258,18 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		});
 	}
 
-	const auto innerOrigin = glassWidget->mapTo(
-		const_cast<QWidget*>(sourceInner),
+	const auto glassInWin = glassWidget->mapTo(
+		win,
 		glassRect.topLeft().toPoint());
+	const auto innerInWin = sourceInner->mapTo(win, QPoint(0, 0));
+	const auto innerOrigin = glassInWin - innerInWin;
 	const auto targetInInner = QRect(innerOrigin, glassRect.size().toSize());
 	auto clipInInner = sourceInner->rect();
-	if (sourceViewport) {
-		const auto vpOrigin = sourceViewport->mapTo(
-			const_cast<QWidget*>(sourceInner),
-			QPoint(0, 0));
+	if (sourceViewport
+		&& sourceViewport->window() == win
+		&& win->isAncestorOf(sourceViewport)) {
+		const auto vpInWin = sourceViewport->mapTo(win, QPoint(0, 0));
+		const auto vpOrigin = vpInWin - innerInWin;
 		clipInInner = clipInInner.intersected(
 			QRect(vpOrigin, sourceViewport->size()));
 	}
@@ -241,6 +278,7 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	uint64 seq = 1;
 	if (const auto fit = DirtyFilters().find(glassWidget);
 			fit != DirtyFilters().end() && fit->second) {
+		fit->second->notifyOverlayPainted();
 		seq = fit->second->sequence();
 	}
 
@@ -297,6 +335,11 @@ struct AvatarHeroEntry {
 	QImage image;
 };
 
+[[nodiscard]] std::deque<AvatarHeroEntry> &AvatarHeroCacheStorage() {
+	static std::deque<AvatarHeroEntry> cache;
+	return cache;
+}
+
 [[nodiscard]] QImage ResolveBlurredAvatarHero(
 		const QImage &avatar,
 		quint64 key,
@@ -304,7 +347,7 @@ struct AvatarHeroEntry {
 	if (avatar.isNull() || targetSize.isEmpty()) {
 		return {};
 	}
-	static std::deque<AvatarHeroEntry> cache;
+	auto &cache = AvatarHeroCacheStorage();
 	const auto avKey = avatar.cacheKey();
 	const auto sampleSize = QSize(
 		std::clamp(targetSize.width() / 2, 120, 320),
@@ -443,6 +486,27 @@ void InstallBackdropDirtyTracker(QWidget *sourceInner, QWidget *glassOverlay) {
 	QObject::connect(glassOverlay, &QObject::destroyed, [glassOverlay] {
 		DirtyFilters().erase(glassOverlay);
 	});
+}
+
+void TrimCachedBackdrops(bool aggressive) {
+	auto &cache = BackdropCache();
+	for (auto it = cache.begin(); it != cache.end();) {
+		auto *w = qobject_cast<QWidget*>(it->second.guard.data());
+		if (aggressive || !w || !w->isVisible()) {
+			it = cache.erase(it);
+		} else {
+			++it;
+		}
+	}
+	if (aggressive) {
+		AvatarHeroCacheStorage().clear();
+		WallpaperCacheStorage() = {};
+	} else {
+		auto &heroes = AvatarHeroCacheStorage();
+		while (heroes.size() > 1) {
+			heroes.pop_back();
+		}
+	}
 }
 
 void PaintLiquidGlassSurface(
@@ -783,7 +847,9 @@ void InstallGlassCardDecoration(
 				case QEvent::Show:
 				case QEvent::LayoutRequest:
 				case QEvent::ChildAdded:
-					_overlay->setGeometry(_card->rect());
+					if (_overlay->geometry() != _card->rect()) {
+						_overlay->setGeometry(_card->rect());
+					}
 					_overlay->raise();
 					break;
 				default:

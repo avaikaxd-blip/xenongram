@@ -412,9 +412,9 @@ pub extern "C" fn xg_ram_governor_tick(
     force_check: bool,
 ) -> u32 {
     let rss_kb = xg_process_rss_kb();
-    let trim_threshold_kb: u64 = if window_minimized { 110 * 1024 } else { 180 * 1024 };
-    let unload_threshold_kb: u64 = if window_minimized { 140 * 1024 } else { 230 * 1024 };
-    let deep_threshold_kb: u64 = if window_minimized { 165 * 1024 } else { 270 * 1024 };
+    let trim_threshold_kb: u64 = if window_minimized { 90 * 1024 } else { 150 * 1024 };
+    let unload_threshold_kb: u64 = if window_minimized { 115 * 1024 } else { 190 * 1024 };
+    let deep_threshold_kb: u64 = if window_minimized { 135 * 1024 } else { 225 * 1024 };
 
     let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
     let last_unload = LAST_UNLOAD_MS.load(Ordering::Relaxed);

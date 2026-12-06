@@ -122,8 +122,11 @@ void PaintLiquidGlassTabPill(
 	qreal active = 1.);
 
 // Install a lightweight event filter on sourceInner so glass overlays invalidate
-// their cached 0.33x blurred backdrop smoothly whenever underlying content updates.
+// their cached blurred backdrop smoothly whenever underlying content updates.
 void InstallBackdropDirtyTracker(QWidget *sourceInner, QWidget *glassOverlay);
+
+// Release hidden/cached backdrop & avatar hero buffers to shrink idle RSS.
+void TrimCachedBackdrops(bool aggressive = false);
 
 // Paint a dark obsidian frosted glass bar with optional blurred chat
 // wallpaper underlay and crisp 1px specular top/bottom rim highlights.

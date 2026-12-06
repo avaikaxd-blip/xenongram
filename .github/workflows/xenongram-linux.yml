@@ -114,6 +114,7 @@ jobs:
           fi
           mkdir -p out/Release/artifact
           cp "$BIN_PATH" out/Release/artifact/Xenongram
+          strip --strip-debug out/Release/artifact/Xenongram || true
           chmod +x out/Release/artifact/Xenongram
           cp Telegram/Resources/art/icon512.png out/Release/artifact/xenongram.png
           ls -lh out/Release/artifact/
