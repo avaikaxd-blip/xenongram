@@ -4979,7 +4979,6 @@ void Widget::updateControlsGeometry() {
 		const auto targetInset = fullBleedGlass ? overlayHeight : 0;
 		const auto scrollHeight = height() - targetScrollTop - bottomSkip;
 		const auto wasScrollHeight = _scroll->height();
-		_scroll->setVerticalBarTopSkip(targetInset);
 		_scroll->setGeometry(
 			0,
 			targetScrollTop,

@@ -2269,12 +2269,14 @@ void Filler::addXenonLocalProfile() {
 			return;
 		}
 		const auto weakController = base::make_weak(_controller);
-		const auto weakUser = base::make_weak(user);
-		_addAction(QStringLiteral("Локальный профиль"), [weakController, weakUser] {
-			base::call_delayed(st::defaultPopupMenu.showDuration, [weakController, weakUser] {
+		const auto userId = peerToUser(user->id);
+		_addAction(QStringLiteral("Локальный профиль"), [weakController, userId] {
+			base::call_delayed(st::defaultPopupMenu.showDuration, [weakController, userId] {
 				const auto controller = weakController.get();
-				const auto target = weakUser.get();
-				if (controller && target) {
+				if (!controller) {
+					return;
+				}
+				if (const auto target = controller->session().data().userLoaded(userId)) {
 					Xenongram::ShowLocalProfileBox(controller, target);
 				}
 			});

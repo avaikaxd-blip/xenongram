@@ -658,10 +658,17 @@ void ResolvePersonalChannel(
 		return;
 	}
 
-	const auto weakUser = base::make_weak(user);
-	const auto attachChannel = [weakUser, clean, done](
+	const auto weakSession = base::make_weak(&user->session());
+	const auto bareUserId = peerToUser(user->id);
+	const auto resolveUser = [weakSession, bareUserId]() -> UserData* {
+		if (const auto session = weakSession.get()) {
+			return session->data().userLoaded(bareUserId);
+		}
+		return nullptr;
+	};
+	const auto attachChannel = [resolveUser, weakSession, clean, done](
 			not_null<ChannelData*> channel) {
-		const auto targetUser = weakUser.get();
+		const auto targetUser = resolveUser();
 		if (!targetUser) {
 			return;
 		}
@@ -670,7 +677,6 @@ void ResolvePersonalChannel(
 		const auto msgId = LatestChannelPostId(channel);
 		SetPersonalChannelOverride(targetUser, channelId, msgId);
 		if (!msgId) {
-			const auto weakChannel = base::make_weak(channel);
 			targetUser->session().api().request(MTPmessages_GetHistory(
 				channel->input(),
 				MTP_int(0),
@@ -680,10 +686,13 @@ void ResolvePersonalChannel(
 				MTP_int(0),
 				MTP_int(0),
 				MTP_long(0)
-			)).done([weakUser, weakChannel, channelId](
+			)).done([resolveUser, weakSession, channelId](
 					const MTPmessages_Messages &res) {
-				const auto u = weakUser.get();
-				const auto c = weakChannel.get();
+				const auto u = resolveUser();
+				const auto session = weakSession.get();
+				const auto c = session
+					? session->data().channelLoaded(channelId)
+					: nullptr;
 				if (!u || !c) {
 					return;
 				}
@@ -716,10 +725,10 @@ void ResolvePersonalChannel(
 		MTP_flags(0),
 		MTP_string(clean),
 		MTP_string(QString())
-	)).done([weakUser, reqKey, clean, done, attachChannel](
+	)).done([resolveUser, reqKey, clean, done, attachChannel](
 			const MTPcontacts_ResolvedPeer &result) {
 		ChannelResolveRequests().erase(reqKey);
-		const auto targetUser = weakUser.get();
+		const auto targetUser = resolveUser();
 		if (!targetUser) {
 			return;
 		}
@@ -760,13 +769,17 @@ void AddNftGiftFromLinkOrSlug(
 		user->session().api().request(prev->second).cancel();
 		GiftResolveRequests().erase(prev);
 	}
-	const auto weakUser = base::make_weak(user);
+	const auto weakSession = base::make_weak(&user->session());
+	const auto bareUserId = peerToUser(user->id);
 	const auto reqId = user->session().api().request(
 		MTPpayments_GetUniqueStarGift(MTP_string(slug))
-	).done([weakUser, reqKey, slug, setAsStatus, done](
+	).done([weakSession, bareUserId, reqKey, slug, setAsStatus, done](
 			const MTPpayments_UniqueStarGift &result) {
 		GiftResolveRequests().erase(reqKey);
-		const auto targetUser = weakUser.get();
+		const auto session = weakSession.get();
+		const auto targetUser = session
+			? session->data().userLoaded(bareUserId)
+			: nullptr;
 		if (!targetUser) {
 			return;
 		}
