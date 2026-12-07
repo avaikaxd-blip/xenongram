@@ -1160,18 +1160,6 @@ bool IsApplyingOverride() {
 	return gApplyingDepth > 0;
 }
 
-namespace {
-
-[[nodiscard]] bool EntryMakesPeerInaccessible(
-		not_null<const UserData*> user,
-		const LocalProfileOverride &entry) {
-	const auto hideFrozenIdentity = entry.frozen.value_or(false)
-		&& (!user->isSelf() || !entry.selfKeepIdentity.value_or(false));
-	return entry.deleted.value_or(false) || hideFrozenIdentity;
-}
-
-} // namespace
-
 bool InterceptServerName(
 		not_null<UserData*> user,
 		const QString &newFirstName,
