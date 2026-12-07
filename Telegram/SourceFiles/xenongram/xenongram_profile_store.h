@@ -89,11 +89,19 @@ void SetSelfKeepIdentityOverride(
 void SetDeletedOverride(
 	not_null<UserData*> user,
 	std::optional<bool> deleted);
+void SetAccountStateOverride(
+	not_null<UserData*> user,
+	std::optional<bool> frozen,
+	std::optional<bool> deleted);
 void SetVerifiedOverride(
 	not_null<UserData*> user,
 	std::optional<bool> verified);
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam);
 void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake);
+void SetScamFakeOverride(
+	not_null<UserData*> user,
+	std::optional<bool> scam,
+	std::optional<bool> fake);
 void SetNameOverride(
 	not_null<UserData*> user,
 	std::optional<QString> firstName,

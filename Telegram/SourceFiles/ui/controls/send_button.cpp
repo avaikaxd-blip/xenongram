@@ -19,16 +19,67 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtGui/QPainterPath>
 
+#include <algorithm>
+#include <cmath>
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_credits.h"
 
 namespace Ui {
 namespace {
 
-constexpr auto kWideScale = 5;
 constexpr auto kVoiceToRoundIndex = 0;
 constexpr auto kRoundToVoiceIndex = 1;
 constexpr auto kForbiddenOpacity = 0.5;
+
+void PaintVectorSendPlane(
+		QPainter &p,
+		const QRectF &orb,
+		const QColor &color) {
+	const auto side = std::clamp(orb.width() * 0.45, 13., 18.);
+	const auto cx = orb.center().x() + side * 0.06;
+	const auto cy = orb.center().y();
+
+	QPainterPath plane;
+	plane.moveTo(cx - side * 0.46, cy - side * 0.44);
+	plane.lineTo(cx + side * 0.50, cy);
+	plane.lineTo(cx - side * 0.46, cy + side * 0.44);
+	plane.lineTo(cx - side * 0.30, cy + side * 0.07);
+	plane.lineTo(cx + side * 0.16, cy);
+	plane.lineTo(cx - side * 0.30, cy - side * 0.07);
+	plane.closeSubpath();
+
+	p.save();
+	auto hq = PainterHighQualityEnabler(p);
+	p.setPen(Qt::NoPen);
+	p.setBrush(color);
+	p.drawPath(plane);
+	p.restore();
+}
+
+void PaintVectorCheckmark(
+		QPainter &p,
+		const QRectF &orb,
+		const QColor &color) {
+	const auto side = std::clamp(orb.width() * 0.42, 12., 16.);
+	const auto cx = orb.center().x();
+	const auto cy = orb.center().y();
+
+	QPainterPath check;
+	check.moveTo(cx - side * 0.44, cy + side * 0.04);
+	check.lineTo(cx - side * 0.12, cy + side * 0.36);
+	check.lineTo(cx + side * 0.46, cy - side * 0.34);
+
+	p.save();
+	auto hq = PainterHighQualityEnabler(p);
+	QPen pen(color, std::clamp(orb.width() * 0.062, 1.9, 2.5));
+	pen.setCapStyle(Qt::RoundCap);
+	pen.setJoinStyle(Qt::RoundJoin);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(check);
+	p.restore();
+}
 
 } // namespace
 
@@ -59,8 +110,17 @@ void SendButton::setState(State state) {
 	const auto animate = hasSlowmodeChanged
 		|| (!hasSlowmode && withSameSlowmode != _state);
 
+	const auto wasCircularOrb = usesCircularOrb();
+	const auto willBeStars = (state.starsToSend > 0 && state.type == Type::Send);
+	const auto willBeCircularOrb = !willBeStars
+		&& (state.type != Type::Slowmode)
+		&& (state.type != Type::EditPrice);
+	const auto useSharedOrb = wasCircularOrb && willBeCircularOrb;
+
 	if (animate && !voiceRoundTransition) {
-		_contentFrom = grabContent();
+		_previousAccentMix = currentAccentMix();
+		_crossfadeWithSharedOrb = useSharedOrb;
+		_contentFrom = grabContent(useSharedOrb);
 	}
 
 	if (_voiceRoundAnimating && !voiceRoundTransition) {
@@ -139,7 +199,7 @@ void SendButton::setState(State state) {
 		_stateChangeFromWidth = width();
 		_stateChangeAnimation.stop();
 		updateSize();
-		_contentTo = grabContent();
+		_contentTo = grabContent(_crossfadeWithSharedOrb);
 		_stateChangeAnimation.start(
 			[=] { updateSize(); update(); },
 			0.,
@@ -168,45 +228,61 @@ void SendButton::paintEvent(QPaintEvent *e) {
 	}
 
 	auto changed = _stateChangeAnimation.value(1.);
-	if (changed < 1.) {
+	if (changed < 1. && !_grabbingIconOnly) {
 		auto hq = PainterHighQualityEnabler(p);
 		const auto ratio = style::DevicePixelRatio();
 
-		p.setOpacity(1. - changed);
-		const auto fromSize = _contentFrom.size() / (kWideScale * ratio);
-		const auto fromShift = QPoint(
-			(width() - fromSize.width()) / 2,
-			(height() - fromSize.height()) / 2);
-		auto fromRect = QRect(
-			(1 - kWideScale) / 2 * fromSize.width(),
-			(1 - kWideScale) / 2 * fromSize.height(),
-			kWideScale * fromSize.width(),
-			kWideScale * fromSize.height()
-		).translated(fromShift);
-		auto hiddenWidth = anim::interpolate(0, (1 - kWideScale) / 2 * fromSize.width(), changed);
-		auto hiddenHeight = anim::interpolate(0, (1 - kWideScale) / 2 * fromSize.height(), changed);
-		p.drawPixmap(
-			fromRect.marginsAdded(
-				{ hiddenWidth, hiddenHeight, hiddenWidth, hiddenHeight }),
-			_contentFrom);
+		if (_crossfadeWithSharedOrb) {
+			const auto orb = orbRect();
+			const auto mix = anim::interpolate(
+				_previousAccentMix,
+				currentAccentMix(),
+				changed);
+			paintOrbAndRipple(p, over, mix, !isDisabled() && !_state.forbidden);
 
-		p.setOpacity(changed);
-		const auto toSize = _contentTo.size() / (kWideScale * ratio);
-		const auto toShift = QPoint(
-			(width() - toSize.width()) / 2,
-			(height() - toSize.height()) / 2);
-		auto toRect = QRect(
-			(1 - kWideScale) / 2 * toSize.width(),
-			(1 - kWideScale) / 2 * toSize.height(),
-			kWideScale * toSize.width(),
-			kWideScale * toSize.height()
-		).translated(toShift);
-		auto shownWidth = anim::interpolate((1 - kWideScale) / 2 * width(), 0, changed);
-		auto shownHeight = anim::interpolate((1 - kWideScale) / 2 * toSize.height(), 0, changed);
-		p.drawPixmap(
-			toRect.marginsAdded(
-				{ shownWidth, shownHeight, shownWidth, shownHeight }),
-			_contentTo);
+			p.save();
+			QPainterPath clip;
+			clip.addEllipse(orb);
+			p.setClipPath(clip, Qt::IntersectClip);
+
+			const auto paintScaledIcon = [&](const QPixmap &pix, qreal opacity, qreal scale) {
+				if (pix.isNull() || opacity <= 0.001) {
+					return;
+				}
+				const auto logicalSize = QSizeF(pix.size()) / ratio;
+				const auto scaledW = logicalSize.width() * scale;
+				const auto scaledH = logicalSize.height() * scale;
+				const auto target = QRectF(
+					orb.center().x() - scaledW * 0.5,
+					orb.center().y() - scaledH * 0.5,
+					scaledW,
+					scaledH);
+				p.setOpacity(opacity);
+				p.drawPixmap(target, pix, QRectF(pix.rect()));
+			};
+			paintScaledIcon(_contentFrom, 1. - changed, 1. - 0.35 * changed);
+			paintScaledIcon(_contentTo, changed, 0.65 + 0.35 * changed);
+			p.restore();
+			return;
+		}
+
+		const auto paintSmooth = [&](const QPixmap &pix, qreal opacity, qreal scale) {
+			if (pix.isNull() || opacity <= 0.001) {
+				return;
+			}
+			const auto logicalSize = QSizeF(pix.size()) / ratio;
+			const auto scaledW = logicalSize.width() * scale;
+			const auto scaledH = logicalSize.height() * scale;
+			const auto target = QRectF(
+				(width() - scaledW) * 0.5,
+				(height() - scaledH) * 0.5,
+				scaledW,
+				scaledH);
+			p.setOpacity(opacity);
+			p.drawPixmap(target, pix, QRectF(pix.rect()));
+		};
+		paintSmooth(_contentFrom, 1. - changed, 1. - 0.2 * changed);
+		paintSmooth(_contentTo, changed, 0.8 + 0.2 * changed);
 		return;
 	}
 	switch (_state.type) {
@@ -228,33 +304,95 @@ void SendButton::paintEvent(QPaintEvent *e) {
 	}
 }
 
-void SendButton::paintRecord(QPainter &p, bool over) {
-	const auto side = std::min({ width() - 4, height() - 4, 34 });
-	const auto orb = QRectF(
+QRectF SendButton::orbRect() const {
+	if (_st.sendIconFillPadding > 0) {
+		return QRectF(sendEllipseRect());
+	}
+	const auto side = qreal(std::min({ width() - 4, height() - 4, 36 }));
+	return QRectF(
 		(width() - side) * 0.5,
 		(height() - side) * 0.5,
 		side,
 		side);
-	if (side >= 28 && !_state.forbidden) {
+}
+
+bool SendButton::usesCircularOrb() const {
+	if (_state.type == Type::Slowmode || _state.type == Type::EditPrice) {
+		return false;
+	}
+	if (_state.type == Type::Send && !_starsToSendText.isEmpty()) {
+		return false;
+	}
+	return true;
+}
+
+qreal SendButton::currentAccentMix() const {
+	if (isDisabled() || _state.forbidden) {
+		return 0.;
+	}
+	switch (_state.type) {
+	case Type::Send:
+		return _starsToSendText.isEmpty() ? 1. : 0.;
+	case Type::Save:
+	case Type::Schedule:
+	case Type::Stop:
+		return 1.;
+	case Type::Record:
+	case Type::Round:
+	case Type::Cancel:
+	case Type::Slowmode:
+	case Type::EditPrice:
+		return 0.;
+	}
+	return 0.;
+}
+
+void SendButton::paintOrbAndRipple(
+		QPainter &p,
+		bool over,
+		qreal accentMix,
+		bool allowRipple) {
+	if (_grabbingIconOnly) {
+		return;
+	}
+	const auto orb = orbRect();
+	if (orb.width() >= 24. && !_state.forbidden) {
 		Xenongram::Theme::PaintLiquidGlassOrb(
 			p,
 			orb,
 			this,
+			accentMix > 0.5,
+			over ? 1.0 : (accentMix > 0.5 ? 0.0 : 0.22),
 			false,
-			over ? 1.0 : 0.2,
-			false);
+			nullptr,
+			nullptr,
+			accentMix);
 	}
-	if (!isDisabled() && !_state.forbidden) {
+	if (allowRipple && !isDisabled() && !_state.forbidden) {
 		p.save();
 		auto clip = QPainterPath();
 		clip.addEllipse(orb);
 		p.setClipPath(clip, Qt::IntersectClip);
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y());
+		if (accentMix > 0.5) {
+			auto color = Xenongram::Theme::CurrentAccentPalette().contrastFg;
+			color.setAlpha(42);
+			paintRipple(
+				p,
+				int(std::round(orb.left())),
+				int(std::round(orb.top())),
+				&color);
+		} else {
+			paintRipple(
+				p,
+				int(std::round(orb.left())),
+				int(std::round(orb.top())));
+		}
 		p.restore();
 	}
+}
+
+void SendButton::paintRecord(QPainter &p, bool over) {
+	paintOrbAndRipple(p, over, 0.);
 	if (_state.forbidden) {
 		p.setOpacity(kForbiddenOpacity);
 	}
@@ -265,32 +403,7 @@ void SendButton::paintRecord(QPainter &p, bool over) {
 }
 
 void SendButton::paintRound(QPainter &p, bool over) {
-	const auto side = std::min({ width() - 4, height() - 4, 34 });
-	const auto orb = QRectF(
-		(width() - side) * 0.5,
-		(height() - side) * 0.5,
-		side,
-		side);
-	if (side >= 28 && !_state.forbidden) {
-		Xenongram::Theme::PaintLiquidGlassOrb(
-			p,
-			orb,
-			this,
-			false,
-			over ? 1.0 : 0.2,
-			false);
-	}
-	if (!isDisabled() && !_state.forbidden) {
-		p.save();
-		auto clip = QPainterPath();
-		clip.addEllipse(orb);
-		p.setClipPath(clip, Qt::IntersectClip);
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y());
-		p.restore();
-	}
+	paintOrbAndRipple(p, over, 0.);
 	if (_state.forbidden) {
 		p.setOpacity(kForbiddenOpacity);
 	}
@@ -310,146 +423,51 @@ void SendButton::paintLottieIcon(QPainter &p, int index, bool over) {
 	const auto color = (isDisabled() || !over)
 		? st::historyRecordVoiceFg->c
 		: st::historyRecordVoiceFgOver->c;
-	icon->paintInCenter(p, rect(), color);
+	icon->paintInCenter(p, orbRect().toRect(), color);
 }
 
 void SendButton::paintSave(QPainter &p, bool over) {
-	const auto side = std::min({ width() - 4, height() - 4, 34 });
-	const auto orb = QRectF(
-		(width() - side) * 0.5,
-		(height() - side) * 0.5,
-		side,
-		side);
-	if (side >= 28 && !isDisabled()) {
-		Xenongram::Theme::PaintLiquidGlassOrb(
-			p,
-			orb,
-			this,
-			true,
-			over ? 1.0 : 0.0,
-			false);
-	}
-	if (!isDisabled()) {
-		auto color = _st.sendIconFg->c;
-		color.setAlpha(25);
-		p.save();
-		auto clip = QPainterPath();
-		clip.addEllipse(orb);
-		p.setClipPath(clip, Qt::IntersectClip);
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y(),
-			&color);
-		p.restore();
-	}
-	const auto &saveIcon = over
-		? st::historyEditSaveIconOver
-		: st::historyEditSaveIcon;
-	if (!isDisabled()) {
-		saveIcon.paintInCenter(p, rect(), QColor(255, 255, 255));
-	} else {
-		saveIcon.paintInCenter(p, rect());
-	}
+	const auto orb = orbRect();
+	paintOrbAndRipple(p, over, isDisabled() ? 0. : 1.);
+	const auto fg = isDisabled()
+		? st::historyRecordVoiceFg->c
+		: Xenongram::Theme::CurrentAccentPalette().contrastFg;
+	PaintVectorCheckmark(p, orb, fg);
 }
 
 void SendButton::paintCancel(QPainter &p, bool over) {
-	paintRipple(
-		p,
-		(width() - _st.inner.rippleAreaSize) / 2,
-		_st.inner.rippleAreaPosition.y());
+	const auto orb = orbRect();
+	paintOrbAndRipple(p, over, 0.);
 
 	const auto &cancelIcon = over
 		? st::historyReplyCancelIconOver
 		: st::historyReplyCancelIcon;
-	cancelIcon.paintInCenter(p, rect());
+	cancelIcon.paintInCenter(p, orb.toRect());
 }
 
 void SendButton::paintSend(QPainter &p, bool over) {
-	const auto &sendIcon = over ? _st.inner.iconOver : _st.inner.icon;
-	const auto side = std::min({ width() - 4, height() - 4, 34 });
-	const auto defaultOrb = QRectF(
-		(width() - side) * 0.5,
-		(height() - side) * 0.5,
-		side,
-		side);
-	if (const auto padding = _st.sendIconFillPadding; padding > 0) {
-		const auto ellipse = sendEllipseRect();
-		Xenongram::Theme::PaintLiquidGlassOrb(
-			p,
-			QRectF(ellipse),
-			this,
-			true,
-			over ? 1.0 : 0.0,
-			false);
-		if (!isDisabled()) {
-			auto color = _st.sendIconFg->c;
-			color.setAlpha(25);
-			p.save();
-			auto clip = QPainterPath();
-			clip.addEllipse(QRectF(ellipse));
-			p.setClipPath(clip, Qt::IntersectClip);
-			paintRipple(p, ellipse.topLeft(), &color);
-			p.restore();
-		}
-	} else {
-		if (!isDisabled() && side >= 28) {
-			Xenongram::Theme::PaintLiquidGlassOrb(
-				p,
-				defaultOrb,
-				this,
-				true,
-				over ? 1.0 : 0.0,
-				false);
-		}
-		if (!isDisabled()) {
-			auto color = _st.sendIconFg->c;
-			color.setAlpha(25);
-			p.save();
-			auto clip = QPainterPath();
-			clip.addEllipse(defaultOrb);
-			p.setClipPath(clip, Qt::IntersectClip);
-			paintRipple(
-				p,
-				(width() - _st.inner.rippleAreaSize) / 2,
-				_st.inner.rippleAreaPosition.y(),
-				&color);
-			p.restore();
-		}
-	}
-	const auto iconPos = (_st.sendIconPosition.x() < 0 || _st.sendIconPosition.y() < 0)
-		? QPoint(
-			(width() - sendIcon.width()) / 2 + 1,
-			(height() - sendIcon.height()) / 2)
-		: _st.sendIconPosition;
-	if (isDisabled()) {
-		const auto color = st::historyRecordVoiceFg->c;
-		sendIcon.paint(p, iconPos, width(), color);
-	} else {
-		sendIcon.paint(
-			p,
-			iconPos,
-			width(),
-			QColor(255, 255, 255));
-	}
+	const auto orb = orbRect();
+	paintOrbAndRipple(p, over, isDisabled() ? 0. : 1.);
+	const auto fg = isDisabled()
+		? st::historyRecordVoiceFg->c
+		: Xenongram::Theme::CurrentAccentPalette().contrastFg;
+	PaintVectorSendPlane(p, orb, fg);
 }
 
 void SendButton::paintStop(QPainter &p, bool over) {
-	if (!isDisabled()) {
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y());
-	}
+	const auto orb = orbRect();
+	paintOrbAndRipple(p, over, isDisabled() ? 0. : 1.);
 	auto hq = PainterHighQualityEnabler(p);
 	const auto size = _st.stopSize;
-	const auto inner = QRect(
-		QPoint(
-			(width() - size.width()) / 2,
-			(height() - size.height()) / 2),
-		size);
+	const auto inner = QRectF(
+		orb.center().x() - size.width() * 0.5,
+		orb.center().y() - size.height() * 0.5,
+		size.width(),
+		size.height());
 	p.setPen(Qt::NoPen);
-	p.setBrush(over ? st::historySendIconFgOver : st::historySendIconFg);
+	p.setBrush(isDisabled()
+		? st::historyRecordVoiceFg->c
+		: Xenongram::Theme::CurrentAccentPalette().contrastFg);
 	p.drawRoundedRect(inner, _st.stopRadius, _st.stopRadius);
 }
 
@@ -480,22 +498,12 @@ void SendButton::paintStarsToSend(QPainter &p, bool over) {
 }
 
 void SendButton::paintSchedule(QPainter &p, bool over) {
-	const auto ellipse = scheduleEllipseRect();
-	{
-		auto hq = PainterHighQualityEnabler(p);
-		p.setPen(Qt::NoPen);
-		p.setBrush(over ? st::historySendIconFgOver : st::historySendIconFg);
-		p.drawEllipse(ellipse);
-	}
-	if (!isDisabled()) {
-		auto color = st::historyComposeAreaBg->c;
-		color.setAlpha(25);
-		paintRipple(p, ellipse.topLeft(), &color);
-	}
-	st::historyScheduleIcon.paint(
-		p,
-		st::historyScheduleIconPosition,
-		width());
+	const auto orb = orbRect();
+	paintOrbAndRipple(p, over, isDisabled() ? 0. : 1.);
+	const auto fg = isDisabled()
+		? st::historyRecordVoiceFg->c
+		: Xenongram::Theme::CurrentAccentPalette().contrastFg;
+	st::historyScheduleIcon.paintInCenter(p, orb.toRect(), fg);
 }
 
 void SendButton::paintSlowmode(QPainter &p) {
@@ -599,40 +607,26 @@ void SendButton::updateSize() {
 		_st.inner.height);
 }
 
-QPixmap SendButton::grabContent() {
-	auto result = QImage(
-		kWideScale * size() * style::DevicePixelRatio(),
-		QImage::Format_ARGB32_Premultiplied);
-	result.setDevicePixelRatio(style::DevicePixelRatio());
-	result.fill(Qt::transparent);
-	{
-		auto p = QPainter(&result);
-		p.drawPixmap(
-			(kWideScale - 1) / 2 * width(),
-			(kWideScale - 1) / 2 * height(),
-			GrabWidget(this));
-	}
-	return PixmapFromImage(std::move(result));
+QPixmap SendButton::grabContent(bool iconOnly) {
+	const auto prevGrab = _grabbingIconOnly;
+	_grabbingIconOnly = iconOnly;
+	auto result = GrabWidget(this);
+	_grabbingIconOnly = prevGrab;
+	return result;
 }
 
 QImage SendButton::prepareRippleMask() const {
 	switch (_lastRippleShape) {
-	case RippleShape::InnerEllipse: {
-		const auto size = _st.inner.rippleAreaSize;
-		return RippleAnimation::EllipseMask(QSize(size, size));
-	}
-	case RippleShape::SendEllipse: {
-		const auto r = sendEllipseRect();
+	case RippleShape::InnerEllipse:
+	case RippleShape::SendEllipse:
+	case RippleShape::ScheduleEllipse: {
+		const auto r = orbRect().toRect();
 		return RippleAnimation::EllipseMask(r.size());
 	}
 	case RippleShape::StarsRoundRect: {
 		const auto r = starsGeometry().rounded;
 		const auto radius = r.height() / 2;
 		return RippleAnimation::RoundRectMask(r.size(), radius);
-	}
-	case RippleShape::ScheduleEllipse: {
-		const auto r = scheduleEllipseRect();
-		return RippleAnimation::EllipseMask(r.size());
 	}
 	}
 	Unexpected("RippleShape in SendButton::prepareRippleMask.");
@@ -641,17 +635,12 @@ QImage SendButton::prepareRippleMask() const {
 QPoint SendButton::prepareRippleStartPosition() const {
 	const auto real = mapFromGlobal(QCursor::pos());
 	switch (_lastRippleShape) {
-	case RippleShape::InnerEllipse: {
-		const auto size = _st.inner.rippleAreaSize;
-		const auto y = (height() - size) / 2;
-		return real - QPoint((width() - size) / 2, y);
-	}
+	case RippleShape::InnerEllipse:
 	case RippleShape::SendEllipse:
-		return real - sendEllipseRect().topLeft();
+	case RippleShape::ScheduleEllipse:
+		return real - orbRect().toRect().topLeft();
 	case RippleShape::StarsRoundRect:
 		return real - starsGeometry().rounded.topLeft();
-	case RippleShape::ScheduleEllipse:
-		return real - scheduleEllipseRect().topLeft();
 	}
 	Unexpected("RippleShape in SendButton::prepareRippleStartPosition.");
 }
@@ -669,12 +658,7 @@ void SendButton::initVoiceRoundIcon(int index) {
 }
 
 void SendButton::paintVoiceRoundIcon(QPainter &p, bool over) {
-	if (!isDisabled() && !_state.forbidden) {
-		paintRipple(
-			p,
-			(width() - _st.inner.rippleAreaSize) / 2,
-			_st.inner.rippleAreaPosition.y());
-	}
+	paintOrbAndRipple(p, over, 0.);
 
 	if (_state.forbidden) {
 		p.setOpacity(kForbiddenOpacity);
@@ -684,7 +668,7 @@ void SendButton::paintVoiceRoundIcon(QPainter &p, bool over) {
 		: st::historyRecordVoiceFgOver->c;
 	const auto toVideo = (_state.type == Type::Round);
 	const auto index = toVideo ? kVoiceToRoundIndex : kRoundToVoiceIndex;
-	_voiceRoundIcons[index]->paintInCenter(p, rect(), color);
+	_voiceRoundIcons[index]->paintInCenter(p, orbRect().toRect(), color);
 	if (_state.forbidden) {
 		p.setOpacity(1.);
 	}

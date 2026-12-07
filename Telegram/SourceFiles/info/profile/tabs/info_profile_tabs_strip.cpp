@@ -486,7 +486,7 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 	pillStyle.floatingShadow = true;
 	pillStyle.drawCaustic = true;
 	pillStyle.drawCrimsonEdge = true;
-	pillStyle.baseAlpha = 156;
+	pillStyle.baseAlpha = 120;
 	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
 		QRectF(island),

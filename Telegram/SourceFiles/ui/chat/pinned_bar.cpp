@@ -51,7 +51,7 @@ PinnedBar::PinnedBar(
 			}
 			Xenongram::Theme::LiquidGlassStyle st;
 			st.radius = 15.;
-			st.baseAlpha = 148;
+			st.baseAlpha = 114;
 			st.floatingShadow = true;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
@@ -61,7 +61,7 @@ PinnedBar::PinnedBar(
 				srcInner,
 				srcViewport);
 			p.setPen(Qt::NoPen);
-			p.setBrush(Xenongram::Theme::kGlassCrimsonBright);
+			p.setBrush(Xenongram::Theme::CurrentAccentPalette().bright);
 			p.drawRoundedRect(
 				QRectF(
 					capsule.left() + 8.,

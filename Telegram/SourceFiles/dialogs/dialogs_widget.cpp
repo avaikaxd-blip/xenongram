@@ -329,7 +329,7 @@ Widget::Widget(
 			if (pillRect.width() >= 24. && pillRect.height() >= 18.) {
 				Xenongram::Theme::LiquidGlassStyle glassStyle;
 				glassStyle.radius = std::min(18., pillRect.height() * 0.5);
-				glassStyle.baseAlpha = 148;
+				glassStyle.baseAlpha = 112;
 				glassStyle.floatingShadow = true;
 				glassStyle.drawCrimsonEdge = true;
 				Xenongram::Theme::PaintLiquidGlassSurface(
@@ -349,7 +349,7 @@ Widget::Widget(
 			if (barRect.width() >= 24. && barRect.height() >= 18.) {
 				Xenongram::Theme::LiquidGlassStyle glassStyle;
 				glassStyle.radius = std::min(18., barRect.height() * 0.5);
-				glassStyle.baseAlpha = 152;
+				glassStyle.baseAlpha = 116;
 				glassStyle.floatingShadow = true;
 				Xenongram::Theme::PaintLiquidGlassSurface(
 					p,
@@ -2125,9 +2125,9 @@ void Widget::toggleFiltersMenu(bool enabled) {
 
 			Xenongram::Theme::LiquidGlassStyle trayStyle;
 			trayStyle.radius = std::min(16., (raw->height() - 4.) * 0.5);
-			trayStyle.baseAlpha = 148;
+			trayStyle.baseAlpha = 114;
 			trayStyle.floatingShadow = true;
-			trayStyle.drawCaustic = false;
+			trayStyle.drawCaustic = true;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
 				QRectF(raw->rect()).adjusted(8., 2., -8., -2.),

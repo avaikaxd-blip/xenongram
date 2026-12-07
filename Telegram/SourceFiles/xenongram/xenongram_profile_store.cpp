@@ -24,6 +24,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
+#include <QtCore/QRecursiveMutex>
 
 #include <atomic>
 #include <map>
@@ -45,8 +46,8 @@ struct PeerOverrideKey {
 	}
 };
 
-QMutex &ProfileMutex() {
-	static QMutex mutex;
+QRecursiveMutex &ProfileMutex() {
+	static QRecursiveMutex mutex;
 	return mutex;
 }
 
@@ -56,6 +57,7 @@ std::map<PeerOverrideKey, LocalProfileOverride> &ProfileMap() {
 }
 
 thread_local int gApplyingDepth = 0;
+thread_local int gCapturingSnapshotDepth = 0;
 
 struct ApplyingGuard final {
 	ApplyingGuard() {
@@ -64,6 +66,30 @@ struct ApplyingGuard final {
 	~ApplyingGuard() {
 		--gApplyingDepth;
 	}
+};
+
+struct SnapshotCaptureGuard final {
+	SnapshotCaptureGuard() {
+		++gCapturingSnapshotDepth;
+	}
+	~SnapshotCaptureGuard() {
+		--gCapturingSnapshotDepth;
+	}
+};
+
+enum ChangeKind : uint32 {
+	ChangeNone = 0,
+	ChangeState = 1u << 0,
+	ChangeBadges = 1u << 1,
+	ChangeName = 1u << 2,
+	ChangeAbout = 1u << 3,
+	ChangePhone = 1u << 4,
+	ChangeUsernames = 1u << 5,
+	ChangeChannel = 1u << 6,
+	ChangeEmojiStatus = 1u << 7,
+	ChangeAvatar = 1u << 8,
+	ChangeGifts = 1u << 9,
+	ChangeAll = 0xFFFFFFFFu,
 };
 
 std::map<PeerOverrideKey, mtpRequestId> &ChannelResolveRequests() {
@@ -102,13 +128,10 @@ std::atomic<uint64> gSyntheticCollectibleId{ 90000000000000ULL };
 	return list;
 }
 
-void EnsureSnapshotCapturedLocked(
-		LocalProfileOverride &entry,
+[[nodiscard]] OriginalProfileSnapshot CaptureUserSnapshotUnlocked(
 		not_null<UserData*> user) {
-	if (entry.original.captured) {
-		return;
-	}
-	auto &orig = entry.original;
+	const SnapshotCaptureGuard snapGuard;
+	OriginalProfileSnapshot orig;
 	orig.captured = true;
 	orig.firstName = user->firstName;
 	orig.lastName = user->lastName;
@@ -121,6 +144,16 @@ void EnsureSnapshotCapturedLocked(
 	orig.emojiStatusId = user->emojiStatusId();
 	orig.personalChannelId = user->personalChannelId();
 	orig.personalChannelMessageId = user->personalChannelMessageId();
+	return orig;
+}
+
+void EnsureSnapshotCapturedLocked(
+		LocalProfileOverride &entry,
+		not_null<UserData*> user) {
+	if (entry.original.captured) {
+		return;
+	}
+	entry.original = CaptureUserSnapshotUnlocked(user);
 }
 
 [[nodiscard]] QString NormalizeHandle(QString raw) {
@@ -184,7 +217,8 @@ void EnsureSnapshotCapturedLocked(
 
 void ApplyEffectiveState(
 		not_null<UserData*> user,
-		const LocalProfileOverride &entry) {
+		const LocalProfileOverride &entry,
+		uint32 changes = ChangeAll) {
 	const ApplyingGuard guard;
 	const auto &orig = entry.original;
 	const auto isDeleted = entry.deleted.value_or(
@@ -230,99 +264,120 @@ void ApplyEffectiveState(
 		applyFlag(entry.scam, UserDataFlag::Scam);
 		applyFlag(entry.fake, UserDataFlag::Fake);
 	}
-	user->setFlags((user->flags() & UserDataFlag::Self)
-		| (targetFlags & ~UserDataFlag::Self));
+	const auto desiredFlags = (user->flags() & UserDataFlag::Self)
+		| (targetFlags & ~UserDataFlag::Self);
+	if (user->flags() != desiredFlags) {
+		user->setFlags(desiredFlags);
+	}
 
-	// 2. Visible Name.
-	const auto effectiveFirst = isInaccessible
-		? tr::lng_deleted(tr::now)
-		: entry.firstName.value_or(orig.firstName);
-	const auto effectiveLast = isInaccessible
-		? QString()
-		: entry.lastName.value_or(orig.lastName);
+	// 2. Effective Usernames (only touch when state/usernames/name changed).
+	if (changes & (ChangeState | ChangeUsernames | ChangeName)) {
+		auto effectiveUsernames = Data::Usernames();
+		if (!isInaccessible && entry.nftUsernames.has_value()) {
+			for (const auto &h : *entry.nftUsernames) {
+				const auto clean = NormalizeHandle(h);
+				if (!clean.isEmpty()) {
+					effectiveUsernames.push_back({
+						.username = clean,
+						.active = true,
+						.editable = false,
+					});
+				}
+			}
+		} else if (!isInaccessible) {
+			effectiveUsernames = orig.usernames;
+		}
+		user->setUsernames(effectiveUsernames);
 
-	// 3. Effective Usernames.
-	auto effectiveUsernames = Data::Usernames();
-	if (!isInaccessible && entry.nftUsernames.has_value()) {
-		for (const auto &h : *entry.nftUsernames) {
-			const auto clean = NormalizeHandle(h);
-			if (!clean.isEmpty()) {
-				effectiveUsernames.push_back({
-					.username = clean,
-					.active = true,
-					.editable = false,
-				});
+		QString editableUsername;
+		for (const auto &u : effectiveUsernames) {
+			if (u.editable) {
+				editableUsername = u.username;
+				break;
 			}
 		}
-	} else if (!isInaccessible) {
-		effectiveUsernames = orig.usernames;
-	}
-	user->setUsernames(effectiveUsernames);
 
-	QString editableUsername;
-	for (const auto &u : effectiveUsernames) {
-		if (u.editable) {
-			editableUsername = u.username;
-			break;
-		}
+		// 3. Visible Name.
+		const auto effectiveFirst = isInaccessible
+			? tr::lng_deleted(tr::now)
+			: entry.firstName.value_or(orig.firstName);
+		const auto effectiveLast = isInaccessible
+			? QString()
+			: entry.lastName.value_or(orig.lastName);
+		const auto clearNameOrPhone = isInaccessible
+			|| entry.firstName.has_value()
+			|| entry.lastName.has_value()
+			|| entry.anonymousPhone.has_value();
+		user->setName(
+			effectiveFirst,
+			effectiveLast,
+			clearNameOrPhone ? QString() : orig.nameOrPhone,
+			editableUsername);
 	}
-	const auto clearNameOrPhone = isInaccessible
-		|| entry.firstName.has_value()
-		|| entry.lastName.has_value()
-		|| entry.anonymousPhone.has_value();
-	user->setName(
-		effectiveFirst,
-		effectiveLast,
-		clearNameOrPhone ? QString() : orig.nameOrPhone,
-		editableUsername);
 
 	// 4. Phone number.
-	const auto effectivePhone = isInaccessible
-		? QString()
-		: (entry.anonymousPhone.has_value()
-			? *entry.anonymousPhone
-			: orig.phone);
-	user->setPhone(effectivePhone);
+	if (changes & (ChangeState | ChangePhone)) {
+		const auto effectivePhone = isInaccessible
+			? QString()
+			: (entry.anonymousPhone.has_value()
+				? *entry.anonymousPhone
+				: orig.phone);
+		user->setPhone(effectivePhone);
+		if (!isInaccessible && entry.anonymousPhone.has_value()) {
+			user->setNameOrPhone(QString());
+		}
+	}
 
 	// 5. Bio / About.
-	const auto effectiveAbout = isInaccessible
-		? QString()
-		: (entry.about.has_value()
-			? *entry.about
-			: orig.about);
-	user->setAbout(effectiveAbout);
+	if (changes & (ChangeState | ChangeAbout)) {
+		const auto effectiveAbout = isInaccessible
+			? QString()
+			: (entry.about.has_value()
+				? *entry.about
+				: orig.about);
+		user->setAbout(effectiveAbout);
+	}
 
 	// 6. Personal channel.
-	const auto channelId = isInaccessible
-		? ChannelId(0)
-		: (entry.personalChannelId.has_value()
-			? *entry.personalChannelId
-			: orig.personalChannelId);
-	const auto channelMsgId = isInaccessible
-		? MsgId(0)
-		: (entry.personalChannelId.has_value()
-			? entry.personalChannelMessageId
-			: orig.personalChannelMessageId);
-	user->setPersonalChannel(channelId, channelMsgId);
+	if (changes & (ChangeState | ChangeChannel)) {
+		const auto channelId = isInaccessible
+			? ChannelId(0)
+			: (entry.personalChannelId.has_value()
+				? *entry.personalChannelId
+				: orig.personalChannelId);
+		const auto channelMsgId = isInaccessible
+			? MsgId(0)
+			: (entry.personalChannelId.has_value()
+				? entry.personalChannelMessageId
+				: orig.personalChannelMessageId);
+		user->setPersonalChannel(channelId, channelMsgId);
+	}
 
 	// 7. Emoji Status.
-	const auto effectiveStatus = isInaccessible
-		? EmojiStatusId()
-		: (entry.emojiStatusId.has_value()
-			? *entry.emojiStatusId
-			: orig.emojiStatusId);
-	user->setEmojiStatus(effectiveStatus, 0);
+	if (changes & (ChangeState | ChangeEmojiStatus | ChangeGifts)) {
+		const auto effectiveStatus = isInaccessible
+			? EmojiStatusId()
+			: (entry.emojiStatusId.has_value()
+				? *entry.emojiStatusId
+				: orig.emojiStatusId);
+		user->setEmojiStatus(effectiveStatus, 0);
+	}
 
-	// 8. Notify observers & refresh freeze/gifts/avatar caches.
-	user->invalidateEmptyUserpic();
-	user->session().recentSharedGifts().clearLastRequestTime(user);
-	if (user->isSelf()) {
+	// 8. Targeted notifications without 23-flag storms.
+	if (changes & (ChangeState | ChangeAvatar | ChangeName)) {
+		user->invalidateEmptyUserpic();
+	}
+	if (changes & (ChangeState | ChangeGifts)) {
+		user->session().recentSharedGifts().clearLastRequestTime(user);
+	}
+	if (user->isSelf() && (changes & ChangeState)) {
 		user->session().refreshXenonFreezeState();
 	}
+
 	using UpdateFlag = Data::PeerUpdate::Flag;
-	user->session().changes().peerUpdated(
-		user,
-		UpdateFlag::Name
+	auto notifyFlags = UpdateFlag::None | UpdateFlag::None;
+	if (changes & ChangeState) {
+		notifyFlags |= UpdateFlag::Name
 			| UpdateFlag::Photo
 			| UpdateFlag::About
 			| UpdateFlag::Username
@@ -332,38 +387,81 @@ void ApplyEffectiveState(
 			| UpdateFlag::EmojiStatus
 			| UpdateFlag::PersonalChannel
 			| UpdateFlag::PeerGifts
-			| UpdateFlag::Rights
 			| UpdateFlag::Color
 			| UpdateFlag::ColorProfile
 			| UpdateFlag::BackgroundEmoji
-			| UpdateFlag::VerifyInfo
-			| UpdateFlag::Birthday
-			| UpdateFlag::StarsRating
-			| UpdateFlag::StoriesState
 			| UpdateFlag::CanShareContact
 			| UpdateFlag::HasCalls
 			| UpdateFlag::IsContact
-			| UpdateFlag::ContactNote
-			| UpdateFlag::FullInfo);
+			| UpdateFlag::FullInfo;
+	}
+	if (changes & ChangeBadges) {
+		notifyFlags |= UpdateFlag::Name | UpdateFlag::FullInfo;
+	}
+	if (changes & ChangeName) {
+		notifyFlags |= UpdateFlag::Name;
+	}
+	if (changes & ChangeAbout) {
+		notifyFlags |= UpdateFlag::About;
+	}
+	if (changes & ChangePhone) {
+		notifyFlags |= UpdateFlag::PhoneNumber | UpdateFlag::CanShareContact;
+	}
+	if (changes & ChangeUsernames) {
+		notifyFlags |= UpdateFlag::Username | UpdateFlag::Usernames;
+	}
+	if (changes & ChangeChannel) {
+		notifyFlags |= UpdateFlag::PersonalChannel;
+	}
+	if (changes & ChangeEmojiStatus) {
+		notifyFlags |= UpdateFlag::EmojiStatus;
+	}
+	if (changes & ChangeAvatar) {
+		notifyFlags |= UpdateFlag::Photo;
+	}
+	if (changes & ChangeGifts) {
+		notifyFlags |= UpdateFlag::PeerGifts | UpdateFlag::EmojiStatus;
+	}
+	if (notifyFlags) {
+		user->session().changes().peerUpdated(user, notifyFlags);
+	}
 }
 
 template <typename Mutator>
 void UpdateOverrideAndApply(
 		not_null<UserData*> user,
+		uint32 changes,
 		Mutator &&mutator) {
+	// Capture baseline snapshot OUTSIDE ProfileMutex() when no snapshot exists yet.
+	bool needSnapshot = false;
+	{
+		QMutexLocker lock(&ProfileMutex());
+		const PeerOverrideKey key{ &user->session(), user->id };
+		const auto it = ProfileMap().find(key);
+		needSnapshot = (it == ProfileMap().end()) || !it->second.original.captured;
+	}
+	std::optional<OriginalProfileSnapshot> captured;
+	if (needSnapshot) {
+		captured = CaptureUserSnapshotUnlocked(user);
+	}
+
 	auto copy = LocalProfileOverride();
 	{
 		QMutexLocker lock(&ProfileMutex());
 		const PeerOverrideKey key{ &user->session(), user->id };
 		auto &entry = ProfileMap()[key];
-		EnsureSnapshotCapturedLocked(entry, user);
+		if (!entry.original.captured) {
+			entry.original = captured.has_value()
+				? std::move(*captured)
+				: CaptureUserSnapshotUnlocked(user);
+		}
 		mutator(entry);
 		copy = entry;
 		if (!entry.hasAnyOverride()) {
 			ProfileMap().erase(key);
 		}
 	}
-	ApplyEffectiveState(user, copy);
+	ApplyEffectiveState(user, copy, changes);
 }
 
 [[nodiscard]] MsgId LatestChannelPostId(not_null<ChannelData*> channel) {
@@ -412,6 +510,9 @@ std::optional<LocalProfileOverride> GetProfileOverride(
 }
 
 bool IsPeerLocallyFrozen(not_null<const PeerData*> peer) {
+	if (gCapturingSnapshotDepth > 0) {
+		return false;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	return (it != ProfileMap().end()) && it->second.frozen.value_or(false);
@@ -422,6 +523,9 @@ bool IsSelfLocallyFrozen(not_null<const Main::Session*> session) {
 }
 
 bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
+	if (gCapturingSnapshotDepth > 0) {
+		return false;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	return (it != ProfileMap().end()) && it->second.deleted.value_or(false);
@@ -440,6 +544,9 @@ bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
 }
 
 bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer) {
+	if (gCapturingSnapshotDepth > 0) {
+		return false;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	if (it == ProfileMap().end()) {
@@ -484,7 +591,7 @@ int CustomGiftsCount(not_null<const PeerData*> peer) {
 }
 
 void SetFrozenOverride(not_null<UserData*> user, std::optional<bool> frozen) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeState, [&](LocalProfileOverride &entry) {
 		entry.frozen = frozen;
 	});
 }
@@ -492,7 +599,7 @@ void SetFrozenOverride(not_null<UserData*> user, std::optional<bool> frozen) {
 void SetSelfKeepIdentityOverride(
 		not_null<UserData*> user,
 		std::optional<bool> keepIdentity) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeState, [&](LocalProfileOverride &entry) {
 		entry.selfKeepIdentity = keepIdentity;
 	});
 }
@@ -500,7 +607,17 @@ void SetSelfKeepIdentityOverride(
 void SetDeletedOverride(
 		not_null<UserData*> user,
 		std::optional<bool> deleted) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeState, [&](LocalProfileOverride &entry) {
+		entry.deleted = deleted;
+	});
+}
+
+void SetAccountStateOverride(
+		not_null<UserData*> user,
+		std::optional<bool> frozen,
+		std::optional<bool> deleted) {
+	UpdateOverrideAndApply(user, ChangeState, [&](LocalProfileOverride &entry) {
+		entry.frozen = frozen;
 		entry.deleted = deleted;
 	});
 }
@@ -508,19 +625,29 @@ void SetDeletedOverride(
 void SetVerifiedOverride(
 		not_null<UserData*> user,
 		std::optional<bool> verified) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
 		entry.verified = verified;
 	});
 }
 
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
 		entry.scam = scam;
 	});
 }
 
 void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
+		entry.fake = fake;
+	});
+}
+
+void SetScamFakeOverride(
+		not_null<UserData*> user,
+		std::optional<bool> scam,
+		std::optional<bool> fake) {
+	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
+		entry.scam = scam;
 		entry.fake = fake;
 	});
 }
@@ -529,7 +656,7 @@ void SetNameOverride(
 		not_null<UserData*> user,
 		std::optional<QString> firstName,
 		std::optional<QString> lastName) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeName, [&](LocalProfileOverride &entry) {
 		entry.firstName = firstName;
 		entry.lastName = lastName;
 	});
@@ -538,7 +665,7 @@ void SetNameOverride(
 void SetAboutOverride(
 		not_null<UserData*> user,
 		std::optional<QString> about) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeAbout, [&](LocalProfileOverride &entry) {
 		entry.about = about;
 	});
 }
@@ -555,7 +682,7 @@ void SetAnonymousPhoneOverride(
 			normalized = QString();
 		}
 	}
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangePhone, [&](LocalProfileOverride &entry) {
 		entry.anonymousPhone = normalized;
 	});
 }
@@ -563,7 +690,7 @@ void SetAnonymousPhoneOverride(
 void SetNftUsernamesOverride(
 		not_null<UserData*> user,
 		std::optional<std::vector<QString>> handles) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeUsernames, [&](LocalProfileOverride &entry) {
 		entry.nftUsernames = handles;
 	});
 }
@@ -571,7 +698,7 @@ void SetNftUsernamesOverride(
 void SetPremiumOverride(
 		not_null<UserData*> user,
 		std::optional<bool> premium) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
 		entry.premium = premium;
 	});
 }
@@ -580,7 +707,7 @@ void SetPersonalChannelOverride(
 		not_null<UserData*> user,
 		std::optional<ChannelId> channelId,
 		MsgId messageId) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeChannel, [&](LocalProfileOverride &entry) {
 		entry.personalChannelId = channelId;
 		entry.personalChannelMessageId = channelId ? messageId : MsgId(0);
 	});
@@ -589,7 +716,7 @@ void SetPersonalChannelOverride(
 void SetEmojiStatusOverride(
 		not_null<UserData*> user,
 		std::optional<EmojiStatusId> statusId) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeEmojiStatus, [&](LocalProfileOverride &entry) {
 		entry.emojiStatusId = statusId;
 	});
 }
@@ -611,14 +738,14 @@ void SetCustomAvatar(not_null<UserData*> user, QImage avatar) {
 	}
 	auto shared = std::make_shared<QImage>(std::move(prepared));
 	const auto rev = gAvatarRevision.fetch_add(1, std::memory_order_relaxed);
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeAvatar, [&](LocalProfileOverride &entry) {
 		entry.customAvatar = std::move(shared);
 		entry.customAvatarRevision = rev;
 	});
 }
 
 void ClearCustomAvatar(not_null<UserData*> user) {
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeAvatar, [&](LocalProfileOverride &entry) {
 		entry.customAvatar.reset();
 		entry.customAvatarRevision = 0;
 	});
@@ -647,12 +774,15 @@ void AddCustomGift(
 
 	const auto manageId = gift.manageId;
 	const auto slug = gift.info.unique ? gift.info.unique->slug : QString();
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
-		entry.customGifts.insert(entry.customGifts.begin(), std::move(gift));
-		if (statusId.has_value()) {
-			entry.emojiStatusId = *statusId;
-		}
-	});
+	UpdateOverrideAndApply(
+		user,
+		ChangeGifts | (statusId.has_value() ? ChangeEmojiStatus : ChangeNone),
+		[&](LocalProfileOverride &entry) {
+			entry.customGifts.insert(entry.customGifts.begin(), std::move(gift));
+			if (statusId.has_value()) {
+				entry.emojiStatusId = *statusId;
+			}
+		});
 	user->session().data().notifyGiftUpdate({
 		.id = manageId,
 		.slug = slug,
@@ -663,7 +793,7 @@ void AddCustomGift(
 void RemoveCustomGift(not_null<UserData*> user, uint64 giftId) {
 	auto removedId = Data::SavedStarGiftId();
 	QString slug;
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeGifts, [&](LocalProfileOverride &entry) {
 		const auto it = ranges::find_if(
 			entry.customGifts,
 			[&](const Data::SavedStarGift &g) {
@@ -688,7 +818,7 @@ void RemoveCustomGift(not_null<UserData*> user, uint64 giftId) {
 
 void ClearAllCustomGifts(not_null<UserData*> user) {
 	auto removed = std::vector<std::pair<Data::SavedStarGiftId, QString>>();
-	UpdateOverrideAndApply(user, [&](LocalProfileOverride &entry) {
+	UpdateOverrideAndApply(user, ChangeGifts, [&](LocalProfileOverride &entry) {
 		for (const auto &g : entry.customGifts) {
 			removed.emplace_back(
 				g.manageId,
@@ -1030,6 +1160,18 @@ bool IsApplyingOverride() {
 	return gApplyingDepth > 0;
 }
 
+namespace {
+
+[[nodiscard]] bool EntryMakesPeerInaccessible(
+		not_null<const UserData*> user,
+		const LocalProfileOverride &entry) {
+	const auto hideFrozenIdentity = entry.frozen.value_or(false)
+		&& (!user->isSelf() || !entry.selfKeepIdentity.value_or(false));
+	return entry.deleted.value_or(false) || hideFrozenIdentity;
+}
+
+} // namespace
+
 bool InterceptServerName(
 		not_null<UserData*> user,
 		const QString &newFirstName,
@@ -1058,7 +1200,7 @@ bool InterceptServerName(
 	}
 	entry.original.nameOrPhone = newPhoneName;
 	entry.original.username = newUsername;
-	return entry.deleted.value_or(false)
+	return EntryMakesPeerInaccessible(user, entry)
 		|| entry.firstName.has_value()
 		|| entry.lastName.has_value();
 }
@@ -1077,7 +1219,7 @@ bool InterceptServerPhone(
 	auto &entry = it->second;
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.phone = newPhone;
-	return entry.deleted.value_or(false) || entry.anonymousPhone.has_value();
+	return EntryMakesPeerInaccessible(user, entry) || entry.anonymousPhone.has_value();
 }
 
 bool InterceptServerUsernames(
@@ -1094,7 +1236,7 @@ bool InterceptServerUsernames(
 	auto &entry = it->second;
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.usernames = newUsernames;
-	return entry.deleted.value_or(false) || entry.nftUsernames.has_value();
+	return EntryMakesPeerInaccessible(user, entry) || entry.nftUsernames.has_value();
 }
 
 UserDataFlags FilterServerFlags(
@@ -1179,7 +1321,7 @@ bool InterceptServerPersonalChannel(
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.personalChannelId = channelId;
 	entry.original.personalChannelMessageId = messageId;
-	return entry.deleted.value_or(false) || entry.personalChannelId.has_value();
+	return EntryMakesPeerInaccessible(user, entry) || entry.personalChannelId.has_value();
 }
 
 bool InterceptServerAbout(
@@ -1200,7 +1342,7 @@ bool InterceptServerAbout(
 	auto &entry = it->second;
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.about = newAbout;
-	return entry.deleted.value_or(false) || entry.about.has_value();
+	return EntryMakesPeerInaccessible(user, entry) || entry.about.has_value();
 }
 
 bool InterceptServerEmojiStatus(
@@ -1221,7 +1363,7 @@ bool InterceptServerEmojiStatus(
 	auto &entry = it->second;
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.emojiStatusId = emojiStatusId;
-	return entry.deleted.value_or(false) || entry.emojiStatusId.has_value();
+	return EntryMakesPeerInaccessible(user, entry) || entry.emojiStatusId.has_value();
 }
 
 void UnregisterSession(not_null<Main::Session*> session) {

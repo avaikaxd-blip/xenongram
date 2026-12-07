@@ -40,6 +40,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "xenongram/xenongram_quote_renderer.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_styles.h"
+#include "xenongram/xenongram_theme.h"
 #include "xenongram/xenongram_types.h"
 
 #include "styles/style_layers.h"
@@ -109,7 +110,6 @@ const auto kXenonText = QColor(0xF4, 0xF4, 0xF6);
 const auto kXenonSubText = QColor(0x94, 0x94, 0xA3);
 const auto kXenonCrimson = QColor(0xC8, 0x1E, 0x3A);
 const auto kXenonCrimsonHover = QColor(0xE1, 0x27, 0x48);
-const auto kXenonCrimsonRipple = QColor(0x9E, 0x14, 0x2C);
 const auto kXenonCheckBorder = QColor(0x52, 0x52, 0x62);
 
 [[nodiscard]] QImage RenderPeerAvatar(not_null<PeerData*> peer, int size = kAvatarRenderSize) {
@@ -607,9 +607,10 @@ struct XenonBoxStyles {
 	, ripple(kXenonRipple)
 	, textPrimary(kXenonText)
 	, textSecondary(kXenonSubText)
-	, crimson(kXenonCrimson)
-	, crimsonHover(kXenonCrimsonHover)
-	, crimsonRipple(kXenonCrimsonRipple)
+	, accentFg(Theme::CurrentAccentPalette().contrastFg)
+	, crimson(Theme::CurrentAccentPalette().primary)
+	, crimsonHover(Theme::CurrentAccentPalette().hover)
+	, crimsonRipple(Theme::CurrentAccentPalette().deep)
 	, checkUntoggled(kXenonCheckBorder)
 	, box(st::defaultBox)
 	, cancelButton(st::defaultBoxButton)
@@ -624,8 +625,8 @@ struct XenonBoxStyles {
 		cancelButton.height = 36;
 		cancelButton.textTop = 8;
 
-		sendButton.textFg = textPrimary.color();
-		sendButton.textFgOver = textPrimary.color();
+		sendButton.textFg = accentFg.color();
+		sendButton.textFgOver = accentFg.color();
 		sendButton.textBg = crimson.color();
 		sendButton.textBgOver = crimsonHover.color();
 		sendButton.ripple.color = crimsonRipple.color();
@@ -659,6 +660,7 @@ struct XenonBoxStyles {
 	style::owned_color ripple;
 	style::owned_color textPrimary;
 	style::owned_color textSecondary;
+	style::owned_color accentFg;
 	style::owned_color crimson;
 	style::owned_color crimsonHover;
 	style::owned_color crimsonRipple;
@@ -672,7 +674,16 @@ struct XenonBoxStyles {
 };
 
 [[nodiscard]] QString StudioStyleSheet() {
-	return QStringLiteral(R"(
+	const auto pal = Theme::CurrentAccentPalette();
+	const auto rgb = QStringLiteral("%1, %2, %3")
+		.arg(pal.primary.red())
+		.arg(pal.primary.green())
+		.arg(pal.primary.blue());
+	const auto hexBase = pal.primary.name(QColor::HexRgb);
+	const auto hexHover = pal.hover.name(QColor::HexRgb);
+	const auto hexBright = pal.bright.name(QColor::HexRgb);
+	const auto hexFg = pal.contrastFg.name(QColor::HexRgb);
+	auto qss = QStringLiteral(R"(
 QWidget#XenonStudioRoot {
 	background-color: #09090B;
 	color: #F4F4F6;
@@ -788,7 +799,7 @@ QPushButton#XenonAccentBtn:hover {
 QPushButton#XenonAccentBtn:checked {
 	background-color: #C81E3A;
 	border-color: #E12748;
-	color: #FFFFFF;
+	color: __ACCENT_FG__;
 }
 QPushButton#XenonIconDangerBtn {
 	background-color: transparent;
@@ -909,7 +920,7 @@ QPushButton#XenonTabBtn:hover {
 QPushButton#XenonTabBtn:checked {
 	background-color: #C81E3A;
 	border-color: #E12748;
-	color: #FFFFFF;
+	color: __ACCENT_FG__;
 }
 QComboBox#XenonCombo, QSpinBox#XenonSpin {
 	background-color: #0E0E13;
@@ -944,6 +955,12 @@ QSpinBox#XenonSpin::up-button:hover, QSpinBox#XenonSpin::down-button:hover {
 	background-color: #24242F;
 }
 )");
+	qss.replace(QStringLiteral("200, 30, 58"), rgb);
+	qss.replace(QStringLiteral("#C81E3A"), hexBase);
+	qss.replace(QStringLiteral("#E12748"), hexHover);
+	qss.replace(QStringLiteral("#FF6B84"), hexBright);
+	qss.replace(QStringLiteral("__ACCENT_FG__"), hexFg);
+	return qss;
 }
 
 void UpdateColorButtonSwatch(not_null<QPushButton*> button, const QColor &color, bool withText = false) {

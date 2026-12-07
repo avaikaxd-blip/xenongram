@@ -61,7 +61,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/color_editor.h"
+#include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/labels.h"
+#include "xenongram/xenongram_theme.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/painter.h"
@@ -2243,6 +2245,15 @@ void SetupDefaultThemes(
 		const auto type = chosen();
 		const auto scheme = ranges::find(kSchemesList, type, &Scheme::type);
 		if (scheme != end(kSchemesList)) {
+			if (checked) {
+				if (const auto sys = Window::Theme::SystemAccentColor()) {
+					Xenongram::Theme::SetAccentColor(*sys, false);
+				}
+			} else if (const auto saved = settings.themesAccentColors().get(type)) {
+				Xenongram::Theme::SetAccentColor(*saved, true);
+			} else {
+				Xenongram::Theme::SetAccentColor(scheme->accentColor, true);
+			}
 			apply(*scheme);
 		}
 	}, container->lifetime());
@@ -2333,12 +2344,206 @@ void SetupDefaultThemes(
 			colors.set(type, color);
 			changed = true;
 		}
+		Xenongram::Theme::SetAccentColor(color, true);
 		if (changed) {
 			Local::writeSettings();
 		}
 		apply(*scheme);
 	}, container->lifetime());
 
+	Ui::AddSkip(container);
+}
+
+void SetupXenongramAppearance(
+		not_null<Window::Controller*> window,
+		not_null<Ui::VerticalLayout*> container) {
+	using Type = Window::Theme::EmbeddedType;
+	using Scheme = Window::Theme::EmbeddedScheme;
+	using namespace Window::Theme;
+
+	Ui::AddDivider(container);
+	Ui::AddSkip(container, st::settingsPrivacySkip);
+	Ui::AddSubsectionTitle(
+		container,
+		rpl::single(QStringLiteral("Xenongram · Ultra Liquid Glass")));
+
+	const auto hexValue = container->lifetime().make_state<rpl::variable<QString>>(
+		Xenongram::Theme::AccentColor().name(QColor::HexRgb).toUpper());
+
+	const auto applyGlobalAccent = [=](QColor color, bool resetToDefault) {
+		if (Background()->editingTheme()) {
+			window->show(Ui::MakeInformBox(
+				tr::lng_theme_editor_cant_change_theme()));
+			return;
+		}
+		auto &settings = Core::App().settings();
+		settings.setSystemAccentColorEnabled(false);
+		auto &colors = settings.themesAccentColors();
+
+		const auto &object = Background()->themeObject();
+		auto activeType = Type::Night;
+		auto foundEmbedded = false;
+		if (!object.cloud.id) {
+			for (const auto &scheme : kSchemesList) {
+				if (object.pathAbsolute == scheme.path) {
+					activeType = scheme.type;
+					foundEmbedded = true;
+					break;
+				}
+			}
+		}
+
+		if (resetToDefault) {
+			Xenongram::Theme::ResetAccentColor(true);
+			colors.clear(Type::Night);
+			colors.clear(Type::NightGreen);
+			if (foundEmbedded && activeType != Type::Night && activeType != Type::NightGreen) {
+				colors.clear(activeType);
+			}
+			*hexValue = Xenongram::Theme::AccentColor().name(QColor::HexRgb).toUpper();
+		} else {
+			Xenongram::Theme::SetAccentColor(color, true);
+			colors.set(Type::Night, color);
+			colors.set(Type::NightGreen, color);
+			if (foundEmbedded && activeType != Type::Night && activeType != Type::NightGreen) {
+				colors.set(activeType, color);
+			}
+			*hexValue = color.name(QColor::HexRgb).toUpper();
+		}
+		Local::writeSettings();
+
+		if (foundEmbedded) {
+			const auto scheme = ranges::find(kSchemesList, activeType, &Scheme::type);
+			if (scheme != end(kSchemesList)) {
+				ApplyDefaultWithPath(scheme->path);
+				KeepApplied();
+			}
+		}
+	};
+
+	const auto colorButton = AddButtonWithLabel(
+		container,
+		rpl::single(QStringLiteral("Цвет интерфейса (любой цвет)")),
+		hexValue->value(),
+		st::settingsButton,
+		{ &st::menuIconPalette });
+	colorButton->addClickHandler([=] {
+		Ui::show(Box([=](not_null<Ui::GenericBox*> box) {
+			const auto editor = box->addRow(object_ptr<ColorEditor>(
+				box,
+				ColorEditor::Mode::HSL,
+				Xenongram::Theme::AccentColor()));
+			editor->setLightnessLimits(48, 240);
+
+			const auto save = crl::guard(container, [=] {
+				applyGlobalAccent(editor->color(), false);
+				box->closeBox();
+			});
+			editor->submitRequests(
+			) | rpl::on_next(save, editor->lifetime());
+
+			box->setFocusCallback([=] {
+				editor->setInnerFocus();
+			});
+			box->addButton(tr::lng_settings_save(), save);
+			box->addButton(tr::lng_cancel(), [=] { box->closeBox(); });
+			box->setTitle(rpl::single(QStringLiteral("Цвет интерфейса")));
+			box->setWidth(editor->width());
+		}));
+	});
+
+	Background()->updates(
+	) | rpl::filter([](const BackgroundUpdate &update) {
+		return (update.type == BackgroundUpdate::Type::ApplyingTheme);
+	}) | rpl::on_next([=] {
+		*hexValue = Xenongram::Theme::AccentColor().name(QColor::HexRgb).toUpper();
+	}, container->lifetime());
+
+	const auto labelMargins = style::margins(
+		st::settingsButtonNoIcon.padding.left(),
+		st::defaultVerticalListSkip,
+		st::settingsButtonNoIcon.padding.right(),
+		0);
+
+	// Glass transparency slider (15% .. 85%).
+	container->add(
+		object_ptr<Ui::FlatLabel>(
+			container,
+			QStringLiteral("Прозрачность стекла"),
+			st::defaultFlatLabel),
+		labelMargins);
+	auto transRow = MakeSliderWithLabel(
+		container,
+		st::settingsScale,
+		st::settingsScaleLabel,
+		st::normalFont->spacew * 2,
+		st::settingsScaleLabel.style.font->width("160%"),
+		true);
+	container->add(std::move(transRow.widget), st::settingsBigScalePadding);
+	const auto transSlider = transRow.slider;
+	const auto transLabel = transRow.label;
+	const auto initialTrans = Xenongram::Theme::GlassTransparencyPercent();
+	transLabel->setText(QString::number(initialTrans) + '%');
+	transSlider->setPseudoDiscrete(
+		71,
+		[](int index) { return 15 + index; },
+		initialTrans,
+		[=](int pct) {
+			transLabel->setText(QString::number(pct) + '%');
+			Xenongram::Theme::SetGlassTransparencyPercent(pct, false);
+		},
+		[=](int pct) {
+			transLabel->setText(QString::number(pct) + '%');
+			Xenongram::Theme::SetGlassTransparencyPercent(pct, true);
+		});
+
+	// Glass glow / specular refraction slider (35% .. 160%).
+	container->add(
+		object_ptr<Ui::FlatLabel>(
+			container,
+			QStringLiteral("Свечение и блики Liquid Glass"),
+			st::defaultFlatLabel),
+		labelMargins);
+	auto glowRow = MakeSliderWithLabel(
+		container,
+		st::settingsScale,
+		st::settingsScaleLabel,
+		st::normalFont->spacew * 2,
+		st::settingsScaleLabel.style.font->width("160%"),
+		true);
+	container->add(std::move(glowRow.widget), st::settingsBigScalePadding);
+	const auto glowSlider = glowRow.slider;
+	const auto glowLabel = glowRow.label;
+	const auto initialGlow = Xenongram::Theme::GlassGlowPercent();
+	glowLabel->setText(QString::number(initialGlow) + '%');
+	glowSlider->setPseudoDiscrete(
+		26,
+		[](int index) { return 35 + index * 5; },
+		initialGlow,
+		[=](int pct) {
+			glowLabel->setText(QString::number(pct) + '%');
+			Xenongram::Theme::SetGlassGlowPercent(pct, false);
+		},
+		[=](int pct) {
+			glowLabel->setText(QString::number(pct) + '%');
+			Xenongram::Theme::SetGlassGlowPercent(pct, true);
+		});
+
+	Ui::AddSkip(container);
+	AddButtonWithIcon(
+		container,
+		rpl::single(QStringLiteral("Сбросить цвет и стекло к стандарту")),
+		st::settingsButton,
+		{ &st::menuIconRestore }
+	)->addClickHandler([=] {
+		Xenongram::Theme::SetGlassTransparencyPercent(66, true);
+		Xenongram::Theme::SetGlassGlowPercent(105, true);
+		transLabel->setText(QStringLiteral("66%"));
+		transSlider->setValue((66 - 15) / 70.);
+		glowLabel->setText(QStringLiteral("105%"));
+		glowSlider->setValue((105 - 35) / 125.);
+		applyGlobalAccent(Xenongram::Theme::DefaultAccentColor(), true);
+	});
 	Ui::AddSkip(container);
 }
 
@@ -2362,6 +2567,7 @@ void SetupThemeOptions(
 
 	Ui::AddSkip(container, st::settingsThemesTopSkip);
 	SetupDefaultThemes(&controller->window(), container, highlights);
+	SetupXenongramAppearance(&controller->window(), container);
 	Ui::AddSkip(container);
 }
 

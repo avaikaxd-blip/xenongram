@@ -166,7 +166,7 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 		glassStyle.floatingShadow = false;
 		glassStyle.drawCaustic = true;
 		glassStyle.drawCrimsonEdge = true;
-		glassStyle.baseAlpha = 148;
+		glassStyle.baseAlpha = 114;
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,
 			QRectF(rect()),

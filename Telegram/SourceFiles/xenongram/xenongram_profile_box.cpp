@@ -70,9 +70,6 @@ const auto kXenonRipple = QColor(0x2E, 0x2E, 0x3A);
 const auto kXenonBorder = QColor(0x26, 0x26, 0x30);
 const auto kXenonText = QColor(0xF4, 0xF4, 0xF6);
 const auto kXenonSubText = QColor(0x94, 0x94, 0xA3);
-const auto kXenonCrimson = QColor(0xC8, 0x1E, 0x3A);
-const auto kXenonCrimsonHover = QColor(0xE1, 0x27, 0x48);
-const auto kXenonCrimsonRipple = QColor(0x9E, 0x14, 0x2C);
 
 class XenonCloseButton final : public Ui::AbstractButton {
 public:
@@ -110,9 +107,10 @@ struct XenonProfileBoxStyles {
 	, ripple(kXenonRipple)
 	, textPrimary(kXenonText)
 	, textSecondary(kXenonSubText)
-	, crimson(kXenonCrimson)
-	, crimsonHover(kXenonCrimsonHover)
-	, crimsonRipple(kXenonCrimsonRipple)
+	, accent(Theme::CurrentAccentPalette().primary)
+	, accentHover(Theme::CurrentAccentPalette().hover)
+	, accentRipple(Theme::CurrentAccentPalette().deep)
+	, accentFg(Theme::CurrentAccentPalette().contrastFg)
 	, box(st::defaultBox)
 	, cancelButton(st::defaultBoxButton)
 	, doneButton(st::defaultBoxButton) {
@@ -124,11 +122,11 @@ struct XenonProfileBoxStyles {
 		cancelButton.height = 36;
 		cancelButton.textTop = 8;
 
-		doneButton.textFg = textPrimary.color();
-		doneButton.textFgOver = textPrimary.color();
-		doneButton.textBg = crimson.color();
-		doneButton.textBgOver = crimsonHover.color();
-		doneButton.ripple.color = crimsonRipple.color();
+		doneButton.textFg = accentFg.color();
+		doneButton.textFgOver = accentFg.color();
+		doneButton.textBg = accent.color();
+		doneButton.textBgOver = accentHover.color();
+		doneButton.ripple.color = accentRipple.color();
 		doneButton.height = 36;
 		doneButton.textTop = 8;
 
@@ -147,9 +145,10 @@ struct XenonProfileBoxStyles {
 	style::owned_color ripple;
 	style::owned_color textPrimary;
 	style::owned_color textSecondary;
-	style::owned_color crimson;
-	style::owned_color crimsonHover;
-	style::owned_color crimsonRipple;
+	style::owned_color accent;
+	style::owned_color accentHover;
+	style::owned_color accentRipple;
+	style::owned_color accentFg;
 
 	style::Box box;
 	style::RoundButton cancelButton;
@@ -174,7 +173,19 @@ struct GiftPalettePreset {
 }
 
 [[nodiscard]] QString StudioStyleSheet() {
-	return QStringLiteral(R"(
+	const auto pal = Theme::CurrentAccentPalette();
+	const auto accHex = pal.primary.name(QColor::HexRgb);
+	const auto hoverHex = pal.hover.name(QColor::HexRgb);
+	const auto brightHex = pal.bright.name(QColor::HexRgb);
+	const auto fgHex = pal.contrastFg.name(QColor::HexRgb);
+	const auto rgba = [](const QColor &c, double a) {
+		return QStringLiteral("rgba(%1, %2, %3, %4)")
+			.arg(c.red())
+			.arg(c.green())
+			.arg(c.blue())
+			.arg(a, 0, 'f', 2);
+	};
+	QString qss = QStringLiteral(R"(
 QWidget#XenonStudioRoot {
 	background-color: #09090B;
 	color: #F4F4F6;
@@ -205,10 +216,10 @@ QLabel#XenonBadge {
 	font-weight: 600;
 }
 QLabel#XenonStatusBanner {
-	background-color: rgba(200, 30, 58, 0.14);
-	border: 1px solid rgba(200, 30, 58, 0.55);
+	background-color: @ACC_14@;
+	border: 1px solid @ACC_55@;
 	border-radius: 7px;
-	color: #FFD6DF;
+	color: #F4F4F6;
 	padding: 5px 9px;
 	font-size: 11px;
 	font-weight: 500;
@@ -232,7 +243,7 @@ QScrollBar::handle:vertical {
 	border-radius: 3px;
 }
 QScrollBar::handle:vertical:hover {
-	background: #C81E3A;
+	background: @ACC@;
 }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
@@ -261,30 +272,30 @@ QPushButton#XenonBtn:disabled {
 	border-color: #1E1E26;
 }
 QPushButton#XenonAccentBtn {
-	background-color: rgba(200, 30, 58, 0.16);
+	background-color: @ACC_18@;
 	color: #F4F4F6;
-	border: 1px solid rgba(200, 30, 58, 0.6);
+	border: 1px solid @ACC_60@;
 	border-radius: 7px;
 	padding: 6px 11px;
 	font-size: 12px;
 	font-weight: 600;
 }
 QPushButton#XenonAccentBtn:hover {
-	background-color: rgba(200, 30, 58, 0.28);
-	border-color: #E12748;
+	background-color: @ACC_30@;
+	border-color: @HOVER@;
 }
 QPushButton#XenonChipBtn {
-	background-color: rgba(200, 30, 58, 0.16);
-	color: #FFE4EA;
-	border: 1px solid rgba(200, 30, 58, 0.52);
+	background-color: @ACC_18@;
+	color: #F4F4F6;
+	border: 1px solid @ACC_55@;
 	border-radius: 7px;
 	padding: 4px 8px;
 	font-size: 11px;
 	font-weight: 600;
 }
 QPushButton#XenonChipBtn:hover {
-	background-color: rgba(200, 30, 58, 0.30);
-	border-color: #E12748;
+	background-color: @ACC_30@;
+	border-color: @HOVER@;
 	color: #FFFFFF;
 }
 QPushButton#XenonIconDangerBtn {
@@ -297,8 +308,8 @@ QPushButton#XenonIconDangerBtn {
 	padding: 3px 7px;
 }
 QPushButton#XenonIconDangerBtn:hover {
-	background-color: rgba(200, 30, 58, 0.24);
-	color: #FF6B84;
+	background-color: @ACC_24@;
+	color: @BRIGHT@;
 }
 QPushButton#XenonEmojiTile {
 	background-color: #18181F;
@@ -312,8 +323,8 @@ QPushButton#XenonEmojiTile {
 	font-size: 16px;
 }
 QPushButton#XenonEmojiTile:hover {
-	background-color: rgba(200, 30, 58, 0.22);
-	border-color: #C81E3A;
+	background-color: @ACC_24@;
+	border-color: @ACC@;
 }
 QPushButton#XenonTabBtn {
 	background-color: #121217;
@@ -329,9 +340,9 @@ QPushButton#XenonTabBtn:hover {
 	color: #E8E8EE;
 }
 QPushButton#XenonTabBtn:checked {
-	background-color: #C81E3A;
-	border-color: #E12748;
-	color: #FFFFFF;
+	background-color: @ACC@;
+	border-color: @HOVER@;
+	color: @FG@;
 }
 QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
 	background-color: #0E0E13;
@@ -340,10 +351,10 @@ QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
 	border-radius: 7px;
 	padding: 6px 9px;
 	font-size: 12px;
-	selection-background-color: #C81E3A;
+	selection-background-color: @ACC@;
 }
 QLineEdit#XenonInput:focus, QPlainTextEdit#XenonTextEdit:focus {
-	border-color: #C81E3A;
+	border-color: @ACC@;
 }
 QCheckBox#XenonCheck {
 	color: #D4D4DF;
@@ -358,11 +369,11 @@ QCheckBox#XenonCheck::indicator {
 	background-color: #0E0E13;
 }
 QCheckBox#XenonCheck::indicator:hover {
-	border-color: #C81E3A;
+	border-color: @ACC@;
 }
 QCheckBox#XenonCheck::indicator:checked {
-	border-color: #C81E3A;
-	background-color: #C81E3A;
+	border-color: @ACC@;
+	background-color: @ACC@;
 }
 QCheckBox#XenonCheck:disabled {
 	color: #5C5C6C;
@@ -377,9 +388,20 @@ QSpinBox#XenonSpin {
 	min-height: 22px;
 }
 QSpinBox#XenonSpin:focus {
-	border-color: #C81E3A;
+	border-color: @ACC@;
 }
 )");
+	qss.replace(QStringLiteral("@ACC@"), accHex);
+	qss.replace(QStringLiteral("@HOVER@"), hoverHex);
+	qss.replace(QStringLiteral("@BRIGHT@"), brightHex);
+	qss.replace(QStringLiteral("@FG@"), fgHex);
+	qss.replace(QStringLiteral("@ACC_14@"), rgba(pal.primary, 0.14));
+	qss.replace(QStringLiteral("@ACC_18@"), rgba(pal.primary, 0.18));
+	qss.replace(QStringLiteral("@ACC_24@"), rgba(pal.primary, 0.24));
+	qss.replace(QStringLiteral("@ACC_30@"), rgba(pal.primary, 0.30));
+	qss.replace(QStringLiteral("@ACC_55@"), rgba(pal.primary, 0.55));
+	qss.replace(QStringLiteral("@ACC_60@"), rgba(pal.primary, 0.60));
+	return qss;
 }
 
 [[nodiscard]] QFrame *CreateStudioCard(
@@ -406,13 +428,16 @@ QSpinBox#XenonSpin:focus {
 }
 
 [[nodiscard]] QPixmap MakeCircleAvatarPixmap(const QImage &src, int size) {
+	const auto pal = Theme::CurrentAccentPalette();
+	auto ringCol = pal.primary;
 	QPixmap out(size, size);
 	out.fill(Qt::transparent);
 	if (src.isNull()) {
 		QPainter p(&out);
 		p.setRenderHint(QPainter::Antialiasing, true);
 		p.setBrush(QColor(22, 22, 30));
-		p.setPen(QPen(QColor(200, 30, 58, 130), 1.4));
+		ringCol.setAlpha(130);
+		p.setPen(QPen(ringCol, 1.4));
 		p.drawEllipse(1, 1, size - 2, size - 2);
 		p.setPen(kXenonSubText);
 		p.drawText(out.rect(), Qt::AlignCenter, QStringLiteral("NO"));
@@ -433,7 +458,8 @@ QSpinBox#XenonSpin:focus {
 	p.setClipPath(clip);
 	p.drawImage(0, 0, scaled, cropX, cropY, size, size);
 	p.setClipping(false);
-	p.setPen(QPen(QColor(200, 30, 58, 165), 1.4));
+	ringCol.setAlpha(165);
+	p.setPen(QPen(ringCol, 1.4));
 	p.drawEllipse(1, 1, size - 2, size - 2);
 	return out;
 }
@@ -551,7 +577,8 @@ protected:
 		const auto inaccessible = user && (IsPeerLocallyInaccessible(user) || user->isInaccessible());
 		const auto deletedOnly = inaccessible && !frozen;
 
-		// Subtle hero banner gradient (icy blue/slate when frozen, slate when deleted, crimson otherwise).
+		// Subtle hero banner gradient matching original Telegram / dynamic accent.
+		const auto pal = Theme::CurrentAccentPalette();
 		QLinearGradient banner(outer.left(), outer.top(), outer.left(), outer.top() + 104);
 		if (frozen) {
 			banner.setColorAt(0.0, QColor(24, 52, 72, 200));
@@ -560,7 +587,9 @@ protected:
 			banner.setColorAt(0.0, QColor(32, 34, 44, 180));
 			banner.setColorAt(1.0, QColor(13, 13, 18, 0));
 		} else {
-			banner.setColorAt(0.0, QColor(124, 18, 42, 168));
+			auto heroAccent = pal.primary;
+			heroAccent.setAlpha(158);
+			banner.setColorAt(0.0, heroAccent);
 			banner.setColorAt(1.0, QColor(13, 13, 18, 0));
 		}
 		p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 108), banner);
@@ -581,9 +610,11 @@ protected:
 		user->paintUserpic(p, view, ax, ay, kAvatarSize, true);
 
 		// Subtle ring around avatar.
+		auto accentRing = pal.hover;
+		accentRing.setAlpha(155);
 		p.setPen(QPen(frozen
 			? QColor(94, 206, 255, 160)
-			: (deletedOnly ? QColor(148, 148, 163, 95) : QColor(225, 39, 72, 150)), 1.5));
+			: (deletedOnly ? QColor(148, 148, 163, 95) : accentRing), 1.5));
 		p.setBrush(Qt::NoBrush);
 		p.drawEllipse(QRectF(ax - 1.5, ay - 1.5, kAvatarSize + 3.0, kAvatarSize + 3.0));
 
@@ -645,16 +676,16 @@ protected:
 				QFont sf = font();
 				sf.setPixelSize(14);
 				p.setFont(sf);
-				p.setPen(kXenonCrimsonHover);
+				p.setPen(pal.bright);
 				p.drawText(QRect(bx, by - 1, 16, 17), Qt::AlignCenter, QStringLiteral("★"));
 			}
 		}
 
-		// Subtitle status line.
+		// Subtitle status line (authentic Telegram status).
 		QFont subFont = font();
 		subFont.setPixelSize(11);
 		p.setFont(subFont);
-		p.setPen(frozen ? QColor(140, 218, 255) : kXenonSubText);
+		p.setPen(inaccessible ? kXenonSubText : pal.bright);
 		const QString subText = inaccessible
 			? tr::lng_status_offline(tr::now)
 			: (user->isSelf()
@@ -663,86 +694,65 @@ protected:
 		const int subY = nameY + fm.height() + 2;
 		p.drawText(QRect(12, subY, int(outer.width()) - 24, 16), Qt::AlignCenter, subText);
 
-		// Info card inside preview.
-		const QRectF infoBox(12, subY + 24, outer.width() - 24, outer.height() - (subY + 36));
-		p.setPen(QPen(kXenonBorder, 1.0));
-		p.setBrush(QColor(0x12, 0x12, 0x17, 220));
-		p.drawRoundedRect(infoBox, 8.0, 8.0);
+		// Authentic Telegram profile fields: completely omitted when inaccessible (Deleted / Frozen).
+		if (!inaccessible) {
+			const QRectF infoBox(12, subY + 24, outer.width() - 24, outer.height() - (subY + 36));
+			p.setPen(QPen(kXenonBorder, 1.0));
+			p.setBrush(QColor(0x12, 0x12, 0x17, 220));
+			p.drawRoundedRect(infoBox, 8.0, 8.0);
 
-		const auto drawRow = [&](int &y, const QString &k, const QString &v, const QColor &vc = kXenonText) {
-			if (y + 20 > infoBox.bottom() - 6) {
-				return;
-			}
-			QFont kf = font();
-			kf.setPixelSize(10);
-			p.setFont(kf);
-			p.setPen(kXenonSubText);
-			p.drawText(QRect(int(infoBox.left()) + 10, y, int(infoBox.width()) - 20, 14), Qt::AlignLeft, k);
-			y += 13;
+			const auto drawRow = [&](int &y, const QString &k, const QString &v, const QColor &vc = kXenonText) {
+				if (y + 20 > infoBox.bottom() - 6) {
+					return;
+				}
+				QFont vf = font();
+				vf.setPixelSize(11);
+				p.setFont(vf);
+				p.setPen(vc);
+				const QFontMetrics vfm(vf);
+				const QString el = vfm.elidedText(v, Qt::ElideRight, int(infoBox.width()) - 20);
+				p.drawText(QRect(int(infoBox.left()) + 10, y, int(infoBox.width()) - 20, 15), Qt::AlignLeft, el);
+				y += 14;
 
-			QFont vf = font();
-			vf.setPixelSize(11);
-			p.setFont(vf);
-			p.setPen(vc);
-			const QFontMetrics vfm(vf);
-			const QString el = vfm.elidedText(v, Qt::ElideRight, int(infoBox.width()) - 20);
-			p.drawText(QRect(int(infoBox.left()) + 10, y, int(infoBox.width()) - 20, 15), Qt::AlignLeft, el);
-			y += 18;
-		};
+				QFont kf = font();
+				kf.setPixelSize(10);
+				p.setFont(kf);
+				p.setPen(kXenonSubText);
+				p.drawText(QRect(int(infoBox.left()) + 10, y, int(infoBox.width()) - 20, 13), Qt::AlignLeft, k);
+				y += 17;
+			};
 
-		int ry = int(infoBox.top()) + 9;
-		if (inaccessible) {
-			drawRow(
-				ry,
-				QStringLiteral("Статус"),
-				frozen
-					? QStringLiteral("Аккаунт заморожен (вид Deleted + ❄️)")
-					: QStringLiteral("Удалённый аккаунт"),
-				frozen ? QColor(142, 224, 255) : QColor(200, 200, 212));
-			drawRow(
-				ry,
-				QStringLiteral("Видимые данные"),
-				QStringLiteral("Юзернейм, телефон, bio и гифты скрыты"),
-				kXenonSubText);
-			if (user->isSelf() && frozen) {
-				drawRow(
-					ry,
-					QStringLiteral("Системные ограничения"),
-					QStringLiteral("Баннеры заморозки активны во всех чатах"),
-					QColor(255, 148, 168));
-			}
-		} else {
+			int ry = int(infoBox.top()) + 9;
 			const auto phone = user->phone();
-			drawRow(
-				ry,
-				QStringLiteral("Телефон"),
-				phone.isEmpty() ? QStringLiteral("Скрыт") : (u'+' + phone));
+			if (!phone.isEmpty()) {
+				drawRow(ry, QStringLiteral("Телефон"), u'+' + phone);
+			}
 			const auto &handles = user->usernames();
-			QString unameStr = QStringLiteral("Нет");
 			if (!handles.empty()) {
 				QStringList parts;
 				for (const auto &h : handles) {
 					parts.push_back(u'@' + h);
 				}
-				unameStr = parts.join(QStringLiteral(" · "));
+				drawRow(ry, QStringLiteral("Имя пользователя"), parts.join(QStringLiteral(" · ")), pal.bright);
 			}
-			drawRow(ry, QStringLiteral("Юзернеймы"), unameStr);
 			const auto bio = user->about().trimmed();
-			drawRow(ry, QStringLiteral("О себе (Bio)"), bio.isEmpty() ? QStringLiteral("Пусто") : bio);
+			if (!bio.isEmpty()) {
+				drawRow(ry, QStringLiteral("О себе"), bio);
+			}
 			const int localGifts = CustomGiftsCount(user);
 			const int totalGifts = std::max(localGifts, user->peerGiftsCount());
 			if (totalGifts > 0 || user->personalChannelId()) {
 				QString extra;
 				if (user->personalChannelId()) {
-					extra = QStringLiteral("Личный канал #%1").arg(user->personalChannelId().bare);
+					extra = QStringLiteral("Канал #%1").arg(user->personalChannelId().bare);
 				}
 				if (totalGifts > 0) {
 					if (!extra.isEmpty()) {
 						extra += QStringLiteral(" · ");
 					}
-					extra += QStringLiteral("NFT-гифты: %1").arg(totalGifts);
+					extra += QStringLiteral("Подарки: %1").arg(totalGifts);
 				}
-				drawRow(ry, QStringLiteral("Профиль"), extra, QColor(255, 168, 184));
+				drawRow(ry, QStringLiteral("Профиль"), extra, pal.bright);
 			}
 		}
 
@@ -775,6 +785,8 @@ private:
 	void showStatus(const QString &text);
 	void refreshSummary();
 	void setActiveTab(int index);
+	void rebuildChips();
+	void rebuildGiftsList();
 	void buildUi();
 
 	const not_null<Window::SessionController*> _controller;
@@ -787,6 +799,12 @@ private:
 	ProfilePreviewWidget *_previewWidget = nullptr;
 	QLabel *_overrideBadge = nullptr;
 	QLabel *_statusBanner = nullptr;
+
+	QPointer<QCheckBox> _premiumCheck;
+	QPointer<QWidget> _chipsHost;
+	QPointer<QGridLayout> _chipsGrid;
+	QPointer<QWidget> _giftsListHost;
+	QPointer<QVBoxLayout> _giftsListLayout;
 
 	std::array<QPushButton*, 3> _tabButtons{};
 	QStackedWidget *_tabStack = nullptr;
@@ -838,13 +856,14 @@ void LocalProfileBox::refreshSummary() {
 	}
 	const auto ov = GetProfileOverride(u);
 	if (!ov || !ov->hasAnyOverride()) {
-		_overrideBadge->setText(QStringLiteral("Без изменений · Сервер"));
+		_overrideBadge->hide();
 		return;
 	}
+	_overrideBadge->show();
 	if (ov->frozen.value_or(false)) {
-		_overrideBadge->setText(QStringLiteral("Локально: Заморожен ❄️"));
+		_overrideBadge->setText(QStringLiteral("Заморожен ❄️"));
 	} else if (ov->deleted.value_or(false)) {
-		_overrideBadge->setText(QStringLiteral("Локально: Удалён"));
+		_overrideBadge->setText(QStringLiteral("Удалён"));
 	} else {
 		int changedCount = 0;
 		changedCount += (ov->firstName.has_value() || ov->lastName.has_value()) ? 1 : 0;
@@ -859,7 +878,120 @@ void LocalProfileBox::refreshSummary() {
 		changedCount += ov->emojiStatusId.has_value() ? 1 : 0;
 		changedCount += (ov->customAvatar && !ov->customAvatar->isNull()) ? 1 : 0;
 		changedCount += !ov->customGifts.empty() ? 1 : 0;
-		_overrideBadge->setText(QStringLiteral("Локальных правок: %1").arg(changedCount));
+		_overrideBadge->setText(QStringLiteral("Правок: %1").arg(changedCount));
+	}
+}
+
+void LocalProfileBox::rebuildChips() {
+	if (!_chipsHost || !_chipsGrid) {
+		return;
+	}
+	ClearLayoutItems(_chipsGrid);
+	const auto u = resolveUser();
+	if (!u) {
+		return;
+	}
+	const auto ov = GetProfileOverride(u);
+	if (!ov || !ov->nftUsernames.has_value()) {
+		auto *hint = new QLabel(
+			QStringLiteral("Используются стандартные юзернеймы."),
+			_chipsHost);
+		hint->setObjectName(QStringLiteral("XenonMuted"));
+		_chipsGrid->addWidget(hint, 0, 0);
+		return;
+	}
+	if (ov->nftUsernames->empty()) {
+		auto *hint = new QLabel(QStringLiteral("Юзернеймы скрыты."), _chipsHost);
+		hint->setObjectName(QStringLiteral("XenonMuted"));
+		_chipsGrid->addWidget(hint, 0, 0);
+		return;
+	}
+	int idx = 0;
+	for (const auto &handle : *ov->nftUsernames) {
+		auto *chip = new QPushButton(QStringLiteral("@%1  ×").arg(handle), _chipsHost);
+		chip->setObjectName(QStringLiteral("XenonChipBtn"));
+		chip->setCursor(Qt::PointingHandCursor);
+		QObject::connect(chip, &QPushButton::clicked, this, crl::guard(this, [this, handle] {
+			if (const auto target = resolveUser()) {
+				const auto latest = GetProfileOverride(target);
+				if (!latest || !latest->nftUsernames) {
+					return;
+				}
+				auto next = *latest->nftUsernames;
+				next.erase(
+					std::remove(next.begin(), next.end(), handle),
+					next.end());
+				SetNftUsernamesOverride(target, std::move(next));
+				rebuildChips();
+				refreshSummary();
+			}
+		}));
+		_chipsGrid->addWidget(chip, idx / 3, idx % 3);
+		++idx;
+	}
+}
+
+void LocalProfileBox::rebuildGiftsList() {
+	if (!_giftsListHost || !_giftsListLayout) {
+		return;
+	}
+	ClearLayoutItems(_giftsListLayout);
+	const auto u = resolveUser();
+	if (!u) {
+		return;
+	}
+	const auto custom = CustomGifts(u);
+	if (custom.empty()) {
+		auto *emptyLbl = new QLabel(
+			QStringLiteral("Подарки ещё не добавлены."),
+			_giftsListHost);
+		emptyLbl->setObjectName(QStringLiteral("XenonMuted"));
+		_giftsListLayout->addWidget(emptyLbl);
+		return;
+	}
+	for (const auto &g : custom) {
+		auto *rowCard = new QFrame(_giftsListHost);
+		rowCard->setObjectName(QStringLiteral("XenonCard"));
+		auto *rowL = new QHBoxLayout(rowCard);
+		rowL->setContentsMargins(8, 5, 8, 5);
+		rowL->setSpacing(6);
+		const auto titleText = g.info.unique
+			? Data::UniqueGiftName(*g.info.unique)
+			: QStringLiteral("Gift #%1").arg(g.giftNum);
+		auto *nameLbl = new QLabel(titleText, rowCard);
+		auto *wearBtn = new QPushButton(QStringLiteral("★ Статус"), rowCard);
+		wearBtn->setObjectName(QStringLiteral("XenonBtn"));
+		auto *delBtn = new QPushButton(QStringLiteral("×"), rowCard);
+		delBtn->setObjectName(QStringLiteral("XenonIconDangerBtn"));
+		rowL->addWidget(nameLbl, 1);
+		rowL->addWidget(wearBtn);
+		rowL->addWidget(delBtn);
+
+		const auto giftCopy = g;
+		QObject::connect(wearBtn, &QPushButton::clicked, this, crl::guard(this, [this, giftCopy, titleText] {
+			if (const auto target = resolveUser(); target && giftCopy.info.unique) {
+				if (!target->isPremium()) {
+					SetPremiumOverride(target, true);
+					if (_premiumCheck) {
+						const QSignalBlocker blockPremium(_premiumCheck);
+						_premiumCheck->setChecked(true);
+					}
+				}
+				const auto statusId = target->owner().emojiStatuses().fromUniqueGift(
+					*giftCopy.info.unique);
+				SetEmojiStatusOverride(target, statusId);
+				showStatus(QStringLiteral("NFT \"%1\" установлен в статус.").arg(titleText));
+			}
+		}));
+		const auto giftId = g.info.id;
+		QObject::connect(delBtn, &QPushButton::clicked, this, crl::guard(this, [this, giftId, titleText] {
+			if (const auto target = resolveUser()) {
+				RemoveCustomGift(target, giftId);
+				rebuildGiftsList();
+				showStatus(QStringLiteral("Подарок \"%1\" удалён.").arg(titleText));
+			}
+		}));
+		_giftsListLayout->addWidget(rowCard);
 	}
 }
 
@@ -905,7 +1037,7 @@ void LocalProfileBox::prepare() {
 			if (_syncUiFromStore) {
 				_syncUiFromStore();
 			}
-			showStatus(QStringLiteral("Все локальные изменения сброшены к серверу."));
+			showStatus(QStringLiteral("Изменения сброшены."));
 		}),
 		_styles.cancelButton);
 
@@ -1009,17 +1141,6 @@ void LocalProfileBox::buildUi() {
 	_statusBanner->hide();
 	leftLayout->addWidget(_statusBanner);
 
-	auto *sandboxNote = new QLabel(
-		_isSelf
-			? QStringLiteral("Локальный sandbox вашего профиля (%1) — без запросов на сервер.")
-				.arg(_initialName)
-			: QStringLiteral("Локальный sandbox (%1) — видно только в этом клиенте.")
-				.arg(_initialName),
-		leftCard);
-	sandboxNote->setObjectName(QStringLiteral("XenonMuted"));
-	sandboxNote->setWordWrap(true);
-	leftLayout->addWidget(sandboxNote);
-
 	columns->addWidget(leftCard, 40);
 
 	// --- Right Column (60%): Tabbed Scrollable Controls ---
@@ -1082,6 +1203,7 @@ void LocalProfileBox::buildUi() {
 	auto *premiumCheck = new QCheckBox(QStringLiteral("Telegram Premium ★"), stateCard);
 	premiumCheck->setObjectName(QStringLiteral("XenonCheck"));
 	premiumCheck->setChecked(currentOverride.premium.value_or(user->isPremium()));
+	_premiumCheck = premiumCheck;
 
 	auto *verifiedCheck = new QCheckBox(QStringLiteral("Верифицирован ✓"), stateCard);
 	verifiedCheck->setObjectName(QStringLiteral("XenonCheck"));
@@ -1123,16 +1245,20 @@ void LocalProfileBox::buildUi() {
 
 	QObject::connect(frozenCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
+			auto nextDeleted = GetProfileOverride(u).value_or(LocalProfileOverride{}).deleted;
 			if (checked && deletedCheck->isChecked()) {
 				const QSignalBlocker blockDel(deletedCheck);
 				deletedCheck->setChecked(false);
-				SetDeletedOverride(u, std::nullopt);
+				nextDeleted = std::nullopt;
 			}
-			SetFrozenOverride(u, checked ? std::optional<bool>(true) : std::nullopt);
+			SetAccountStateOverride(
+				u,
+				checked ? std::optional<bool>(true) : std::nullopt,
+				nextDeleted);
 			updateBadgeChecksEnabled();
 			showStatus(checked
-				? QStringLiteral("Аккаунт локально заморожен (❄️).")
-				: QStringLiteral("Локальная заморозка снята."));
+				? QStringLiteral("Заморозка включена.")
+				: QStringLiteral("Заморозка снята."));
 		}
 	}));
 	if (keepSelfCheck) {
@@ -1143,65 +1269,71 @@ void LocalProfileBox::buildUi() {
 					checked ? std::optional<bool>(true) : std::nullopt);
 				updateBadgeChecksEnabled();
 				showStatus(checked
-					? QStringLiteral("Режим баннеров: ваше имя и фото сохранены.")
-					: QStringLiteral("Заморозка в режиме Deleted Account + ❄️."));
+					? QStringLiteral("Имя и фото сохранены (только баннеры заморозки).")
+					: QStringLiteral("Обычный вид замороженного аккаунта."));
 			}
 		}));
 	}
 	QObject::connect(deletedCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
+			auto nextFrozen = GetProfileOverride(u).value_or(LocalProfileOverride{}).frozen;
 			if (checked && frozenCheck->isChecked()) {
 				const QSignalBlocker blockFrozen(frozenCheck);
 				frozenCheck->setChecked(false);
-				SetFrozenOverride(u, std::nullopt);
+				nextFrozen = std::nullopt;
 			}
-			SetDeletedOverride(u, checked ? std::optional<bool>(true) : std::nullopt);
+			SetAccountStateOverride(
+				u,
+				nextFrozen,
+				checked ? std::optional<bool>(true) : std::nullopt);
 			updateBadgeChecksEnabled();
 			showStatus(checked
-				? QStringLiteral("Аккаунт помечен как Удалённый аккаунт.")
-				: QStringLiteral("Удаление аккаунта снято."));
+				? QStringLiteral("Удалённый аккаунт включён.")
+				: QStringLiteral("Удалённый аккаунт снят."));
 		}
 	}));
 	QObject::connect(premiumCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
 			SetPremiumOverride(u, checked);
 			showStatus(checked
-				? QStringLiteral("Локальный Telegram Premium включён.")
-				: QStringLiteral("Локальный Telegram Premium отключён."));
+				? QStringLiteral("Telegram Premium включён.")
+				: QStringLiteral("Telegram Premium отключён."));
 		}
 	}));
 	QObject::connect(verifiedCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
 			SetVerifiedOverride(u, checked);
 			showStatus(checked
-				? QStringLiteral("Локальная галочка верификации включена.")
-				: QStringLiteral("Локальная галочка верификации снята."));
+				? QStringLiteral("Галочка верификации включена.")
+				: QStringLiteral("Галочка верификации снята."));
 		}
 	}));
 	QObject::connect(scamCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
+			auto nextFake = GetProfileOverride(u).value_or(LocalProfileOverride{}).fake;
 			if (checked && fakeCheck->isChecked()) {
 				const QSignalBlocker b(fakeCheck);
 				fakeCheck->setChecked(false);
-				SetFakeOverride(u, false);
+				nextFake = false;
 			}
-			SetScamOverride(u, checked);
+			SetScamFakeOverride(u, checked, nextFake);
 			showStatus(checked
-				? QStringLiteral("Локальная метка SCAM установлена.")
-				: QStringLiteral("Локальная метка SCAM снята."));
+				? QStringLiteral("Метка SCAM установлена.")
+				: QStringLiteral("Метка SCAM снята."));
 		}
 	}));
 	QObject::connect(fakeCheck, &QCheckBox::toggled, this, crl::guard(this, [=](bool checked) {
 		if (const auto u = resolveUser()) {
+			auto nextScam = GetProfileOverride(u).value_or(LocalProfileOverride{}).scam;
 			if (checked && scamCheck->isChecked()) {
 				const QSignalBlocker b(scamCheck);
 				scamCheck->setChecked(false);
-				SetScamOverride(u, false);
+				nextScam = false;
 			}
-			SetFakeOverride(u, checked);
+			SetScamFakeOverride(u, nextScam, checked);
 			showStatus(checked
-				? QStringLiteral("Локальная метка FAKE установлена.")
-				: QStringLiteral("Локальная метка FAKE снята."));
+				? QStringLiteral("Метка FAKE установлена.")
+				: QStringLiteral("Метка FAKE снята."));
 		}
 	}));
 
@@ -1290,7 +1422,7 @@ void LocalProfileBox::buildUi() {
 				u,
 				first.isEmpty() ? std::optional<QString>() : first,
 				last.isEmpty() ? std::optional<QString>() : last);
-			showStatus(QStringLiteral("Локальный никнейм обновлён."));
+			showStatus(QStringLiteral("Имя обновлено."));
 		}
 	}));
 	QObject::connect(clearNameBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1298,29 +1430,30 @@ void LocalProfileBox::buildUi() {
 			SetNameOverride(u, std::nullopt, std::nullopt);
 			firstEdit->setText(u->firstName);
 			lastEdit->setText(u->lastName);
-			showStatus(QStringLiteral("Никнейм сброшен к серверному."));
+			showStatus(QStringLiteral("Имя сброшено."));
 		}
 	}));
 	QObject::connect(applyBioBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
 			SetAboutOverride(u, bioEdit->toPlainText().trimmed());
-			showStatus(QStringLiteral("Локальное описание (Bio) сохранено."));
+			showStatus(QStringLiteral("Описание (Bio) сохранено."));
 		}
 	}));
 	QObject::connect(clearBioBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
 			SetAboutOverride(u, std::nullopt);
 			bioEdit->setPlainText(u->about());
-			showStatus(QStringLiteral("Описание сброшено к серверному."));
+			showStatus(QStringLiteral("Описание сброшено."));
 		}
 	}));
 	QObject::connect(pickAvatarBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
+		const QPointer<LocalProfileBox> guard(this);
 		const auto path = QFileDialog::getOpenFileName(
 			window(),
 			QStringLiteral("Выберите аватарку"),
 			QString(),
 			QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp)"));
-		if (path.isEmpty()) {
+		if (!guard || path.isEmpty()) {
 			return;
 		}
 		QImage img(path);
@@ -1331,7 +1464,7 @@ void LocalProfileBox::buildUi() {
 		if (const auto u = resolveUser()) {
 			SetCustomAvatar(u, std::move(img));
 			refreshAvatarThumb();
-			showStatus(QStringLiteral("Локальная аватарка установлена."));
+			showStatus(QStringLiteral("Аватарка установлена."));
 		}
 	}));
 	QObject::connect(paintAvatarBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1350,7 +1483,7 @@ void LocalProfileBox::buildUi() {
 				if (const auto u = resolveUser()) {
 					SetCustomAvatar(u, std::move(painted));
 					refreshAvatarThumb();
-					showStatus(QStringLiteral("Нарисованная аватарка применена."));
+					showStatus(QStringLiteral("Аватарка применена."));
 				}
 			}));
 	}));
@@ -1358,7 +1491,7 @@ void LocalProfileBox::buildUi() {
 		if (const auto u = resolveUser()) {
 			ClearCustomAvatar(u);
 			refreshAvatarThumb();
-			showStatus(QStringLiteral("Аватарка сброшена к серверной."));
+			showStatus(QStringLiteral("Аватарка сброшена."));
 		}
 	}));
 
@@ -1371,7 +1504,7 @@ void LocalProfileBox::buildUi() {
 	auto *channelLayout = qobject_cast<QVBoxLayout*>(channelCard->layout());
 	QString initialChannel;
 	if (const auto cid = user->personalChannelId()) {
-		if (const auto p = session->data().peer(peerFromChannel(cid))) {
+		if (const auto p = session->data().peerLoaded(peerFromChannel(cid))) {
 			initialChannel = !p->username().isEmpty()
 				? (u'@' + p->username())
 				: p->name();
@@ -1436,63 +1569,15 @@ void LocalProfileBox::buildUi() {
 	unameRow->addWidget(clearUnamesBtn);
 	unameLayout->addLayout(unameRow);
 
-	auto *chipsHost = new QWidget(unameCard);
-	auto *chipsGrid = new QGridLayout(chipsHost);
-	chipsGrid->setContentsMargins(0, 2, 0, 0);
-	chipsGrid->setSpacing(6);
-	unameLayout->addWidget(chipsHost);
+	_chipsHost = new QWidget(unameCard);
+	_chipsGrid = new QGridLayout(_chipsHost);
+	_chipsGrid->setContentsMargins(0, 2, 0, 0);
+	_chipsGrid->setSpacing(6);
+	unameLayout->addWidget(_chipsHost);
 	page1Layout->addWidget(unameCard);
 	page1Layout->addStretch(1);
 
-	auto rebuildChips = std::make_shared<std::function<void()>>();
-	*rebuildChips = crl::guard(this, [=] {
-		ClearLayoutItems(chipsGrid);
-		const auto u = resolveUser();
-		if (!u) {
-			return;
-		}
-		const auto ov = GetProfileOverride(u);
-		if (!ov || !ov->nftUsernames.has_value()) {
-			auto *hint = new QLabel(
-				QStringLiteral("Используются серверные юзернеймы."),
-				chipsHost);
-			hint->setObjectName(QStringLiteral("XenonMuted"));
-			chipsGrid->addWidget(hint, 0, 0);
-			return;
-		}
-		if (ov->nftUsernames->empty()) {
-			auto *hint = new QLabel(QStringLiteral("Юзернеймы скрыты."), chipsHost);
-			hint->setObjectName(QStringLiteral("XenonMuted"));
-			chipsGrid->addWidget(hint, 0, 0);
-			return;
-		}
-		int idx = 0;
-		for (const auto &handle : *ov->nftUsernames) {
-			auto *chip = new QPushButton(QStringLiteral("@%1  ×").arg(handle), chipsHost);
-			chip->setObjectName(QStringLiteral("XenonChipBtn"));
-			chip->setCursor(Qt::PointingHandCursor);
-			QObject::connect(chip, &QPushButton::clicked, this, crl::guard(this, [=] {
-				if (const auto target = resolveUser()) {
-					const auto latest = GetProfileOverride(target);
-					if (!latest || !latest->nftUsernames) {
-						return;
-					}
-					auto next = *latest->nftUsernames;
-					next.erase(
-						std::remove(next.begin(), next.end(), handle),
-						next.end());
-					SetNftUsernamesOverride(target, std::move(next));
-					if (*rebuildChips) {
-						(*rebuildChips)();
-					}
-					refreshSummary();
-				}
-			}));
-			chipsGrid->addWidget(chip, idx / 3, idx % 3);
-			++idx;
-		}
-	});
-	(*rebuildChips)();
+	rebuildChips();
 
 	QObject::connect(setChannelBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
@@ -1515,7 +1600,7 @@ void LocalProfileBox::buildUi() {
 		phoneEdit->setText(u'+' + digits);
 		if (const auto u = resolveUser()) {
 			SetAnonymousPhoneOverride(u, digits);
-			showStatus(QStringLiteral("Выдан номер +%1.").arg(digits));
+			showStatus(QStringLiteral("Номер +%1 установлен.").arg(digits));
 		}
 	}));
 	QObject::connect(applyPhoneBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1523,15 +1608,15 @@ void LocalProfileBox::buildUi() {
 			const auto raw = phoneEdit->text().trimmed();
 			SetAnonymousPhoneOverride(u, raw.isEmpty() ? std::optional<QString>() : raw);
 			showStatus(raw.isEmpty()
-				? QStringLiteral("Номер возвращён к оригиналу.")
-				: QStringLiteral("Локальный номер обновлён."));
+				? QStringLiteral("Номер сброшен.")
+				: QStringLiteral("Номер обновлён."));
 		}
 	}));
 	QObject::connect(clearPhoneBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
 			SetAnonymousPhoneOverride(u, std::nullopt);
 			phoneEdit->clear();
-			showStatus(QStringLiteral("Номер возвращён к серверному."));
+			showStatus(QStringLiteral("Номер сброшен."));
 		}
 	}));
 	QObject::connect(addUnameBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1555,15 +1640,15 @@ void LocalProfileBox::buildUi() {
 			}
 			SetNftUsernamesOverride(u, std::move(list));
 			unameEdit->clear();
-			(*rebuildChips)();
-			showStatus(QStringLiteral("NFT-юзернеймы обновлены."));
+			rebuildChips();
+			showStatus(QStringLiteral("Юзернеймы обновлены."));
 		}
 	}));
 	QObject::connect(clearUnamesBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
 			SetNftUsernamesOverride(u, std::nullopt);
-			(*rebuildChips)();
-			showStatus(QStringLiteral("Юзернеймы возвращены к серверным."));
+			rebuildChips();
+			showStatus(QStringLiteral("Юзернеймы сброшены."));
 		}
 	}));
 
@@ -1689,80 +1774,21 @@ void LocalProfileBox::buildUi() {
 	synthRow->addWidget(wearSynthBtn);
 	nftLayout->addLayout(synthRow);
 
-	auto *giftsListHost = new QWidget(nftCard);
-	auto *giftsListLayout = new QVBoxLayout(giftsListHost);
-	giftsListLayout->setContentsMargins(0, 4, 0, 0);
-	giftsListLayout->setSpacing(6);
-	nftLayout->addWidget(giftsListHost);
+	_giftsListHost = new QWidget(nftCard);
+	_giftsListLayout = new QVBoxLayout(_giftsListHost);
+	_giftsListLayout->setContentsMargins(0, 4, 0, 0);
+	_giftsListLayout->setSpacing(6);
+	nftLayout->addWidget(_giftsListHost);
 	page2Layout->addWidget(nftCard);
 	page2Layout->addStretch(1);
 
 	const auto presetIdx = std::make_shared<int>(0);
-	auto rebuildGiftsList = std::make_shared<std::function<void()>>();
-	*rebuildGiftsList = crl::guard(this, [=] {
-		ClearLayoutItems(giftsListLayout);
-		const auto u = resolveUser();
-		if (!u) {
-			return;
-		}
-		const auto custom = CustomGifts(u);
-		if (custom.empty()) {
-			auto *emptyLbl = new QLabel(
-				QStringLiteral("Локальные NFT-подарки ещё не добавлены."),
-				giftsListHost);
-			emptyLbl->setObjectName(QStringLiteral("XenonMuted"));
-			giftsListLayout->addWidget(emptyLbl);
-			return;
-		}
-		for (const auto &g : custom) {
-			auto *rowCard = new QFrame(giftsListHost);
-			rowCard->setObjectName(QStringLiteral("XenonCard"));
-			auto *rowL = new QHBoxLayout(rowCard);
-			rowL->setContentsMargins(8, 5, 8, 5);
-			rowL->setSpacing(6);
-			const auto titleText = g.info.unique
-				? Data::UniqueGiftName(*g.info.unique)
-				: QStringLiteral("Gift #%1").arg(g.giftNum);
-			auto *nameLbl = new QLabel(titleText, rowCard);
-			auto *wearBtn = new QPushButton(QStringLiteral("★ Статус"), rowCard);
-			wearBtn->setObjectName(QStringLiteral("XenonBtn"));
-			auto *delBtn = new QPushButton(QStringLiteral("×"), rowCard);
-			delBtn->setObjectName(QStringLiteral("XenonIconDangerBtn"));
-			rowL->addWidget(nameLbl, 1);
-			rowL->addWidget(wearBtn);
-			rowL->addWidget(delBtn);
-
-			QObject::connect(wearBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
-				if (const auto target = resolveUser(); target && g.info.unique) {
-					if (!target->isPremium()) {
-						SetPremiumOverride(target, true);
-						const QSignalBlocker blockPremium(premiumCheck);
-						premiumCheck->setChecked(true);
-					}
-					const auto statusId = target->owner().emojiStatuses().fromUniqueGift(
-						*g.info.unique);
-					SetEmojiStatusOverride(target, statusId);
-					showStatus(QStringLiteral("NFT \"%1\" установлен как статус.").arg(titleText));
-				}
-			}));
-			QObject::connect(delBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
-				if (const auto target = resolveUser()) {
-					RemoveCustomGift(target, g.info.id);
-					if (*rebuildGiftsList) {
-						(*rebuildGiftsList)();
-					}
-					showStatus(QStringLiteral("Подарок \"%1\" удалён.").arg(titleText));
-				}
-			}));
-			giftsListLayout->addWidget(rowCard);
-		}
-	});
-	(*rebuildGiftsList)();
+	rebuildGiftsList();
 
 	QObject::connect(clearEmojiBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
 			SetEmojiStatusOverride(u, std::nullopt);
-			showStatus(QStringLiteral("Эмодзи-статус сброшен к серверному."));
+			showStatus(QStringLiteral("Эмодзи-статус сброшен."));
 		}
 	}));
 	QObject::connect(setDocIdBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1804,9 +1830,7 @@ void LocalProfileBox::buildUi() {
 					}
 				}
 				nftLinkEdit->clear();
-				if (*rebuildGiftsList) {
-					(*rebuildGiftsList)();
-				}
+				rebuildGiftsList();
 			}
 			showStatus(msg);
 		}));
@@ -1848,12 +1872,10 @@ void LocalProfileBox::buildUi() {
 		}
 		synthTitleEdit->clear();
 		synthNumSpin->setValue(synthNumSpin->value() + 1);
-		if (*rebuildGiftsList) {
-			(*rebuildGiftsList)();
-		}
+		rebuildGiftsList();
 		showStatus(asStatus
-			? QStringLiteral("Локальный NFT добавлен и надет как статус!")
-			: QStringLiteral("Локальный NFT добавлен в профиль!"));
+			? QStringLiteral("NFT добавлен и надет как статус.")
+			: QStringLiteral("NFT добавлен в профиль."));
 	});
 	QObject::connect(createSynthBtn, &QPushButton::clicked, this, [=] {
 		triggerSynthGift(false);
@@ -1901,18 +1923,14 @@ void LocalProfileBox::buildUi() {
 			: QString());
 		QString ch;
 		if (const auto cid = u->personalChannelId()) {
-			if (const auto p = session->data().peer(peerFromChannel(cid))) {
+			if (const auto p = session->data().peerLoaded(peerFromChannel(cid))) {
 				ch = !p->username().isEmpty() ? (u'@' + p->username()) : p->name();
 			}
 		}
 		channelEdit->setText(ch);
 		refreshAvatarThumb();
-		if (*rebuildChips) {
-			(*rebuildChips)();
-		}
-		if (*rebuildGiftsList) {
-			(*rebuildGiftsList)();
-		}
+		rebuildChips();
+		rebuildGiftsList();
 		refreshSummary();
 	});
 

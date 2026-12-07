@@ -428,7 +428,7 @@ HistoryWidget::HistoryWidget(
 		glassStyle.radius = hasHeader
 			? 18.
 			: std::min(22., glassBar->height() * 0.5);
-		glassStyle.baseAlpha = 152;
+		glassStyle.baseAlpha = 116;
 		glassStyle.floatingShadow = true;
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,

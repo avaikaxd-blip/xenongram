@@ -212,7 +212,11 @@ style::colorizer::Color cColor(std::string_view hex) {
 	auto saturation = 0;
 	auto value = 0;
 	raw.getHsv(&hue, &saturation, &value);
-	return std::abs(hue - colorizer.was.hue) < colorizer.hueThreshold;
+	if (hue < 0 || colorizer.was.hue < 0) {
+		return false;
+	}
+	const auto rawDiff = std::abs(hue - colorizer.was.hue);
+	return std::min(rawDiff, 360 - rawDiff) < colorizer.hueThreshold;
 }
 
 } // namespace
@@ -421,25 +425,25 @@ std::vector<QColor> DefaultAccentColors(EmbeddedType type) {
 		};
 	case EmbeddedType::Night:
 		return {
-			qColor("d62240"),
-			qColor("a81834"),
+			qColor("8b5cf6"),
+			qColor("2563eb"),
+			qColor("06b6d4"),
+			qColor("10b981"),
+			qColor("f59e0b"),
+			qColor("ec4899"),
 			qColor("ff4464"),
-			qColor("c74238"),
-			qColor("8f327a"),
-			qColor("58b8e0"),
-			qColor("5c6270"),
-			qColor("d48820"),
+			qColor("94a3b8"),
 		};
 	case EmbeddedType::NightGreen:
 		return {
-			qColor("e02848"),
-			qColor("b01b36"),
+			qColor("8b5cf6"),
+			qColor("2563eb"),
+			qColor("06b6d4"),
+			qColor("10b981"),
+			qColor("f59e0b"),
+			qColor("ec4899"),
 			qColor("ff5974"),
-			qColor("cc523b"),
-			qColor("99488c"),
-			qColor("4e9c57"),
-			qColor("646876"),
-			qColor("cbac67"),
+			qColor("94a3b8"),
 		};
 	}
 	Unexpected("Type in Window::Theme::AccentColors.");

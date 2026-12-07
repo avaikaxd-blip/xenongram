@@ -1467,7 +1467,7 @@ boxAttachEmojiTop: 20px;
 
 historySendIcon: icon {{ "chat/input_send", historySendIconFg }};
 historySendIconOver: icon {{ "chat/input_send", historySendIconFgOver }};
-historySendSize: size(38px, 42px);
+historySendSize: size(42px, 42px);
 historyScheduleIcon: icon {{ "chat/input_schedule", historyComposeAreaBg }};
 historyScheduleIconPosition: point(7px, 8px);
 historyEditSaveIcon: icon {{ "chat/input_save", historySendIconFg }};
@@ -1485,7 +1485,7 @@ historyMessagesTTLLabel: FlatLabel(defaultFlatLabel) {
 
 historyCharsLimitationLabel: FlatLabel(defaultFlatLabel) {
 	// The same as a width of the historySendSize.
-	minWidth: 38px;
+	minWidth: 42px;
 	align: align(center);
 	textFg: attentionButtonFg;
 }
@@ -1637,8 +1637,12 @@ defaultRecordBar: RecordBar {
 historySend: SendButton {
 	sendIconPosition: point(-1px, -1px);
 	inner: IconButton(historyAttach) {
+		width: 42px;
+		height: 42px;
 		icon: historySendIcon;
 		iconOver: historySendIconOver;
+		rippleAreaPosition: point(3px, 3px);
+		rippleAreaSize: 36px;
 	}
 	stars: RoundButton(defaultActiveButton) {
 		height: 28px;
@@ -1646,10 +1650,10 @@ historySend: SendButton {
 		textTop: 5px;
 		width: -8px;
 	}
-	recordSize: size(26px, 26px);
+	recordSize: size(24px, 24px);
 	sendDisabledFg: historyComposeIconFg;
 	sendIconFg: historySendIconFg;
-	stopSize: size(14px, 14px);
+	stopSize: size(13px, 13px);
 	stopRadius: 3px;
 }
 historyAiComposeButton: IconButton(historyAttach) {

@@ -1368,7 +1368,7 @@ std::unique_ptr<Ui::RpWidget> TextErrorSendRestriction(
 		if (pill.width() > 24. && pill.height() > 14.) {
 			Xenongram::Theme::LiquidGlassStyle glassStyle;
 			glassStyle.radius = std::min(18., pill.height() * 0.5);
-			glassStyle.baseAlpha = 148;
+			glassStyle.baseAlpha = 114;
 			glassStyle.drawCaustic = true;
 			glassStyle.drawCrimsonEdge = true;
 			Xenongram::Theme::PaintLiquidGlassSurface(
@@ -1470,7 +1470,7 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 		if (capsule.width() > 24. && capsule.height() > 14.) {
 			Xenongram::Theme::LiquidGlassStyle glassStyle;
 			glassStyle.radius = std::min(18., capsule.height() * 0.5);
-			glassStyle.baseAlpha = 148;
+			glassStyle.baseAlpha = 114;
 			glassStyle.hover = raw->isOver() ? 0.85 : 0.25;
 			glassStyle.drawCaustic = true;
 			glassStyle.drawCrimsonEdge = false;

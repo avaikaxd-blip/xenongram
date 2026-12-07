@@ -412,7 +412,7 @@ void FieldHeader::init() {
 				: nullptr;
 			Xenongram::Theme::LiquidGlassStyle st;
 			st.radius = 18.;
-			st.baseAlpha = 152;
+			st.baseAlpha = 116;
 			st.floatingShadow = false;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
@@ -5917,7 +5917,7 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		if (_commentsShown && !_commentsShown->isHidden()) {
 			Xenongram::Theme::LiquidGlassStyle cStyle;
 			cStyle.radius = r;
-			cStyle.baseAlpha = 152;
+			cStyle.baseAlpha = 116;
 			cStyle.floatingShadow = true;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
@@ -5937,7 +5937,7 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 		}
 		Xenongram::Theme::LiquidGlassStyle mainStyle;
 		mainStyle.radius = r;
-		mainStyle.baseAlpha = 152;
+		mainStyle.baseAlpha = 116;
 		mainStyle.floatingShadow = true;
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,
@@ -5949,7 +5949,7 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 	} else {
 		Xenongram::Theme::LiquidGlassStyle barStyle;
 		barStyle.radius = 22.;
-		barStyle.baseAlpha = 152;
+		barStyle.baseAlpha = 116;
 		barStyle.floatingShadow = true;
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,

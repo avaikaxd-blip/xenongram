@@ -6,6 +6,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QPoint>
 #include <QtCore/QRect>
 #include <QtCore/QRectF>
+#include <QtCore/QString>
 #include <QtGui/QBrush>
 #include <QtGui/QColor>
 #include <QtGui/QImage>
@@ -23,8 +24,37 @@ struct BubbleRounding;
 namespace Xenongram::Theme {
 
 inline constexpr auto kGlassObsidianBase = QColor(11, 11, 16);
-inline constexpr auto kGlassCrimsonAccent = QColor(200, 30, 58);
-inline constexpr auto kGlassCrimsonBright = QColor(240, 68, 97);
+inline constexpr auto kGlassCrimsonAccent = QColor(214, 34, 64);
+inline constexpr auto kGlassCrimsonBright = QColor(245, 76, 108);
+
+struct AccentPalette {
+	QColor primary;
+	QColor bright;
+	QColor deep;
+	QColor hover;
+	QColor contrastFg;
+};
+
+// Dynamic interface accent color + Ultra Liquid Glass controls (persisted in tdata/xenon_accent.json).
+void LoadThemePreferences(const QString &workingDir);
+void SaveThemePreferences();
+
+[[nodiscard]] QColor DefaultAccentColor();
+[[nodiscard]] QColor AccentColor();
+[[nodiscard]] AccentPalette CurrentAccentPalette();
+void SetAccentColor(const QColor &color, bool persist = true);
+void ResetAccentColor(bool persist = true);
+
+// Glass transparency percentage in [15, 85] (default: 66% — translucent Ultra Liquid Glass).
+[[nodiscard]] int GlassTransparencyPercent();
+void SetGlassTransparencyPercent(int percent, bool persist = true);
+
+// Glass accent glow intensity percentage in [35, 160] (default: 105%).
+[[nodiscard]] int GlassGlowPercent();
+void SetGlassGlowPercent(int percent, bool persist = true);
+
+// Repaint all open top-level windows immediately after live accent/glass updates.
+void RepaintAllWindows();
 
 // Re-entrancy guard: true while sampling a scroll inner widget into a backdrop buffer.
 // History/List paintEvent uses this to suppress markContentsRead() and metric updates.
@@ -38,13 +68,13 @@ struct LiquidGlassStyle {
 	bool floatingShadow = true;
 	bool drawCaustic = true;
 	bool drawCrimsonEdge = true;
-	int baseAlpha = 152;
+	int baseAlpha = 118;
 	QColor outerFill;
 };
 
-// Paint a multi-layer Telegram-iOS Liquid Glass surface with live blurred scene capture
-// (when sourceInner != nullptr), wallpaper underlay, Rust luminance-adaptive obsidian/crimson
-// smoke veil, top caustic gloss, inner crimson bounce, and 1px optical Fresnel specular rim.
+// Paint a multi-layer Telegram-iOS Ultra Liquid Glass surface with live blurred scene capture
+// (when sourceInner != nullptr), wallpaper underlay, Rust luminance-adaptive translucent obsidian/accent
+// smoke veil, luminous top caustic gloss, inner accent bounce, and 1px optical Fresnel specular rim.
 void PaintLiquidGlassSurface(
 	QPainter &p,
 	const QRectF &rect,
@@ -69,6 +99,7 @@ inline void PaintLiquidGlassSurface(
 }
 
 // Paint a circular Liquid Glass orb (corner back/more buttons, send/record orb, jump-down).
+// accentMix in [0..1] smoothly blends between neutral crystal glass (0) and active accent glass (1).
 void PaintLiquidGlassOrb(
 	QPainter &p,
 	const QRectF &rect,
@@ -77,7 +108,8 @@ void PaintLiquidGlassOrb(
 	qreal hover = 0.,
 	bool floatingShadow = true,
 	const QWidget *sourceInner = nullptr,
-	const QWidget *sourceViewport = nullptr);
+	const QWidget *sourceViewport = nullptr,
+	qreal accentMix = -1.);
 
 // Paint crisp vector Telegram frozen-account snowflake icon inside targetRect.
 void PaintFrozenSnowflake(
@@ -142,16 +174,16 @@ void PaintFrostedBar(
 	const QRect &rect,
 	bool topSpecularRim,
 	bool bottomSpecularRim,
-	int baseAlpha = 208);
+	int baseAlpha = 168);
 
-// Paint a rounded smoked obsidian / crimson Liquid Glass surface with
+// Paint a rounded smoked obsidian / accent Liquid Glass surface with
 // subtle optical depth gradient and a 1px specular border.
 void PaintGlassPanel(
 	QPainter &p,
 	const QRectF &rect,
 	qreal radius,
 	bool crimsonAccent = false,
-	int baseAlpha = 212);
+	int baseAlpha = 164);
 
 // Paint a rounded frosted glass background using cached wallpaper backdrop
 // underneath (for floating compose bars, pinned headers, inline cards).
@@ -161,9 +193,9 @@ void PaintFrostedRoundedSurface(
 	const QRectF &rect,
 	qreal radius,
 	bool crimsonAccent = false,
-	int baseAlpha = 208);
+	int baseAlpha = 148);
 
-// Paint a sleek floating obsidian/crimson glass selection card for dialog rows.
+// Paint a sleek floating obsidian/accent glass selection card for dialog rows.
 void PaintGlassDialogRow(
 	QPainter &p,
 	const QRect &geometry,
@@ -187,7 +219,7 @@ void PaintGlassServicePillRim(
 	const QRect &rect,
 	int radius);
 
-// Paint the obsidian-crimson backdrop used in Profile TopBar when no custom
+// Paint the obsidian-accent backdrop used in Profile TopBar when no custom
 // collectible gradient is set.
 void PaintProfileTopBarBackdrop(
 	QPainter &p,

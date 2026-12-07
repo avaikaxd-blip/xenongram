@@ -82,6 +82,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/notifications_manager.h"
 #include "window/themes/window_theme.h"
 #include "window/themes/window_themes_embedded.h"
+#include "xenongram/xenongram_theme.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
 #include "ui/text/text_options.h"
@@ -586,6 +587,7 @@ void Application::startDomain() {
 
 void Application::startSettingsAndBackground() {
 	Local::rewriteSettingsIfNeeded();
+	Xenongram::Theme::LoadThemePreferences(cWorkingDir());
 	Window::Theme::Background()->start();
 	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v4"_q;
 	if (!QFileInfo::exists(xenonThemeMarker)) {
@@ -615,6 +617,12 @@ void Application::startSettingsAndBackground() {
 				bg->set(Data::ThemeWallPaper());
 			}
 			Local::writeSettings();
+		}
+	}
+	if (!QFileInfo::exists(cWorkingDir() + u"tdata/xenon_accent.json"_q)) {
+		if (const auto saved = settings().themesAccentColors().get(
+				Window::Theme::EmbeddedType::Night)) {
+			Xenongram::Theme::SetAccentColor(*saved, false);
 		}
 	}
 	checkSystemDarkMode();

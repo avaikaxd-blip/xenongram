@@ -45,13 +45,19 @@ void EmojiButton::paintEvent(QPaintEvent *e) {
 		orbSide);
 
 	if (hasOrb) {
+		const auto orbAccentMix = (_colorOverride != nullptr)
+			? 0.28
+			: (isDown() ? 0.34 : 0.0);
 		Xenongram::Theme::PaintLiquidGlassOrb(
 			p,
 			orbRect,
 			this,
-			(_colorOverride != nullptr) || isDown(),
+			false,
 			over ? 1.0 : (isLoading ? 0.65 : 0.28),
-			false);
+			false,
+			nullptr,
+			nullptr,
+			orbAccentMix);
 		p.save();
 		auto clipPath = QPainterPath();
 		clipPath.addEllipse(orbRect);

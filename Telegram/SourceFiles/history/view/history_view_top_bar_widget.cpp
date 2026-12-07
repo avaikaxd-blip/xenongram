@@ -557,7 +557,7 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		property("xgBackdropViewport").value<QObject*>());
 	Xenongram::Theme::LiquidGlassStyle glassStyle;
 	glassStyle.radius = 22.;
-	glassStyle.baseAlpha = 148;
+	glassStyle.baseAlpha = 114;
 	glassStyle.floatingShadow = true;
 	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
