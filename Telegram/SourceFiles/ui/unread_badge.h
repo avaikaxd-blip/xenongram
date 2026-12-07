@@ -104,13 +104,6 @@ public:
 		QPainter &p,
 		QPoint position,
 		const style::VerifiedBadge &st);
-	int drawFrozenLeft(
-		QPainter &p,
-		not_null<PeerData*> peer,
-		QPoint position,
-		Fn<void()> repaint,
-		crl::time now,
-		bool paused);
 
 private:
 	struct EmojiStatus;

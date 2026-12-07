@@ -15,7 +15,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
-#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
@@ -154,6 +153,7 @@ struct PeerBadge::EmojiStatus {
 struct PeerBadge::BotVerifiedData {
 	QImage cache;
 	std::unique_ptr<Text::CustomEmoji> icon;
+	bool animatedSnowflake = false;
 };
 
 void UnreadBadge::setText(const QString &text, bool active) {
@@ -488,6 +488,11 @@ bool PeerBadge::ready(const BotVerifyDetails *details) const {
 	} else if (!_botVerifiedData) {
 		return false;
 	}
+	const auto isFrozenSnowflake = (details->description.text
+		== QStringLiteral("__xenon_frozen__"));
+	if (_botVerifiedData->animatedSnowflake != isFrozenSnowflake) {
+		return false;
+	}
 	if (!details->iconId) {
 		_botVerifiedData->icon = nullptr;
 	} else if (!_botVerifiedData->icon
@@ -505,11 +510,18 @@ void PeerBadge::set(
 	if (!_botVerifiedData) {
 		_botVerifiedData = std::make_unique<BotVerifiedData>();
 	}
+	const auto isFrozenSnowflake = (details->description.text
+		== QStringLiteral("__xenon_frozen__"));
+	_botVerifiedData->animatedSnowflake = isFrozenSnowflake;
 	if (details->iconId) {
-		_botVerifiedData->icon = CreateBotVerifiedEmoji(
-			details->iconId,
-			std::move(factory),
-			std::move(repaint));
+		_botVerifiedData->icon = isFrozenSnowflake
+			? factory(
+				Data::SerializeCustomEmojiId(details->iconId),
+				{ .repaint = std::move(repaint) })
+			: CreateBotVerifiedEmoji(
+				details->iconId,
+				std::move(factory),
+				std::move(repaint));
 	}
 }
 
@@ -523,51 +535,15 @@ int PeerBadge::drawVerified(
 	}
 	if (const auto icon = data->icon.get()) {
 		icon->paint(p, {
-			.textColor = st.color->c,
+			.textColor = data->animatedSnowflake
+				? st::windowFg->c
+				: st.color->c,
 			.now = crl::now(),
-			.position = position + st.position,
+			.position = data->animatedSnowflake
+				? position
+				: (position + st.position),
 		});
 		return icon->width();
-	}
-	return 0;
-}
-
-int PeerBadge::drawFrozenLeft(
-		QPainter &p,
-		not_null<PeerData*> peer,
-		QPoint position,
-		Fn<void()> repaint,
-		crl::time now,
-		bool paused) {
-	const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
-		&peer->session());
-	if (snowId) {
-		const auto expected = Data::SerializeCustomEmojiId(snowId);
-		if (!_botVerifiedData) {
-			_botVerifiedData = std::make_unique<BotVerifiedData>();
-		}
-		if (!_botVerifiedData->icon
-			|| _botVerifiedData->icon->entityData() != expected) {
-			_botVerifiedData->icon = peer->owner().customEmojiManager().create(
-				snowId,
-				std::move(repaint),
-				Data::CustomEmojiSizeTag::Normal);
-		}
-		if (const auto icon = _botVerifiedData->icon.get()) {
-			icon->paint(p, {
-				.textColor = st::windowFg->c,
-				.now = now ? now : crl::now(),
-				.position = position,
-				.paused = paused,
-			});
-			return icon->width();
-		}
-	}
-	if (const auto emoji = Ui::Emoji::Find(QStringLiteral("\u2744\uFE0F"))) {
-		const auto size = Ui::Emoji::GetSizeNormal();
-		const auto logical = size / style::DevicePixelRatio();
-		Ui::Emoji::Draw(p, emoji, size, position.x(), position.y());
-		return logical;
 	}
 	return 0;
 }

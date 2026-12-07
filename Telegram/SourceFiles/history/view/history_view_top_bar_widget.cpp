@@ -60,6 +60,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
+#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/unread_badge.h"
@@ -744,14 +745,30 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			namewidth -= skip + st::dialogsChatTypeSkip;
 		} else if (Xenongram::IsPeerLocallyFrozen(namePeer)) {
 			const auto position = QPoint{ nameleft, nametop };
-			const auto skip = _titleBadge.drawFrozenLeft(
-				p,
-				namePeer,
-				position,
-				[=] { update(); },
-				now,
-				_controller->isGifPausedAtLeastFor(
-					Window::GifPauseReason::Any));
+			auto skip = 0;
+			if (const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+					&namePeer->session())) {
+				const auto frozenInfo = ::Ui::BotVerifyDetails{
+					.iconId = snowId,
+					.description = { QStringLiteral("__xenon_frozen__") },
+				};
+				if (!_titleBadge.ready(&frozenInfo)) {
+					_titleBadge.set(
+						&frozenInfo,
+						namePeer->owner().customEmojiManager().factory(
+							Data::CustomEmojiSizeTag::Normal),
+						[=] { update(); });
+				}
+				skip = _titleBadge.drawVerified(
+					p,
+					position,
+					st::dialogsVerifiedColors);
+			} else if (const auto emoji = ::Ui::Emoji::Find(
+					QStringLiteral("\u2744\uFE0F"))) {
+				const auto size = ::Ui::Emoji::GetSizeNormal();
+				::Ui::Emoji::Draw(p, emoji, size, position.x(), position.y());
+				skip = size / style::DevicePixelRatio();
+			}
 			if (skip > 0) {
 				nameleft += skip + st::dialogsChatTypeSkip;
 				namewidth -= skip + st::dialogsChatTypeSkip;

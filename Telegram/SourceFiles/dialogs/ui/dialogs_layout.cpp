@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/text/text_options.h"
 #include "ui/text/text_utilities.h"
+#include "ui/emoji_config.h"
 #include "ui/empty_userpic.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
@@ -640,13 +641,28 @@ void PaintRow(
 			|| (!(flags & Flag::SavedMessages) && !(flags & Flag::MyNotes)))
 		&& Xenongram::IsPeerLocallyFrozen(from)) {
 		const auto position = rectForName.topLeft();
-		const auto skip = rowBadge.drawFrozenLeft(
-			p,
-			from,
-			position,
-			customEmojiRepaint,
-			context.now,
-			context.paused);
+		auto skip = 0;
+		if (const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+				&from->session())) {
+			const auto frozenInfo = ::Ui::BotVerifyDetails{
+				.iconId = snowId,
+				.description = { QStringLiteral("__xenon_frozen__") },
+			};
+			if (!rowBadge.ready(&frozenInfo)) {
+				rowBadge.set(
+					&frozenInfo,
+					from->owner().customEmojiManager().factory(
+						Data::CustomEmojiSizeTag::Normal),
+					customEmojiRepaint);
+			}
+			const auto &st = Ui::VerifiedStyle(context);
+			skip = rowBadge.drawVerified(p, position, st);
+		} else if (const auto emoji = ::Ui::Emoji::Find(
+				QStringLiteral("\u2744\uFE0F"))) {
+			const auto size = ::Ui::Emoji::GetSizeNormal();
+			::Ui::Emoji::Draw(p, emoji, size, position.x(), position.y());
+			skip = size / style::DevicePixelRatio();
+		}
 		if (skip > 0) {
 			rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
 		}
