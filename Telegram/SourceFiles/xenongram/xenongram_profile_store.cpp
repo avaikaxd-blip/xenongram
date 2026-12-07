@@ -7,6 +7,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "apiwrap.h"
 #include "base/unixtime.h"
 #include "base/weak_ptr.h"
+#include "chat_helpers/stickers_emoji_pack.h"
 #include "data/components/recent_shared_media_gifts.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
@@ -21,6 +22,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
+#include "ui/emoji_config.h"
 
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
@@ -709,6 +711,296 @@ QString FormatOrganizationVerifyText(const QString &organization) {
 	return IsCyrillicInterface()
 		? QStringLiteral("Этот пользователь верифицирован организацией «%1».").arg(clean)
 		: QStringLiteral("This user was verified by the organization \"%1\".").arg(clean);
+}
+
+QString FormatScamWarningText(bool isChannel) {
+	if (IsCyrillicInterface()) {
+		return isChannel
+			? QStringLiteral("Внимание: многие пользователи пожаловались на этот канал как на мошеннический. Будьте осторожны, особенно если у вас просят деньги.")
+			: QStringLiteral("Внимание: многие пользователи пожаловались на этот аккаунт как на мошеннический. Будьте осторожны, особенно если у вас просят деньги.");
+	}
+	return isChannel
+		? QStringLiteral("Warning: Many users reported this channel as a scam. Please be careful, especially if it asks you for money.")
+		: QStringLiteral("Warning: Many users reported this account as a scam. Please be careful, especially if it asks you for money.");
+}
+
+QString FormatFakeWarningText(bool isChannel) {
+	if (IsCyrillicInterface()) {
+		return isChannel
+			? QStringLiteral("Внимание: многие пользователи сообщили, что этот канал выдаёт себя за другого человека или организацию.")
+			: QStringLiteral("Внимание: многие пользователи сообщили, что этот аккаунт выдаёт себя за другого человека или организацию.");
+	}
+	return isChannel
+		? QStringLiteral("Warning: Many users reported that this channel impersonates another person or organization.")
+		: QStringLiteral("Warning: Many users reported that this account impersonates another person or organization.");
+}
+
+namespace {
+
+std::map<std::pair<const Main::Session*, QString>, DocumentId> &VerifyIconCache() {
+	static std::map<std::pair<const Main::Session*, QString>, DocumentId> cache;
+	return cache;
+}
+
+std::map<const Main::Session*, DocumentId> &SnowflakeStatusCache() {
+	static std::map<const Main::Session*, DocumentId> cache;
+	return cache;
+}
+
+std::map<const Main::Session*, bool> &PrewarmedSessions() {
+	static std::map<const Main::Session*, bool> map;
+	return map;
+}
+
+[[nodiscard]] QString NormalizeVerifySourceUsername(const QString &raw) {
+	auto s = raw.trimmed();
+	if (s.startsWith(QStringLiteral("https://"), Qt::CaseInsensitive)) {
+		s = s.mid(8);
+	} else if (s.startsWith(QStringLiteral("http://"), Qt::CaseInsensitive)) {
+		s = s.mid(7);
+	}
+	for (const auto &prefix : {
+			QStringLiteral("t.me/"),
+			QStringLiteral("telegram.me/"),
+			QStringLiteral("telegram.dog/") }) {
+		if (s.startsWith(prefix, Qt::CaseInsensitive)) {
+			s = s.mid(prefix.size());
+			break;
+		}
+	}
+	if (const auto slash = s.indexOf(u'/'); slash >= 0) {
+		s = s.left(slash);
+	}
+	if (const auto q = s.indexOf(u'?'); q >= 0) {
+		s = s.left(q);
+	}
+	while (s.startsWith(u'@')) {
+		s = s.mid(1);
+	}
+	return s.trimmed();
+}
+
+} // namespace
+
+DocumentId ResolveTelegramSnowflakeDocumentId(not_null<Main::Session*> session) {
+	// 1. Official Telegram RestrictedEmoji / AnimatedEmoji pack ❄️.
+	const auto emoji = Ui::Emoji::Find(QStringLiteral("\u2744\uFE0F"));
+	const auto emojiPlain = emoji ? emoji : Ui::Emoji::Find(QStringLiteral("\u2744"));
+	if (emojiPlain) {
+		if (const auto id = session->emojiStickersPack().standardEmojiDocument(emojiPlain)) {
+			return id;
+		}
+		if (const auto sticker = session->emojiStickersPack().stickerForEmoji(emojiPlain)) {
+			if (sticker.document) {
+				return sticker.document->id;
+			}
+		}
+	}
+	// 2. Cached real Telegram animated ❄️ status document (e.g. from @cold).
+	if (const auto it = SnowflakeStatusCache().find(session.get());
+			it != SnowflakeStatusCache().end() && it->second != 0) {
+		return it->second;
+	}
+	// 3. Installed custom emoji sets containing ❄️.
+	for (const auto &[setId, set] : session->data().stickers().sets()) {
+		(void)setId;
+		if (!set) {
+			continue;
+		}
+		for (const auto doc : set->stickers) {
+			if (doc && doc->sticker()) {
+				const auto &alt = doc->sticker()->alt;
+				if (alt == QStringLiteral("\u2744\uFE0F")
+					|| alt == QStringLiteral("\u2744")) {
+					return doc->id;
+				}
+			}
+		}
+	}
+	return 0;
+}
+
+void FetchTelegramSnowflakeDocumentId(
+		not_null<Main::Session*> session,
+		Fn<void(DocumentId)> done) {
+	if (const auto existing = ResolveTelegramSnowflakeDocumentId(session)) {
+		if (done) {
+			done(existing);
+		}
+		return;
+	}
+	const auto weak = base::make_weak(session);
+	session->api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(QStringLiteral("cold")),
+		MTP_string(QString())
+	)).done([weak, done](const MTPcontacts_ResolvedPeer &result) {
+		const auto strong = weak.get();
+		if (!strong) {
+			return;
+		}
+		const auto &data = result.data();
+		strong->data().processUsers(data.vusers());
+		strong->data().processChats(data.vchats());
+		const auto peer = strong->data().peerLoaded(peerFromMTP(data.vpeer()));
+		DocumentId resolved = 0;
+		if (peer) {
+			if (const auto bv = peer->botVerifyDetails(); bv && bv->iconId) {
+				VerifyIconCache()[{ strong, QStringLiteral("cold") }] = bv->iconId;
+			}
+			if (const auto sid = peer->emojiStatusId().documentId) {
+				SnowflakeStatusCache()[strong] = sid;
+				resolved = sid;
+			}
+		}
+		if (!resolved) {
+			resolved = ResolveTelegramSnowflakeDocumentId(strong);
+		}
+		if (done) {
+			done(resolved);
+		}
+	}).fail([weak, done](const MTP::Error &) {
+		const auto strong = weak.get();
+		if (done) {
+			done(strong ? ResolveTelegramSnowflakeDocumentId(strong) : 0);
+		}
+	}).send();
+}
+
+void ResolveBotVerifyIconFromUsername(
+		not_null<Main::Session*> session,
+		const QString &usernameOrId,
+		Fn<void(DocumentId iconId, QString error)> done) {
+	const auto raw = usernameOrId.trimmed();
+	if (raw.isEmpty()) {
+		if (done) {
+			done(0, QStringLiteral("Укажите @username или Document ID."));
+		}
+		return;
+	}
+	bool okNum = false;
+	const auto numId = raw.toULongLong(&okNum);
+	if (okNum && numId != 0) {
+		if (done) {
+			done(DocumentId(numId), QString());
+		}
+		return;
+	}
+	const auto clean = NormalizeVerifySourceUsername(raw);
+	const auto key = clean.toLower();
+	if (key.isEmpty()) {
+		if (done) {
+			done(0, QStringLiteral("Некорректный @username."));
+		}
+		return;
+	}
+	if (const auto it = VerifyIconCache().find({ session.get(), key });
+			it != VerifyIconCache().end() && it->second != 0) {
+		if (done) {
+			done(it->second, QString());
+		}
+		return;
+	}
+	if (const auto existing = session->data().peerByUsername(clean)) {
+		if (const auto bv = existing->botVerifyDetails(); bv && bv->iconId) {
+			VerifyIconCache()[{ session.get(), key }] = bv->iconId;
+			if (key == QStringLiteral("cold") && existing->emojiStatusId().documentId) {
+				SnowflakeStatusCache()[session.get()] = existing->emojiStatusId().documentId;
+			}
+			if (done) {
+				done(bv->iconId, QString());
+			}
+			return;
+		}
+	}
+	const auto weak = base::make_weak(session);
+	session->api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(clean),
+		MTP_string(QString())
+	)).done([weak, clean, key, done](const MTPcontacts_ResolvedPeer &result) {
+		const auto strong = weak.get();
+		if (!strong) {
+			return;
+		}
+		const auto &data = result.data();
+		strong->data().processUsers(data.vusers());
+		strong->data().processChats(data.vchats());
+		const auto peer = strong->data().peerLoaded(peerFromMTP(data.vpeer()));
+		if (!peer) {
+			if (done) {
+				done(0, QStringLiteral("Аккаунт @%1 не найден.").arg(clean));
+			}
+			return;
+		}
+		if (key == QStringLiteral("cold") && peer->emojiStatusId().documentId) {
+			SnowflakeStatusCache()[strong] = peer->emojiStatusId().documentId;
+		}
+		if (const auto bv = peer->botVerifyDetails(); bv && bv->iconId) {
+			VerifyIconCache()[{ strong, key }] = bv->iconId;
+			if (done) {
+				done(bv->iconId, QString());
+			}
+			return;
+		}
+		if (const auto u = peer->asUser()) {
+			strong->api().request(MTPusers_GetFullUser(
+				u->inputUser()
+			)).done([weak, clean, key, peerId = u->id, done](
+					const MTPusers_UserFull &fullRes) {
+				const auto strongInner = weak.get();
+				if (!strongInner) {
+					return;
+				}
+				const auto &fullData = fullRes.data();
+				strongInner->data().processUsers(fullData.vusers());
+				strongInner->data().processChats(fullData.vchats());
+				DocumentId iconId = 0;
+				if (const auto bv = fullData.vfull_user().data().vbot_verification()) {
+					iconId = bv->data().vicon().v;
+				}
+				if (!iconId) {
+					if (const auto p = strongInner->data().peerLoaded(peerId)) {
+						if (const auto d = p->botVerifyDetails()) {
+							iconId = d->iconId;
+						}
+					}
+				}
+				if (iconId) {
+					VerifyIconCache()[{ strongInner, key }] = iconId;
+					if (done) {
+						done(iconId, QString());
+					}
+				} else if (done) {
+					done(0, QStringLiteral("У @%1 нет иконки верификации организации.").arg(clean));
+				}
+			}).fail([clean, done](const MTP::Error &err) {
+				if (done) {
+					done(0, QStringLiteral("Ошибка загрузки @%1 (%2).").arg(clean, err.type()));
+				}
+			}).send();
+			return;
+		}
+		if (done) {
+			done(0, QStringLiteral("У @%1 нет иконки верификации организации.").arg(clean));
+		}
+	}).fail([clean, done](const MTP::Error &err) {
+		if (done) {
+			done(0, QStringLiteral("Не удалось найти @%1 (%2).").arg(clean, err.type()));
+		}
+	}).send();
+}
+
+void PrewarmOfficialVerifyIcons(not_null<Main::Session*> session) {
+	// Trigger loading of Telegram's official RestrictedEmoji animated ❄️ pack too.
+	(void)ResolveTelegramSnowflakeDocumentId(session);
+	auto &prewarmed = PrewarmedSessions();
+	if (prewarmed[session.get()]) {
+		return;
+	}
+	prewarmed[session.get()] = true;
+	ResolveBotVerifyIconFromUsername(session, QStringLiteral("monk"), nullptr);
+	ResolveBotVerifyIconFromUsername(session, QStringLiteral("cold"), nullptr);
 }
 
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam) {
@@ -1489,6 +1781,16 @@ void UnregisterSession(not_null<Main::Session*> session) {
 			++it;
 		}
 	}
+	auto &vcache = VerifyIconCache();
+	for (auto it = vcache.begin(); it != vcache.end();) {
+		if (it->first.first == session) {
+			it = vcache.erase(it);
+		} else {
+			++it;
+		}
+	}
+	SnowflakeStatusCache().erase(session.get());
+	PrewarmedSessions().erase(session.get());
 }
 
 } // namespace Xenongram

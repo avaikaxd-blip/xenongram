@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/business/settings_chat_intro.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "settings/sections/settings_credits.h" // BuyStarsHandler
 #include "settings/sections/settings_premium.h"
 #include "ui/chat/chat_style.h"
@@ -499,7 +500,15 @@ auto GenerateNewPeerInfo(
 			copy));
 
 		const auto details = user->botVerifyDetails();
-		const auto text = details
+		const auto text = user->isScam()
+			? Ui::Text::IconEmoji(
+				&st::newPeerNonOfficial
+			).append(' ').append(Xenongram::FormatScamWarningText(false))
+			: user->isFake()
+			? Ui::Text::IconEmoji(
+				&st::newPeerNonOfficial
+			).append(' ').append(Xenongram::FormatFakeWarningText(false))
+			: details
 			? Data::SingleCustomEmoji(
 				details->iconId
 			).append(' ').append(details->description)

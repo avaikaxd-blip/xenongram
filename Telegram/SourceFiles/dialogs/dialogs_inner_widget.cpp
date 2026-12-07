@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_inner_widget.h"
 
+#include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_theme.h"
 
 #include "api/api_chat_filters.h"
@@ -2105,6 +2106,18 @@ void InnerWidget::paintPeerSearchResult(
 		const auto position = rectForName.topLeft();
 		const auto skip = result->badge.drawVerified(p, position, st);
 		rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
+	} else if (Xenongram::IsPeerLocallyFrozen(peer)) {
+		const auto position = rectForName.topLeft();
+		const auto skip = result->badge.drawFrozenLeft(
+			p,
+			peer,
+			position,
+			[=] { updateSearchResult(peer); },
+			context.now,
+			context.paused);
+		if (skip > 0) {
+			rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
+		}
 	} else if (const auto chatTypeIcon = Ui::ChatTypeIcon(peer, context)) {
 		chatTypeIcon->paint(p, rectForName.topLeft(), context.width);
 		rectForName.setLeft(rectForName.left()

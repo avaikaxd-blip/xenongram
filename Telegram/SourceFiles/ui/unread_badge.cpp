@@ -15,12 +15,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
+#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/rect.h"
 #include "ui/unread_badge_paint.h"
 #include "xenongram/xenongram_profile_store.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_dialogs.h"
 
@@ -283,58 +283,10 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 
 	const auto peer = descriptor.peer;
 	if (Xenongram::IsPeerLocallyFrozen(peer)) {
-		const auto size = std::max(
-			15,
-			descriptor.premium
-				? descriptor.premium->width()
-				: st::dialogsPremiumIcon.icon.width());
-		const auto rectForName = descriptor.rectForName;
-		const auto skip = st::dialogsScamSkip;
-		const auto left = rectForName.x()
-			+ std::min(
-				descriptor.nameWidth + skip,
-				rectForName.width() - size);
-		const auto top = rectForName.y() + (rectForName.height() - size) / 2;
-		const auto color = descriptor.premiumFg
-			? (*descriptor.premiumFg)->c
-			: QColor(94, 206, 255);
-		const auto frozenId = EmojiStatusId{
-			.documentId = DocumentId(Xenongram::Theme::kAnimatedFreezeSnowflakeId),
-		};
-		if (!_emojiStatus) {
-			_emojiStatus = std::make_unique<EmojiStatus>();
-			_emojiStatus->skip = 0;
+		if (_emojiStatus) {
+			_emojiStatus->painted = false;
 		}
-		if (_emojiStatus->id != frozenId || !_emojiStatus->emoji) {
-			_emojiStatus->id = frozenId;
-			_emojiStatus->emoji = Xenongram::Theme::TryCreateBuiltinCustomEmoji(
-				Xenongram::Theme::kAnimatedFreezeSnowflakeId,
-				[r = descriptor.customEmojiRepaint] {
-					if (r) {
-						r();
-					}
-				},
-				size);
-		}
-		if (_emojiStatus->emoji) {
-			_emojiStatus->lastPosition = QPoint(left, top);
-			_emojiStatus->lastColor = (color.lightness() > 210)
-				? QColor(224, 246, 255)
-				: QColor(94, 206, 255);
-			_emojiStatus->painted = true;
-			_emojiStatus->emoji->paint(p, {
-				.textColor = _emojiStatus->lastColor,
-				.now = descriptor.now,
-				.position = _emojiStatus->lastPosition,
-				.paused = descriptor.paused,
-			});
-		} else {
-			Xenongram::Theme::PaintAnimatedFrozenSnowflake(
-				p,
-				QRectF(left, top, size, size),
-				(color.lightness() > 210) ? QColor(210, 244, 255) : QColor(94, 206, 255));
-		}
-		return skip + size;
+		return 0;
 	}
 	if (const auto type = ChooseTextBadge(descriptor)) {
 		if (_emojiStatus) {
@@ -454,8 +406,9 @@ int PeerBadge::drawPremiumEmojiStatus(
 		auto created = manager.create(
 			Data::EmojiStatusCustomId(id),
 			descriptor.customEmojiRepaint);
-		_emojiStatus->emoji = (id.documentId == DocumentId(
-				Xenongram::Theme::kAnimatedFreezeSnowflakeId))
+		const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+			&peer->session());
+		_emojiStatus->emoji = (snowId && id.documentId == snowId)
 			? std::move(created)
 			: MakeWrappedEmoji<LimitedLoopsEmoji>(
 				std::move(created),
@@ -575,6 +528,46 @@ int PeerBadge::drawVerified(
 			.position = position + st.position,
 		});
 		return icon->width();
+	}
+	return 0;
+}
+
+int PeerBadge::drawFrozenLeft(
+		QPainter &p,
+		not_null<PeerData*> peer,
+		QPoint position,
+		Fn<void()> repaint,
+		crl::time now,
+		bool paused) {
+	const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+		&peer->session());
+	if (snowId) {
+		const auto expected = Data::SerializeCustomEmojiId(snowId);
+		if (!_botVerifiedData) {
+			_botVerifiedData = std::make_unique<BotVerifiedData>();
+		}
+		if (!_botVerifiedData->icon
+			|| _botVerifiedData->icon->entityData() != expected) {
+			_botVerifiedData->icon = peer->owner().customEmojiManager().create(
+				snowId,
+				std::move(repaint),
+				Data::CustomEmojiSizeTag::Normal);
+		}
+		if (const auto icon = _botVerifiedData->icon.get()) {
+			icon->paint(p, {
+				.textColor = st::windowFg->c,
+				.now = now ? now : crl::now(),
+				.position = position,
+				.paused = paused,
+			});
+			return icon->width();
+		}
+	}
+	if (const auto emoji = Ui::Emoji::Find(QStringLiteral("\u2744\uFE0F"))) {
+		const auto size = Ui::Emoji::GetSizeNormal();
+		const auto logical = size / style::DevicePixelRatio();
+		Ui::Emoji::Draw(p, emoji, size, position.x(), position.y());
+		return logical;
 	}
 	return 0;
 }

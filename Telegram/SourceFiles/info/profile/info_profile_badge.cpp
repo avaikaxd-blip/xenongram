@@ -7,7 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_badge.h"
 
-#include "base/timer.h"
+#include "chat_helpers/stickers_emoji_pack.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
 #include "data/data_emoji_statuses.h"
@@ -20,9 +20,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "ui/text/text_custom_emoji.h"
 #include "ui/widgets/buttons.h"
+#include "ui/emoji_config.h"
 #include "ui/painter.h"
 #include "ui/power_saving.h"
-#include "xenongram/xenongram_theme.h"
+#include "xenongram/xenongram_profile_store.h"
 
 #include "styles/style_info.h"
 
@@ -134,12 +135,14 @@ void Badge::setContent(Content content) {
 			if (_content.badge == BadgeType::BotVerified) {
 				_emojiStatus = MakeWrappedEmoji<Ui::Text::FirstFrameEmoji>(
 					std::move(_emojiStatus));
-			} else if (_customStatusLoopsLimit > 0
-				&& id.documentId != DocumentId(
-					Xenongram::Theme::kAnimatedFreezeSnowflakeId)) {
-				_emojiStatus = MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
-					std::move(_emojiStatus),
-					_customStatusLoopsLimit);
+			} else if (_customStatusLoopsLimit > 0) {
+				const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+					_session);
+				if (!snowId || id.documentId != snowId) {
+					_emojiStatus = MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
+						std::move(_emojiStatus),
+						_customStatusLoopsLimit);
+				}
 			}
 		}
 		const auto width = emoji + (icon ? icon->width() : 0);
@@ -216,27 +219,37 @@ void Badge::setContent(Content content) {
 			}, _view->lifetime());
 	} break;
 	case BadgeType::Frozen: {
-		const auto &style = st();
-		const auto iconSize = std::max(16, style.premium.width());
+		const auto id = _content.emojiStatusId;
+		const auto emojiPx = Data::FrameSizeFromTag(sizeTag())
+			/ style::DevicePixelRatio();
+		const auto iconSize = std::max(16, emojiPx);
+		if (id.documentId) {
+			_emojiStatus = _session->data().customEmojiManager().create(
+				Data::EmojiStatusCustomId(id),
+				[raw = _view.data()] { raw->update(); },
+				sizeTag());
+		}
 		_view->resize(iconSize, iconSize);
-		const auto animTimer = _view->lifetime().make_state<base::Timer>(
-			[badge = _view.data()] {
-				if (badge->isVisible()) {
-					badge->update();
-				}
-			});
-		animTimer->callEach(33);
 		_view->paintRequest(
 		) | rpl::on_next([=, badge = _view.data()] {
-			QPainter p(badge);
-			const auto isBrightSurface = _overrideSt
-				&& (_overrideSt->premiumFg->c.lightness() > 210);
-			Xenongram::Theme::PaintAnimatedFrozenSnowflake(
-				p,
-				QRectF(badge->rect()).adjusted(1., 1., -1., -1.),
-				isBrightSurface
-					? QColor(216, 246, 255)
-					: QColor(94, 206, 255));
+			if (_emojiStatus) {
+				Painter p(badge);
+				_emojiStatus->paint(p, {
+					.textColor = st().premiumFg->c,
+					.now = crl::now(),
+					.paused = (_animationPaused && _animationPaused()),
+				});
+			} else if (const auto em = Ui::Emoji::Find(QStringLiteral("\u2744\uFE0F"))) {
+				QPainter p(badge);
+				const auto size = Ui::Emoji::GetSizeNormal();
+				const auto logical = size / style::DevicePixelRatio();
+				Ui::Emoji::Draw(
+					p,
+					em,
+					size,
+					(badge->width() - logical) / 2,
+					(badge->height() - logical) / 2);
+			}
 		}, _view->lifetime());
 	} break;
 	}
@@ -342,10 +355,23 @@ rpl::producer<Badge::Content> VerifiedContentForPeer(
 
 rpl::producer<Badge::Content> BotVerifyBadgeForPeer(
 		not_null<PeerData*> peer) {
-	return peer->session().changes().peerFlagsValue(
-		peer,
-		Data::PeerUpdate::Flag::VerifyInfo
-	) | rpl::map([=] {
+	return rpl::combine(
+		peer->session().changes().peerFlagsValue(
+			peer,
+			Data::PeerUpdate::Flag::VerifyInfo
+				| Data::PeerUpdate::Flag::FullInfo
+				| Data::PeerUpdate::Flag::Name),
+		rpl::single(rpl::empty) | rpl::then(
+			peer->session().emojiStickersPack().refreshed())
+	) | rpl::map([=](auto, auto) {
+		if (Xenongram::IsPeerLocallyFrozen(peer)) {
+			return Badge::Content{
+				.badge = BadgeType::Frozen,
+				.emojiStatusId = {
+					Xenongram::ResolveTelegramSnowflakeDocumentId(&peer->session()),
+				},
+			};
+		}
 		const auto info = peer->botVerifyDetails();
 		return Badge::Content{
 			.badge = info ? BadgeType::BotVerified : BadgeType::None,

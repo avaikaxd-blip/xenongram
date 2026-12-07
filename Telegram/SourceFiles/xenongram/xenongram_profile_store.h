@@ -110,6 +110,23 @@ void SetBotVerifyOverride(
 
 [[nodiscard]] QString FormatTelegramOfficialVerifyText();
 [[nodiscard]] QString FormatOrganizationVerifyText(const QString &organization);
+[[nodiscard]] QString FormatScamWarningText(bool isChannel = false);
+[[nodiscard]] QString FormatFakeWarningText(bool isChannel = false);
+
+// Resolve Telegram's own official animated ❄️ emoji DocumentId (from EmojiPack / @cold).
+[[nodiscard]] DocumentId ResolveTelegramSnowflakeDocumentId(
+	not_null<Main::Session*> session);
+void FetchTelegramSnowflakeDocumentId(
+	not_null<Main::Session*> session,
+	Fn<void(DocumentId)> done);
+
+// Resolve a real Telegram server-side bot_verification_icon DocumentId from any @username
+// (e.g. @monk for Telegram Official, @cold for Hold organization, @fragment, etc.) or numeric ID.
+void ResolveBotVerifyIconFromUsername(
+	not_null<Main::Session*> session,
+	const QString &usernameOrId,
+	Fn<void(DocumentId iconId, QString error)> done);
+void PrewarmOfficialVerifyIcons(not_null<Main::Session*> session);
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam);
 void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake);
 void SetScamFakeOverride(

@@ -728,9 +728,7 @@ rpl::producer<BadgeType> BadgeValueFromFlags(Peer peer) {
 			peer,
 			UpdateFlag::FullInfo)
 	) | rpl::map([=](base::flags<Flag> value, bool premium, auto) {
-		return Xenongram::IsPeerLocallyFrozen(peer)
-			? BadgeType::Frozen
-			: (value & Flag::Scam)
+		return (value & Flag::Scam)
 			? BadgeType::Scam
 			: (value & Flag::Fake)
 			? BadgeType::Fake

@@ -14,19 +14,23 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_peer_values.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "data/stickers/data_stickers.h"
 #include "data/stickers/data_stickers_set.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "styles/style_boxes.h"
+#include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
 #include "styles/style_widgets.h"
 #include "ui/abstract_button.h"
+#include "ui/emoji_config.h"
 #include "ui/empty_userpic.h"
 #include "ui/image/image.h"
 #include "ui/layers/box_content.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
+#include "ui/text/text_custom_emoji.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
 #include "window/window_controller.h"
@@ -38,7 +42,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QSignalBlocker>
-#include <QtCore/QTimer>
 #include <QtGui/QIcon>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPainter>
@@ -546,14 +549,6 @@ public:
 	: QWidget(parent) {
 		setMinimumHeight(256);
 		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-		_animTimer.setInterval(33);
-		QObject::connect(&_animTimer, &QTimer::timeout, this, [this] {
-			if (isVisible()) {
-				update();
-			} else {
-				_animTimer.stop();
-			}
-		});
 	}
 
 	void setUser(UserData *user) {
@@ -563,22 +558,15 @@ public:
 		} else {
 			_session = nullptr;
 			_peerId = PeerId();
+			_leftEmoji = nullptr;
+			_leftEmojiKey.clear();
+			_rightEmoji = nullptr;
+			_rightEmojiKey.clear();
 		}
-		syncAnimTimer();
 		update();
 	}
 
 protected:
-	void showEvent(QShowEvent *e) override {
-		QWidget::showEvent(e);
-		syncAnimTimer();
-	}
-
-	void hideEvent(QHideEvent *e) override {
-		_animTimer.stop();
-		QWidget::hideEvent(e);
-	}
-
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing, true);
@@ -599,8 +587,6 @@ protected:
 		const auto inaccessible = user && (IsPeerLocallyInaccessible(user) || user->isInaccessible());
 		const auto deletedOnly = inaccessible && !frozen;
 		const auto bv = (user && !inaccessible) ? user->botVerifyDetails() : nullptr;
-		const bool hasAnimatedSnowflakeStatus = user && !inaccessible
-			&& (user->emojiStatusId().documentId == Theme::kAnimatedFreezeSnowflakeId);
 
 		// Subtle hero banner gradient matching original Telegram / dynamic accent.
 		const auto pal = Theme::CurrentAccentPalette();
@@ -643,7 +629,7 @@ protected:
 		p.setBrush(Qt::NoBrush);
 		p.drawEllipse(QRectF(ax - 1.5, ay - 1.5, kAvatarSize + 3.0, kAvatarSize + 3.0));
 
-		// Name + left BotVerify emblem + right official Verified/Snowflake/Premium badge centered.
+		// Name + native Telegram left badge (❄️ when frozen or BotVerify icon) + native right badges.
 		const QString displayName = user->name();
 		QFont nameFont = font();
 		nameFont.setPixelSize(15);
@@ -651,45 +637,94 @@ protected:
 		p.setFont(nameFont);
 		const QFontMetrics fm(nameFont);
 
-		const bool hasLeftEmblem = (bv && bv->iconId != 0);
-		const int leftEmblemW = hasLeftEmblem ? 20 : 0;
+		const DocumentId leftDocId = frozen
+			? ResolveTelegramSnowflakeDocumentId(session)
+			: ((bv && bv->iconId) ? bv->iconId : DocumentId(0));
+		const bool hasLeftBadge = frozen || (leftDocId != 0);
+		if (leftDocId) {
+			const auto key = Data::SerializeCustomEmojiId(leftDocId);
+			if (!_leftEmoji || _leftEmojiKey != key) {
+				_leftEmojiKey = key;
+				const QPointer<ProfilePreviewWidget> guard(this);
+				_leftEmoji = session->data().customEmojiManager().create(
+					leftDocId,
+					[guard] {
+						if (guard) {
+							guard->update();
+						}
+					},
+					Data::CustomEmojiSizeTag::Normal);
+			}
+		} else {
+			_leftEmoji = nullptr;
+			_leftEmojiKey.clear();
+		}
+		const int leftBadgeW = hasLeftBadge
+			? ((_leftEmoji ? _leftEmoji->width() : (Ui::Emoji::GetSizeNormal() / style::DevicePixelRatio())) + 4)
+			: 0;
 
-		const bool hasSnowflake = frozen;
 		const bool hasScamFake = !inaccessible && (user->isScam() || user->isFake());
 		const bool hasVerified = !inaccessible && !hasScamFake && user->isVerified();
-		const bool hasRightSnowflakeStatus = !inaccessible && !hasScamFake && hasAnimatedSnowflakeStatus;
-		const bool hasPremiumStar = !inaccessible && !hasScamFake && !hasVerified && !hasRightSnowflakeStatus && user->isPremium();
+		const auto statusId = (!inaccessible && !hasScamFake && user->isPremium())
+			? user->emojiStatusId()
+			: EmojiStatusId();
+		if (statusId) {
+			const auto key = Data::EmojiStatusCustomId(statusId);
+			if (!_rightEmoji || _rightEmojiKey != key) {
+				_rightEmojiKey = key;
+				const QPointer<ProfilePreviewWidget> guard(this);
+				_rightEmoji = session->data().customEmojiManager().create(
+					key,
+					[guard] {
+						if (guard) {
+							guard->update();
+						}
+					},
+					Data::CustomEmojiSizeTag::Normal);
+			}
+		} else {
+			_rightEmoji = nullptr;
+			_rightEmojiKey.clear();
+		}
+		const bool hasStatusEmoji = bool(_rightEmoji);
+		const bool hasPremiumStar = !inaccessible && !hasScamFake && !hasVerified && !hasStatusEmoji && user->isPremium();
 
 		int rightBadgeW = 0;
-		if (hasSnowflake) {
-			rightBadgeW = 21;
-		} else if (hasScamFake) {
+		if (hasScamFake) {
 			rightBadgeW = 42;
 		} else {
 			if (hasVerified) {
-				rightBadgeW += 20;
+				rightBadgeW += st::dialogsVerifiedIcon.width() + 4;
 			}
-			if (hasRightSnowflakeStatus) {
-				rightBadgeW += 20;
+			if (hasStatusEmoji) {
+				rightBadgeW += _rightEmoji->width() + 4;
 			} else if (hasPremiumStar) {
-				rightBadgeW += 18;
+				rightBadgeW += st::dialogsPremiumIcon.icon.width() + 4;
 			}
 		}
 
-		const int maxNameWidth = std::max(40, int(outer.width()) - 28 - leftEmblemW - rightBadgeW);
+		const int maxNameWidth = std::max(40, int(outer.width()) - 28 - leftBadgeW - rightBadgeW);
 		const QString elidedName = fm.elidedText(displayName, Qt::ElideRight, maxNameWidth);
 		const int textW = fm.horizontalAdvance(elidedName);
-		const int totalRowW = leftEmblemW + textW + rightBadgeW;
+		const int totalRowW = leftBadgeW + textW + rightBadgeW;
 		const int nameY = ay + kAvatarSize + 12;
 		int curX = int(std::lround((outer.width() - totalRowW) / 2.0));
-		const int by = nameY + (fm.height() - 16) / 2;
+		const int by = nameY + (fm.height() - st::dialogsVerifiedIcon.height()) / 2;
 
-		if (hasLeftEmblem) {
-			const QColor emblemColor = (bv->iconId == Theme::kVerifyIconTelegramId)
-				? QColor(51, 144, 236)
-				: QColor(172, 208, 246);
-			Theme::PaintBuiltinVerifyEmblem(p, bv->iconId, QRectF(curX, by, 16, 16), emblemColor);
-			curX += leftEmblemW;
+		if (hasLeftBadge) {
+			if (_leftEmoji) {
+				const int ey = nameY + (fm.height() - _leftEmoji->width()) / 2;
+				_leftEmoji->paint(p, {
+					.textColor = st::dialogsVerifiedIconBg->c,
+					.now = crl::now(),
+					.position = QPoint(curX, ey),
+				});
+			} else if (const auto em = Ui::Emoji::Find(QStringLiteral("\u2744\uFE0F"))) {
+				const auto size = Ui::Emoji::GetSizeNormal();
+				const auto logical = size / style::DevicePixelRatio();
+				Ui::Emoji::Draw(p, em, size, curX, nameY + (fm.height() - logical) / 2);
+			}
+			curX += leftBadgeW;
 		}
 
 		p.setPen(kXenonText);
@@ -699,10 +734,8 @@ protected:
 			elidedName);
 		curX += textW;
 
-		if (hasSnowflake) {
-			Theme::PaintAnimatedFrozenSnowflake(p, QRectF(curX + 5, by, 16, 16), QColor(94, 206, 255));
-		} else if (hasScamFake) {
-			const QRect pill(curX + 5, by + 1, 36, 14);
+		if (hasScamFake) {
+			const QRect pill(curX + 5, nameY + (fm.height() - 14) / 2, 36, 14);
 			p.setPen(QPen(QColor(225, 45, 75, 200), 1.0));
 			p.setBrush(QColor(200, 30, 58, 55));
 			p.drawRoundedRect(pill, 4, 4);
@@ -714,17 +747,19 @@ protected:
 			p.drawText(pill, Qt::AlignCenter, user->isScam() ? QStringLiteral("SCAM") : QStringLiteral("FAKE"));
 		} else {
 			if (hasVerified) {
-				Theme::PaintVerifiedStarburst(p, QRectF(curX + 4, by, 16, 16));
-				curX += 20;
+				st::dialogsVerifiedIcon.paint(p, curX + 4, by, width());
+				curX += st::dialogsVerifiedIcon.width() + 4;
 			}
-			if (hasRightSnowflakeStatus) {
-				Theme::PaintAnimatedFrozenSnowflake(p, QRectF(curX + 4, by, 16, 16), QColor(94, 206, 255));
+			if (hasStatusEmoji) {
+				const int ey = nameY + (fm.height() - _rightEmoji->width()) / 2;
+				_rightEmoji->paint(p, {
+					.textColor = pal.bright,
+					.now = crl::now(),
+					.position = QPoint(curX + 4, ey),
+				});
 			} else if (hasPremiumStar) {
-				QFont sf = font();
-				sf.setPixelSize(14);
-				p.setFont(sf);
-				p.setPen(pal.bright);
-				p.drawText(QRect(curX + 3, by - 1, 16, 17), Qt::AlignCenter, QStringLiteral("★"));
+				const int py = nameY + (fm.height() - st::dialogsPremiumIcon.icon.height()) / 2;
+				st::dialogsPremiumIcon.icon.paint(p, curX + 4, py, width(), pal.bright);
 			}
 		}
 
@@ -750,18 +785,20 @@ protected:
 
 			int ry = int(infoBox.top()) + 8;
 
-			// Native Telegram verification grey divider strip (matches official Telegram screenshots).
-			if (bv && !bv->description.text.isEmpty()) {
+			const auto drawNoteStrip = [&](const QString &noteText, bool warning) {
+				if (noteText.isEmpty()) {
+					return;
+				}
 				QFont nf = font();
 				nf.setPixelSize(10);
 				p.setFont(nf);
 				const QFontMetrics nfm(nf);
 				const int textWAvail = std::max(40, int(infoBox.width()) - 28);
 				const QRect textBounds = nfm.boundingRect(
-					QRect(0, 0, textWAvail, 60),
+					QRect(0, 0, textWAvail, 70),
 					Qt::AlignLeft | Qt::TextWordWrap,
-					bv->description.text);
-				const int stripH = std::min(44, textBounds.height() + 10);
+					noteText);
+				const int stripH = std::min(54, textBounds.height() + 10);
 				if (ry + stripH < infoBox.bottom() - 4) {
 					const QRectF stripRect(
 						infoBox.left() + 6,
@@ -769,15 +806,28 @@ protected:
 						infoBox.width() - 12,
 						stripH);
 					p.setPen(Qt::NoPen);
-					p.setBrush(QColor(255, 255, 255, 16));
+					p.setBrush(warning
+						? QColor(225, 45, 75, 28)
+						: QColor(255, 255, 255, 16));
 					p.drawRoundedRect(stripRect, 5.0, 5.0);
-					p.setPen(QColor(0xA4, 0xAE, 0xBC));
+					p.setPen(warning
+						? QColor(255, 152, 168)
+						: QColor(0xA4, 0xAE, 0xBC));
 					p.drawText(
 						stripRect.adjusted(7, 4, -7, -4),
 						Qt::AlignLeft | Qt::AlignVCenter | Qt::TextWordWrap,
-						bv->description.text);
+						noteText);
 					ry += stripH + 6;
 				}
+			};
+
+			if (user->isScam()) {
+				drawNoteStrip(FormatScamWarningText(false), true);
+			} else if (user->isFake()) {
+				drawNoteStrip(FormatFakeWarningText(false), true);
+			}
+			if (bv && !bv->description.text.isEmpty()) {
+				drawNoteStrip(bv->description.text, false);
 			}
 
 			const auto drawRow = [&](int &y, const QString &k, const QString &v, const QColor &vc = kXenonText) {
@@ -841,26 +891,12 @@ protected:
 	}
 
 private:
-	void syncAnimTimer() {
-		const auto session = _session.get();
-		const auto peer = (session && _peerId) ? session->data().peerLoaded(_peerId) : nullptr;
-		const auto user = peer ? peer->asUser() : nullptr;
-		const bool needsAnim = isVisible() && user && (
-			IsPeerLocallyFrozen(user)
-			|| (!IsPeerLocallyInaccessible(user)
-				&& user->emojiStatusId().documentId == Theme::kAnimatedFreezeSnowflakeId));
-		if (needsAnim) {
-			if (!_animTimer.isActive()) {
-				_animTimer.start();
-			}
-		} else {
-			_animTimer.stop();
-		}
-	}
-
 	base::weak_ptr<Main::Session> _session;
 	PeerId _peerId;
-	QTimer _animTimer;
+	std::unique_ptr<Ui::Text::CustomEmoji> _leftEmoji;
+	QString _leftEmojiKey;
+	std::unique_ptr<Ui::Text::CustomEmoji> _rightEmoji;
+	QString _rightEmojiKey;
 };
 
 class LocalProfileBox final : public Ui::BoxContent {
@@ -1347,19 +1383,21 @@ void LocalProfileBox::buildUi() {
 	stateLayout->addLayout(badgesGrid);
 	page0Layout->addWidget(stateCard);
 
-	// Authentic Telegram & Organization Verification Card (matches Pavel Durov & Cold MM / Hold).
+	PrewarmOfficialVerifyIcons(session);
+
+	// Authentic Telegram & Organization Verification Card using real server icons from Telegram.
 	auto *verifyCard = CreateStudioCard(
 		page0->widget(),
-		QStringLiteral("Верификация аккаунта (Telegram / Организация)"),
-		QStringLiteral("Значок слева от имени и официальная строка в профиле. Вместо «Hold» можно вписать любое название."));
+		QStringLiteral("Верификация аккаунта (оригинальные иконки Telegram)"),
+		QStringLiteral("Берёт настоящие иконки верификации с серверов Telegram (@monk, @cold или любой @username / ID). Вместо «Hold» можно вписать любое название."));
 	auto *verifyLayout = qobject_cast<QVBoxLayout*>(verifyCard->layout());
 
 	auto *verifyPresetsRow = new QHBoxLayout();
 	verifyPresetsRow->setSpacing(6);
-	auto *tgOfficialBtn = new QPushButton(QStringLiteral("✈ Telegram Official"), verifyCard);
+	auto *tgOfficialBtn = new QPushButton(QStringLiteral("Telegram Official (@monk)"), verifyCard);
 	tgOfficialBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 	tgOfficialBtn->setCursor(Qt::PointingHandCursor);
-	auto *orgPresetBtn = new QPushButton(QStringLiteral("✿ Организация"), verifyCard);
+	auto *orgPresetBtn = new QPushButton(QStringLiteral("Организация (@cold)"), verifyCard);
 	orgPresetBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 	orgPresetBtn->setCursor(Qt::PointingHandCursor);
 	auto *clearVerifyBtn = new QPushButton(QStringLiteral("✕ Снять"), verifyCard);
@@ -1389,7 +1427,7 @@ void LocalProfileBox::buildUi() {
 	orgRow->setSpacing(6);
 	auto *orgEdit = new QLineEdit(extractInitialOrg(initialBv), verifyCard);
 	orgEdit->setObjectName(QStringLiteral("XenonInput"));
-	orgEdit->setPlaceholderText(QStringLiteral("Организация (например: Hold, Fragment, TON...)"));
+	orgEdit->setPlaceholderText(QStringLiteral("Название организации вместо Hold (любое...)"));
 	auto *applyOrgBtn = new QPushButton(QStringLiteral("Применить"), verifyCard);
 	applyOrgBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 	applyOrgBtn->setCursor(Qt::PointingHandCursor);
@@ -1397,34 +1435,21 @@ void LocalProfileBox::buildUi() {
 	orgRow->addWidget(applyOrgBtn);
 	verifyLayout->addLayout(orgRow);
 
-	auto *iconRow = new QHBoxLayout();
-	iconRow->setSpacing(6);
-	auto *iconGroup = new QButtonGroup(verifyCard);
-	iconGroup->setExclusive(true);
-	const std::array<std::pair<QString, quint64>, 4> kVerifyIconChoices = {{
-		{ QStringLiteral("✈ Telegram"), Theme::kVerifyIconTelegramId },
-		{ QStringLiteral("✿ Ромашка"), Theme::kVerifyIconOrgRosetteId },
-		{ QStringLiteral("🛡 Щит"), Theme::kVerifyIconShieldId },
-		{ QStringLiteral("👑 Корона"), Theme::kVerifyIconCrownId },
-	}};
-	std::array<QPushButton*, 4> iconButtons{};
-	const quint64 initIconId = (initialBv && initialBv->iconId)
-		? quint64(initialBv->iconId)
-		: Theme::kVerifyIconOrgRosetteId;
-	for (int i = 0; i < 4; ++i) {
-		auto *ib = new QPushButton(kVerifyIconChoices[i].first, verifyCard);
-		ib->setObjectName(QStringLiteral("XenonTabBtn"));
-		ib->setCheckable(true);
-		ib->setChecked(kVerifyIconChoices[i].second == initIconId);
-		ib->setCursor(Qt::PointingHandCursor);
-		iconGroup->addButton(ib, i);
-		iconRow->addWidget(ib, 1);
-		iconButtons[i] = ib;
-	}
-	if (!iconGroup->checkedButton()) {
-		iconButtons[1]->setChecked(true);
-	}
-	verifyLayout->addLayout(iconRow);
+	auto *sourceRow = new QHBoxLayout();
+	sourceRow->setSpacing(6);
+	auto *verifySourceEdit = new QLineEdit(
+		(initialBv && initialBv->iconId)
+			? QString::number(initialBv->iconId)
+			: QString(),
+		verifyCard);
+	verifySourceEdit->setObjectName(QStringLiteral("XenonInput"));
+	verifySourceEdit->setPlaceholderText(QStringLiteral("Иконка с любого @username (напр. @monk, @cold) или Emoji ID"));
+	auto *fetchIconBtn = new QPushButton(QStringLiteral("Взять иконку"), verifyCard);
+	fetchIconBtn->setObjectName(QStringLiteral("XenonBtn"));
+	fetchIconBtn->setCursor(Qt::PointingHandCursor);
+	sourceRow->addWidget(verifySourceEdit, 1);
+	sourceRow->addWidget(fetchIconBtn);
+	verifyLayout->addLayout(sourceRow);
 
 	auto *customVerifyRow = new QHBoxLayout();
 	customVerifyRow->setSpacing(6);
@@ -1442,23 +1467,8 @@ void LocalProfileBox::buildUi() {
 
 	page0Layout->addWidget(verifyCard);
 
-	const auto selectedVerifyIconId = [=]() -> DocumentId {
-		const int checkedIdx = iconGroup->checkedId();
-		if (checkedIdx >= 0 && checkedIdx < int(kVerifyIconChoices.size())) {
-			return DocumentId(kVerifyIconChoices[checkedIdx].second);
-		}
-		return DocumentId(Theme::kVerifyIconOrgRosetteId);
-	};
-
-	const auto selectIconButtonById = [=](quint64 id) {
-		for (int i = 0; i < int(kVerifyIconChoices.size()); ++i) {
-			if (kVerifyIconChoices[i].second == id) {
-				iconButtons[i]->setChecked(true);
-				return;
-			}
-		}
-		iconButtons[1]->setChecked(true);
-	};
+	const auto activeIconId = std::make_shared<DocumentId>(
+		(initialBv && initialBv->iconId) ? initialBv->iconId : DocumentId(0));
 
 	const auto updateBadgeChecksEnabled = crl::guard(this, [=] {
 		const bool hidden = deletedCheck->isChecked()
@@ -1477,52 +1487,110 @@ void LocalProfileBox::buildUi() {
 	});
 	updateBadgeChecksEnabled();
 
-	const auto applyOrgVerification = crl::guard(this, [=] {
-		if (const auto u = resolveUser()) {
-			const auto rawOrg = orgEdit->text().trimmed();
-			const auto orgName = rawOrg.isEmpty() ? QStringLiteral("Hold") : rawOrg;
-			if (rawOrg.isEmpty()) {
-				orgEdit->setText(orgName);
-			}
-			const auto iconId = (selectedVerifyIconId() == DocumentId(Theme::kVerifyIconTelegramId))
-				? DocumentId(Theme::kVerifyIconOrgRosetteId)
-				: selectedVerifyIconId();
-			selectIconButtonById(iconId);
-			const auto desc = FormatOrganizationVerifyText(orgName);
-			customVerifyEdit->setText(desc);
-			SetBotVerifyOverride(u, Ui::BotVerifyDetails{
-				.iconId = iconId,
-				.description = { desc },
-			});
-			showStatus(QStringLiteral("Верификация организации «%1» установлена.").arg(orgName));
+	const auto applyResolvedIconAndText = crl::guard(this, [=](
+			const QString &sourceHandle,
+			const QString &desc,
+			bool alsoOfficialCheck,
+			const QString &statusOk) {
+		const auto u = resolveUser();
+		if (!u) {
+			return;
 		}
+		showStatus(QStringLiteral("Загружаем оригинальную иконку Telegram (%1)...").arg(sourceHandle));
+		ResolveBotVerifyIconFromUsername(
+			&u->session(),
+			sourceHandle,
+			crl::guard(this, [=](DocumentId iconId, QString error) {
+				const auto target = resolveUser();
+				if (!target) {
+					return;
+				}
+				if (!iconId) {
+					showStatus(error.isEmpty()
+						? QStringLiteral("Не удалось получить иконку верификации.")
+						: error);
+					return;
+				}
+				*activeIconId = iconId;
+				verifySourceEdit->setText(QString::number(iconId));
+				customVerifyEdit->setText(desc);
+				if (alsoOfficialCheck) {
+					const QSignalBlocker b(verifiedCheck);
+					verifiedCheck->setChecked(true);
+					SetVerifiedOverride(target, true);
+				}
+				SetBotVerifyOverride(target, Ui::BotVerifyDetails{
+					.iconId = iconId,
+					.description = { desc },
+				});
+				showStatus(statusOk);
+			}));
+	});
+
+	const auto applyOrgVerification = crl::guard(this, [=] {
+		const auto rawOrg = orgEdit->text().trimmed();
+		const auto orgName = rawOrg.isEmpty() ? QStringLiteral("Hold") : rawOrg;
+		if (rawOrg.isEmpty()) {
+			orgEdit->setText(orgName);
+		}
+		const auto desc = FormatOrganizationVerifyText(orgName);
+		const auto src = verifySourceEdit->text().trimmed().isEmpty()
+			? QStringLiteral("cold")
+			: verifySourceEdit->text().trimmed();
+		applyResolvedIconAndText(
+			src,
+			desc,
+			false,
+			QStringLiteral("Верификация организации «%1» установлена.").arg(orgName));
 	});
 
 	QObject::connect(tgOfficialBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
-		if (const auto u = resolveUser()) {
-			selectIconButtonById(Theme::kVerifyIconTelegramId);
-			const auto desc = FormatTelegramOfficialVerifyText();
-			customVerifyEdit->setText(desc);
-			{
-				const QSignalBlocker b(verifiedCheck);
-				verifiedCheck->setChecked(true);
-			}
-			SetVerifiedOverride(u, true);
-			SetBotVerifyOverride(u, Ui::BotVerifyDetails{
-				.iconId = DocumentId(Theme::kVerifyIconTelegramId),
-				.description = { desc },
-			});
-			showStatus(QStringLiteral("Установлена официальная верификация Telegram."));
-		}
+		applyResolvedIconAndText(
+			QStringLiteral("monk"),
+			FormatTelegramOfficialVerifyText(),
+			true,
+			QStringLiteral("Установлена оригинальная верификация Telegram."));
 	}));
-	QObject::connect(orgPresetBtn, &QPushButton::clicked, this, applyOrgVerification);
+	QObject::connect(orgPresetBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
+		const auto rawOrg = orgEdit->text().trimmed();
+		const auto orgName = rawOrg.isEmpty() ? QStringLiteral("Hold") : rawOrg;
+		if (rawOrg.isEmpty()) {
+			orgEdit->setText(orgName);
+		}
+		applyResolvedIconAndText(
+			QStringLiteral("cold"),
+			FormatOrganizationVerifyText(orgName),
+			false,
+			QStringLiteral("Верификация организации «%1» установлена.").arg(orgName));
+	}));
 	QObject::connect(applyOrgBtn, &QPushButton::clicked, this, applyOrgVerification);
 	QObject::connect(orgEdit, &QLineEdit::returnPressed, this, applyOrgVerification);
+
+	const auto fetchCustomSourceIcon = crl::guard(this, [=] {
+		const auto src = verifySourceEdit->text().trimmed();
+		if (src.isEmpty()) {
+			showStatus(QStringLiteral("Введите @username (напр. @monk, @cold) или Custom Emoji ID."));
+			return;
+		}
+		const auto descNow = customVerifyEdit->text().trimmed().isEmpty()
+			? FormatOrganizationVerifyText(orgEdit->text())
+			: customVerifyEdit->text().trimmed();
+		applyResolvedIconAndText(
+			src,
+			descNow,
+			false,
+			QStringLiteral("Оригинальная иконка из %1 применена.").arg(src));
+	});
+	QObject::connect(fetchIconBtn, &QPushButton::clicked, this, fetchCustomSourceIcon);
+	QObject::connect(verifySourceEdit, &QLineEdit::returnPressed, this, fetchCustomSourceIcon);
+
 	QObject::connect(clearVerifyBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		if (const auto u = resolveUser()) {
+			*activeIconId = 0;
 			SetBotVerifyOverride(u, std::nullopt);
 			customVerifyEdit->clear();
-			showStatus(QStringLiteral("Верификация организации снята."));
+			verifySourceEdit->clear();
+			showStatus(QStringLiteral("Верификация снята."));
 		}
 	}));
 	QObject::connect(applyCustomVerifyBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
@@ -1533,27 +1601,24 @@ void LocalProfileBox::buildUi() {
 				showStatus(QStringLiteral("Текст верификации снят."));
 				return;
 			}
-			SetBotVerifyOverride(u, Ui::BotVerifyDetails{
-				.iconId = selectedVerifyIconId(),
-				.description = { text },
-			});
-			showStatus(QStringLiteral("Свой текст верификации применён."));
+			if (*activeIconId != 0) {
+				SetBotVerifyOverride(u, Ui::BotVerifyDetails{
+					.iconId = *activeIconId,
+					.description = { text },
+				});
+				showStatus(QStringLiteral("Свой текст верификации применён."));
+			} else {
+				const auto src = verifySourceEdit->text().trimmed().isEmpty()
+					? QStringLiteral("cold")
+					: verifySourceEdit->text().trimmed();
+				applyResolvedIconAndText(
+					src,
+					text,
+					false,
+					QStringLiteral("Свой текст верификации применён."));
+			}
 		}
 	}));
-	for (int i = 0; i < 4; ++i) {
-		const auto iconId = DocumentId(kVerifyIconChoices[i].second);
-		QObject::connect(iconButtons[i], &QPushButton::clicked, this, crl::guard(this, [=] {
-			if (const auto u = resolveUser()) {
-				const auto existing = GetProfileOverride(u);
-				if (existing && existing->botVerifyDetails.has_value()) {
-					auto updated = *existing->botVerifyDetails;
-					updated.iconId = iconId;
-					SetBotVerifyOverride(u, std::move(updated));
-					showStatus(QStringLiteral("Иконка верификации обновлена."));
-				}
-			}
-		}));
-	}
 	if (appealDaysSpin) {
 		QObject::connect(
 			appealDaysSpin,
@@ -2012,19 +2077,34 @@ void LocalProfileBox::buildUi() {
 		auto *snowBtn = new QPushButton(QStringLiteral("❄️"), emojiCard);
 		snowBtn->setObjectName(QStringLiteral("XenonEmojiTile"));
 		snowBtn->setCursor(Qt::PointingHandCursor);
-		snowBtn->setToolTip(QStringLiteral("Анимированная снежинка заморозки ❄️"));
+		snowBtn->setToolTip(QStringLiteral("Оригинальная анимированная снежинка Telegram ❄️"));
 		QObject::connect(snowBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
-			if (const auto u = resolveUser()) {
-				if (!u->isPremium()) {
-					SetPremiumOverride(u, true);
-					const QSignalBlocker blockPremium(premiumCheck);
-					premiumCheck->setChecked(true);
-				}
-				SetEmojiStatusOverride(u, EmojiStatusId{
-					.documentId = DocumentId(Theme::kAnimatedFreezeSnowflakeId),
-				});
-				showStatus(QStringLiteral("Анимированная снежинка ❄️ установлена в статус."));
+			const auto u = resolveUser();
+			if (!u) {
+				return;
 			}
+			showStatus(QStringLiteral("Загружаем оригинальную снежинку Telegram ❄️..."));
+			FetchTelegramSnowflakeDocumentId(
+				&u->session(),
+				crl::guard(this, [=](DocumentId snowId) {
+					const auto target = resolveUser();
+					if (!target) {
+						return;
+					}
+					if (!snowId) {
+						showStatus(QStringLiteral("Пак эмодзи Telegram ещё загружается — нажмите ещё раз через пару секунд."));
+						return;
+					}
+					if (!target->isPremium()) {
+						SetPremiumOverride(target, true);
+						const QSignalBlocker blockPremium(premiumCheck);
+						premiumCheck->setChecked(true);
+					}
+					SetEmojiStatusOverride(target, EmojiStatusId{
+						.documentId = snowId,
+					});
+					showStatus(QStringLiteral("Оригинальная снежинка Telegram ❄️ установлена в статус."));
+				}));
 		}));
 		emojiRow->addWidget(snowBtn);
 	}
@@ -2288,9 +2368,10 @@ void LocalProfileBox::buildUi() {
 					: std::nullopt);
 			orgEdit->setText(extractInitialOrg(bvNow));
 			customVerifyEdit->setText(bvNow ? bvNow->description.text : QString());
-			selectIconButtonById((bvNow && bvNow->iconId)
-				? quint64(bvNow->iconId)
-				: Theme::kVerifyIconOrgRosetteId);
+			*activeIconId = (bvNow && bvNow->iconId) ? bvNow->iconId : DocumentId(0);
+			verifySourceEdit->setText(*activeIconId
+				? QString::number(*activeIconId)
+				: QString());
 		}
 		firstEdit->setText(ov.firstName.value_or(u->firstName));
 		lastEdit->setText(ov.lastName.value_or(u->lastName));

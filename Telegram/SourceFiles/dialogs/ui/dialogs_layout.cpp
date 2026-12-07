@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_unread_things.h"
 #include "lang/lang_keys.h"
 #include "lottie/lottie_icon.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "main/main_session.h"
 #include "storage/localstorage.h"
 #include "support/support_helper.h"
@@ -634,6 +635,21 @@ void PaintRow(
 		const auto position = rectForName.topLeft();
 		const auto skip = rowBadge.drawVerified(p, position, st);
 		rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
+	} else if (from
+		&& (!from->isSelf()
+			|| (!(flags & Flag::SavedMessages) && !(flags & Flag::MyNotes)))
+		&& Xenongram::IsPeerLocallyFrozen(from)) {
+		const auto position = rectForName.topLeft();
+		const auto skip = rowBadge.drawFrozenLeft(
+			p,
+			from,
+			position,
+			customEmojiRepaint,
+			context.now,
+			context.paused);
+		if (skip > 0) {
+			rectForName.setLeft(position.x() + skip + st::dialogsChatTypeSkip);
+		}
 	} else if (from) {
 		if (const auto chatTypeIcon = ChatTypeIcon(from, context)) {
 			chatTypeIcon->paint(p, rectForName.topLeft(), context.width);

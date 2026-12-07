@@ -121,6 +121,52 @@ void AddUnofficialSecurityRiskWarning(
 	}, content->lifetime());
 }
 
+void AddScamOrFakeWarning(
+		not_null<Ui::VerticalLayout*> layout,
+		not_null<PeerData*> peer) {
+	const auto wrap = layout->add(
+		object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+			layout,
+			object_ptr<Ui::VerticalLayout>(layout)));
+	const auto content = wrap->entity();
+	peer->session().changes().peerFlagsValue(
+		peer,
+		Data::PeerUpdate::Flag::FullInfo | Data::PeerUpdate::Flag::Name
+	) | rpl::on_next([=] {
+		while (content->count()) {
+			delete content->widgetAt(0);
+		}
+		const auto inaccessible = Xenongram::IsPeerLocallyInaccessible(peer)
+			|| (peer->isUser() && peer->asUser()->isInaccessible());
+		const auto isScam = !inaccessible && peer->isScam();
+		const auto isFake = !inaccessible && !isScam && peer->isFake();
+		const auto shown = isScam || isFake;
+		if (shown) {
+			auto helper = Ui::Text::CustomEmojiHelper();
+			auto icon = helper.paletteDependent(Ui::AttentionMarkEmoji());
+			const auto warningText = isScam
+				? Xenongram::FormatScamWarningText(peer->isChannel())
+				: Xenongram::FormatFakeWarningText(peer->isChannel());
+			auto marked = std::move(icon);
+			marked.append(u' ').append(warningText);
+			auto label = object_ptr<Ui::FlatLabel>(
+				content,
+				rpl::single(std::move(marked)),
+				st::defaultDividerLabel.label,
+				st::defaultPopupMenu,
+				helper.context([=] { content->update(); }));
+			content->add(object_ptr<Ui::DividerLabel>(
+				content,
+				std::move(label),
+				st::defaultBoxDividerLabelPadding,
+				st::defaultDividerLabel.bar,
+				RectParts()));
+		}
+		content->resizeToWidth(content->width());
+		wrap->toggle(shown, anim::type::instant);
+	}, content->lifetime());
+}
+
 InnerWidget::InnerWidget(
 	QWidget *parent,
 	not_null<Controller*> controller,
@@ -170,6 +216,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		if (const auto user = _peer->asUser()) {
 			AddUnofficialSecurityRiskWarning(result.data(), user);
 		}
+		AddScamOrFakeWarning(result.data(), _peer);
 	}
 
 	const auto skip = 4;

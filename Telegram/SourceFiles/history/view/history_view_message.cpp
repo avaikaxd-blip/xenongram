@@ -2701,20 +2701,16 @@ void Message::paintFromName(
 		const auto y = trect.top();
 		auto color = nameFg;
 		color.setAlpha(115);
-		const auto isFrozen = from && Xenongram::IsPeerLocallyFrozen(from);
-		const auto id = isFrozen
-			? EmojiStatusId{
-				.documentId = DocumentId(Xenongram::Theme::kAnimatedFreezeSnowflakeId),
-			}
-			: (from ? fromNameStatusId(from) : EmojiStatusId());
+		const auto id = from ? fromNameStatusId(from) : EmojiStatusId();
 		if (_fromNameStatus->id != id) {
 			const auto that = const_cast<Message*>(this);
 			if (id) {
 				auto created = history()->owner().customEmojiManager().create(
 					Data::EmojiStatusCustomId(id),
 					[=] { that->customEmojiRepaint(); });
-				_fromNameStatus->custom = (id.documentId == DocumentId(
-						Xenongram::Theme::kAnimatedFreezeSnowflakeId))
+				const auto snowId = Xenongram::ResolveTelegramSnowflakeDocumentId(
+					&history()->session());
+				_fromNameStatus->custom = (snowId && id.documentId == snowId)
 					? std::move(created)
 					: MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
 						std::move(created),
@@ -2737,16 +2733,8 @@ void Message::paintFromName(
 				.position = QPoint(
 					x - 2 * _fromNameStatus->skip,
 					y + _fromNameStatus->skip),
-				.paused = context.paused
-					|| (!isFrozen && On(PowerSaving::kEmojiStatus)),
+				.paused = context.paused || On(PowerSaving::kEmojiStatus),
 			});
-		} else if (from && Xenongram::IsPeerLocallyFrozen(from)) {
-			const auto s = st::dialogsPremiumIcon.icon.width();
-			const auto sy = y + (st::msgNameFont->height - s) / 2;
-			Xenongram::Theme::PaintFrozenSnowflake(
-				p,
-				QRectF(x, sy, s, s),
-				QColor(94, 206, 255));
 		} else if (from && from->isPremium()) {
 			st::dialogsPremiumIcon.icon.paint(p, x, y, width(), color);
 		}
@@ -5725,8 +5713,7 @@ void Message::validateFromNameText(PeerData *from) const {
 			from->name(),
 			Ui::NameTextOptions());
 	}
-	if ((from && Xenongram::IsPeerLocallyFrozen(from))
-		|| from->isPremium()
+	if (from->isPremium()
 		|| (from->isChannel()
 			&& from->emojiStatusId()
 			&& from != history()->peer)) {

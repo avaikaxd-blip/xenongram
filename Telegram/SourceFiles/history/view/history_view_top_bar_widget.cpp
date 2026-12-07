@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "info/profile/info_profile_values.h"
 #include "info/info_controller.h"
 #include "info/info_memento.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "mainwidget.h"
@@ -741,6 +742,20 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			const auto skip = _titleBadge.drawVerified(p, position, st::dialogsVerifiedColors);
 			nameleft += skip + st::dialogsChatTypeSkip;
 			namewidth -= skip + st::dialogsChatTypeSkip;
+		} else if (Xenongram::IsPeerLocallyFrozen(namePeer)) {
+			const auto position = QPoint{ nameleft, nametop };
+			const auto skip = _titleBadge.drawFrozenLeft(
+				p,
+				namePeer,
+				position,
+				[=] { update(); },
+				now,
+				_controller->isGifPausedAtLeastFor(
+					Window::GifPauseReason::Any));
+			if (skip > 0) {
+				nameleft += skip + st::dialogsChatTypeSkip;
+				namewidth -= skip + st::dialogsChatTypeSkip;
+			}
 		}
 		const auto history = _activeChat.key.history();
 		const auto badgeWidth = _titleBadge.drawGetWidth(p, {
