@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/dynamic_thumbnails.h"
+#include "xenongram/xenongram_theme.h"
 #include "ui/ui_utility.h"
 
 #include "styles/style_chat.h"
@@ -604,6 +605,12 @@ std::unique_ptr<Ui::Text::CustomEmoji> CustomEmojiManager::create(
 		Fn<void()> update,
 		SizeTag tag,
 		int sizeOverride) {
+	if (auto builtin = Xenongram::Theme::TryCreateBuiltinCustomEmoji(
+			documentId,
+			[u = update] { if (u) { u(); } },
+			FrameSizeFromTag(tag, sizeOverride) / style::DevicePixelRatio())) {
+		return builtin;
+	}
 	return create(documentId, std::move(update), tag, sizeOverride, [&] {
 		return createLoaderWithSetId(documentId, tag, sizeOverride);
 	});
@@ -656,6 +663,9 @@ void CustomEmojiManager::resolve(
 void CustomEmojiManager::resolve(
 		DocumentId documentId,
 		not_null<Listener*> listener) {
+	if (Xenongram::Theme::IsBuiltinCustomEmojiId(documentId)) {
+		return;
+	}
 	if (_owner->document(documentId)->sticker()) {
 		return;
 	}

@@ -7,6 +7,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_star_gift.h"
 #include "data/data_user.h"
 #include "data/data_user_names.h"
+#include "ui/unread_badge.h"
 
 #include <QtCore/QString>
 #include <QtGui/QColor>
@@ -39,13 +40,16 @@ struct OriginalProfileSnapshot {
 	EmojiStatusId emojiStatusId;
 	ChannelId personalChannelId = 0;
 	MsgId personalChannelMessageId = 0;
+	std::optional<Ui::BotVerifyDetails> botVerifyDetails;
 };
 
 struct LocalProfileOverride {
 	std::optional<bool> frozen;
 	std::optional<bool> deleted;
 	std::optional<bool> selfKeepIdentity;
+	std::optional<int> freezeAppealDays;
 	std::optional<bool> verified;
+	std::optional<Ui::BotVerifyDetails> botVerifyDetails;
 	std::optional<bool> scam;
 	std::optional<bool> fake;
 	std::optional<QString> firstName;
@@ -71,6 +75,7 @@ struct LocalProfileOverride {
 
 [[nodiscard]] bool IsPeerLocallyFrozen(not_null<const PeerData*> peer);
 [[nodiscard]] bool IsSelfLocallyFrozen(not_null<const Main::Session*> session);
+[[nodiscard]] int SelfFreezeAppealDays(not_null<const Main::Session*> session);
 [[nodiscard]] bool IsPeerLocallyDeleted(not_null<const PeerData*> peer);
 [[nodiscard]] bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer);
 
@@ -93,9 +98,18 @@ void SetAccountStateOverride(
 	not_null<UserData*> user,
 	std::optional<bool> frozen,
 	std::optional<bool> deleted);
+void SetFreezeAppealDaysOverride(
+	not_null<UserData*> user,
+	std::optional<int> days);
 void SetVerifiedOverride(
 	not_null<UserData*> user,
 	std::optional<bool> verified);
+void SetBotVerifyOverride(
+	not_null<UserData*> user,
+	std::optional<Ui::BotVerifyDetails> details);
+
+[[nodiscard]] QString FormatTelegramOfficialVerifyText();
+[[nodiscard]] QString FormatOrganizationVerifyText(const QString &organization);
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam);
 void SetFakeOverride(not_null<UserData*> user, std::optional<bool> fake);
 void SetScamFakeOverride(
@@ -189,6 +203,12 @@ bool InterceptServerAbout(
 bool InterceptServerEmojiStatus(
 	not_null<PeerData*> peer,
 	EmojiStatusId emojiStatusId);
+bool InterceptServerBotVerifyDetails(
+	not_null<UserData*> user,
+	const Ui::BotVerifyDetails &details);
+bool InterceptServerBotVerifyIcon(
+	not_null<UserData*> user,
+	DocumentId iconId);
 
 void UnregisterSession(not_null<Main::Session*> session);
 

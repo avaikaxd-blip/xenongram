@@ -97,6 +97,14 @@ const auto kColorizeIgnoredKeys = base::flat_set<QLatin1String>{ {
 	qstr("premiumButtonBg3"),
 	qstr("premiumIconBg1"),
 	qstr("premiumIconBg2"),
+	qstr("dialogsVerifiedIconBg"),
+	qstr("dialogsVerifiedIconBgOver"),
+	qstr("dialogsVerifiedIconBgActive"),
+	qstr("dialogsVerifiedIconFg"),
+	qstr("dialogsVerifiedIconFgOver"),
+	qstr("dialogsVerifiedIconFgActive"),
+	qstr("profileVerifiedCheckBg"),
+	qstr("profileVerifiedCheckFg"),
 } };
 
 // Mirrors kMustBeContrast of the codegen style generator, in its order.
@@ -242,9 +250,9 @@ style::colorizer ColorizerFrom(
 		result.lightnessMax = 160;
 		break;
 	case EmbeddedType::Night:
+		result.hueThreshold = 20;
 		result.keepContrast = base::flat_map<QLatin1String, Pair>{ {
 			{ qstr("activeButtonFg"), Pair{ cColor("c81e3a"), cColor("0a0a0f") } }, // activeButtonBg
-			{ qstr("profileVerifiedCheckFg"), Pair{ cColor("d62240"), cColor("0a0a0f") } }, // profileVerifiedCheckBg
 			{ qstr("overviewCheckFgActive"), Pair{ cColor("d62240"), cColor("0a0a0f") } }, // overviewCheckBgActive
 			{ qstr("historyFileInIconFg"), Pair{ cColor("c81e3a"), cColor("12121a") } }, // msgFileInBg, msgInBg
 			{ qstr("historyFileInIconFgSelected"), Pair{ cColor("f04b66"), cColor("541322") } }, // msgFileInBgSelected, msgInBgSelected
@@ -258,9 +266,9 @@ style::colorizer ColorizerFrom(
 		result.lightnessMin = 64;
 		break;
 	case EmbeddedType::NightGreen:
+		result.hueThreshold = 20;
 		result.keepContrast = base::flat_map<QLatin1String, Pair>{ {
 			{ qstr("activeButtonFg"), Pair{ cColor("c81e3a"), cColor("07070a") } }, // activeButtonBg, windowBg
-			{ qstr("profileVerifiedCheckFg"), Pair{ cColor("d62240"), cColor("07070a") } }, // profileVerifiedCheckBg, windowBg
 			{ qstr("overviewCheckFgActive"), Pair{ cColor("d62240"), cColor("07070a") } }, // overviewCheckBgActive
 		} };
 		result.lightnessMin = 64;
@@ -373,7 +381,7 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 		},
 		EmbeddedScheme{
 			EmbeddedType::Night,
-			qColor("160b10"),
+			qColor("160a0c"),
 			qColor("c81e3a"),
 			qColor("282834"),
 			qColor("383846"),
@@ -384,7 +392,7 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 		},
 		EmbeddedScheme{
 			EmbeddedType::NightGreen,
-			qColor("0e0a0d"),
+			qColor("12080a"),
 			qColor("a81834"),
 			qColor("22222c"),
 			qColor("30303b"),

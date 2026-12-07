@@ -867,6 +867,9 @@ bool UserData::isOldWalletBot() const {
 }
 
 void UserData::setBotVerifyDetails(Ui::BotVerifyDetails details) {
+	if (Xenongram::InterceptServerBotVerifyDetails(this, details)) {
+		return;
+	}
 	if (!details) {
 		if (_botVerifyDetails) {
 			_botVerifyDetails = nullptr;
@@ -882,6 +885,9 @@ void UserData::setBotVerifyDetails(Ui::BotVerifyDetails details) {
 }
 
 void UserData::setBotVerifyDetailsIcon(DocumentId iconId) {
+	if (Xenongram::InterceptServerBotVerifyIcon(this, iconId)) {
+		return;
+	}
 	if (!iconId) {
 		setBotVerifyDetails({});
 	} else {

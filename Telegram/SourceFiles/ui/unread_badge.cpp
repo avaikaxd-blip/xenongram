@@ -283,9 +283,6 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 
 	const auto peer = descriptor.peer;
 	if (Xenongram::IsPeerLocallyFrozen(peer)) {
-		if (_emojiStatus) {
-			_emojiStatus->painted = false;
-		}
 		const auto size = std::max(
 			15,
 			descriptor.premium
@@ -301,10 +298,42 @@ int PeerBadge::drawGetWidth(Painter &p, Descriptor &&descriptor) {
 		const auto color = descriptor.premiumFg
 			? (*descriptor.premiumFg)->c
 			: QColor(94, 206, 255);
-		Xenongram::Theme::PaintFrozenSnowflake(
-			p,
-			QRectF(left, top, size, size),
-			(color.lightness() > 210) ? QColor(210, 244, 255) : QColor(94, 206, 255));
+		const auto frozenId = EmojiStatusId{
+			.documentId = DocumentId(Xenongram::Theme::kAnimatedFreezeSnowflakeId),
+		};
+		if (!_emojiStatus) {
+			_emojiStatus = std::make_unique<EmojiStatus>();
+			_emojiStatus->skip = 0;
+		}
+		if (_emojiStatus->id != frozenId || !_emojiStatus->emoji) {
+			_emojiStatus->id = frozenId;
+			_emojiStatus->emoji = Xenongram::Theme::TryCreateBuiltinCustomEmoji(
+				Xenongram::Theme::kAnimatedFreezeSnowflakeId,
+				[r = descriptor.customEmojiRepaint] {
+					if (r) {
+						r();
+					}
+				},
+				size);
+		}
+		if (_emojiStatus->emoji) {
+			_emojiStatus->lastPosition = QPoint(left, top);
+			_emojiStatus->lastColor = (color.lightness() > 210)
+				? QColor(224, 246, 255)
+				: QColor(94, 206, 255);
+			_emojiStatus->painted = true;
+			_emojiStatus->emoji->paint(p, {
+				.textColor = _emojiStatus->lastColor,
+				.now = descriptor.now,
+				.position = _emojiStatus->lastPosition,
+				.paused = descriptor.paused,
+			});
+		} else {
+			Xenongram::Theme::PaintAnimatedFrozenSnowflake(
+				p,
+				QRectF(left, top, size, size),
+				(color.lightness() > 210) ? QColor(210, 244, 255) : QColor(94, 206, 255));
+		}
 		return skip + size;
 	}
 	if (const auto type = ChooseTextBadge(descriptor)) {
@@ -422,11 +451,15 @@ int PeerBadge::drawPremiumEmojiStatus(
 		using namespace Ui::Text;
 		auto &manager = peer->session().data().customEmojiManager();
 		_emojiStatus->id = id;
-		_emojiStatus->emoji = MakeWrappedEmoji<LimitedLoopsEmoji>(
-			manager.create(
-				Data::EmojiStatusCustomId(id),
-				descriptor.customEmojiRepaint),
-			kPlayStatusLimit);
+		auto created = manager.create(
+			Data::EmojiStatusCustomId(id),
+			descriptor.customEmojiRepaint);
+		_emojiStatus->emoji = (id.documentId == DocumentId(
+				Xenongram::Theme::kAnimatedFreezeSnowflakeId))
+			? std::move(created)
+			: MakeWrappedEmoji<LimitedLoopsEmoji>(
+				std::move(created),
+				kPlayStatusLimit);
 	}
 	if (!_emojiStatus->emoji) {
 		return 0;

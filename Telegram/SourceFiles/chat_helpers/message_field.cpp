@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/event_filter.h"
 #include "base/qthelp_regex.h"
 #include "base/qthelp_url.h"
+#include "base/timer.h"
 #include "base/unixtime.h"
 #include "chat_helpers/emoji_suggestions_widget.h"
 #include "core/application.h"
@@ -50,6 +51,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_theme.h"
 
 #include "styles/style_boxes.h"
@@ -1482,11 +1484,21 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 			p.save();
 			PainterHighQualityEnabler hq(p);
 			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(QColor(94, 206, 255, raw->isOver() ? 132 : 84), 1.0));
+			p.setPen(QPen(QColor(94, 206, 255, raw->isOver() ? 148 : 96), 1.0));
 			p.drawRoundedRect(
 				capsule.adjusted(0.5, 0.5, -0.5, -0.5),
 				glassStyle.radius,
 				glassStyle.radius);
+			const auto small = 2 * st::defaultDialogRow.photoSize;
+			if (!bar || raw->width() > small) {
+				const qreal snowSize = bar ? 20. : 22.;
+				const qreal sx = capsule.left() + 12.;
+				const qreal sy = capsule.center().y() - snowSize * 0.5;
+				Xenongram::Theme::PaintAnimatedFrozenSnowflake(
+					p,
+					QRectF(sx, sy, snowSize, snowSize),
+					QColor(110, 214, 255));
+			}
 			p.restore();
 		}
 	}, raw->lifetime());
@@ -1515,10 +1527,31 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 		icon->setAttribute(Qt::WA_TransparentForMouseEvents);
 		icon->paintRequest() | rpl::on_next([=] {
 			auto p = QPainter(icon);
-			st::menuIconDisableAttention.paintInCenter(p, icon->rect());
+			const auto s = 22.;
+			const auto r = QRectF(
+				(icon->width() - s) * 0.5,
+				(icon->height() - s) * 0.5,
+				s,
+				s);
+			Xenongram::Theme::PaintAnimatedFrozenSnowflake(
+				p,
+				r,
+				QColor(110, 214, 255));
 		}, icon->lifetime());
 		icon->show();
 	}
+
+	const auto animTimer = raw->lifetime().make_state<base::Timer>([=] {
+		if (!raw->isVisible()) {
+			return;
+		}
+		if (icon && icon->isVisible()) {
+			icon->update();
+		} else {
+			raw->update();
+		}
+	});
+	animTimer->callEach(33);
 
 	raw->sizeValue() | rpl::on_next([=](QSize size) {
 		if (bar) {
@@ -1534,16 +1567,19 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 			toggle(subtitle, shown);
 			icon->setGeometry(0, 0, size.width(), size.height());
 		}
-		const auto skip = bar
+		const auto leftSkip = bar
+			? (st::defaultDialogRow.padding.left() + 34)
+			: (2 * st::normalFont->spacew + 34);
+		const auto rightSkip = bar
 			? (st::defaultDialogRow.padding.left() + 6)
 			: (2 * st::normalFont->spacew + 10);
-		const auto available = std::max(0, size.width() - skip * 2);
+		const auto available = std::max(0, size.width() - leftSkip - rightSkip);
 		title->resizeToWidth(available);
 		subtitle->resizeToWidth(available);
 		const auto height = title->height() + subtitle->height();
 		const auto top = (size.height() - height) / 2;
-		title->moveToLeft(skip, top, size.width());
-		subtitle->moveToLeft(skip, top + title->height(), size.width());
+		title->moveToLeft(leftSkip, top, size.width());
+		subtitle->moveToLeft(leftSkip, top + title->height(), size.width());
 	}, title->lifetime());
 
 	raw->setClickedCallback([=] {
@@ -1662,7 +1698,14 @@ void FrozenInfoBox(
 		box->closeBox();
 	});
 
-	const auto info = session->frozen();
+	auto info = session->frozen();
+	if (!info.until) {
+		info.until = base::unixtime::now()
+			+ TimeId(Xenongram::SelfFreezeAppealDays(session) * 86400);
+	}
+	if (info.appealUrl.isEmpty()) {
+		info.appealUrl = u"https://t.me/SpamBot"_q;
+	}
 	const auto content = box->verticalLayout();
 	auto icon = Settings::CreateLottieIcon(
 		content,

@@ -2365,7 +2365,7 @@ void SetupXenongramAppearance(
 	Ui::AddSkip(container, st::settingsPrivacySkip);
 	Ui::AddSubsectionTitle(
 		container,
-		rpl::single(QStringLiteral("Xenongram · Ultra Liquid Glass")));
+		rpl::single(QStringLiteral("Xenongram v6 · Hyper-Crystal Liquid Glass")));
 
 	const auto hexValue = container->lifetime().make_state<rpl::variable<QString>>(
 		Xenongram::Theme::AccentColor().name(QColor::HexRgb).toUpper());
@@ -2412,13 +2412,14 @@ void SetupXenongramAppearance(
 		}
 		Local::writeSettings();
 
-		if (foundEmbedded) {
-			const auto scheme = ranges::find(kSchemesList, activeType, &Scheme::type);
-			if (scheme != end(kSchemesList)) {
-				ApplyDefaultWithPath(scheme->path);
-				KeepApplied();
-			}
+		const auto targetType = foundEmbedded ? activeType : Type::Night;
+		const auto scheme = ranges::find(kSchemesList, targetType, &Scheme::type);
+		if (scheme != end(kSchemesList)) {
+			ApplyDefaultWithPath(scheme->path);
+			KeepApplied();
 		}
+		Xenongram::Theme::TrimCachedBackdrops(true);
+		Xenongram::Theme::RepaintAllWindows();
 	};
 
 	const auto colorButton = AddButtonWithLabel(
@@ -2428,19 +2429,34 @@ void SetupXenongramAppearance(
 		st::settingsButton,
 		{ &st::menuIconPalette });
 	colorButton->addClickHandler([=] {
+		const auto initialColor = Xenongram::Theme::AccentColor();
+		const auto saved = std::make_shared<bool>(false);
 		Ui::show(Box([=](not_null<Ui::GenericBox*> box) {
 			const auto editor = box->addRow(object_ptr<ColorEditor>(
 				box,
 				ColorEditor::Mode::HSL,
-				Xenongram::Theme::AccentColor()));
+				initialColor));
 			editor->setLightnessLimits(48, 240);
 
+			// Live Liquid Glass preview while dragging the color wheel.
+			editor->colorValue(
+			) | rpl::on_next([=](QColor previewColor) {
+				Xenongram::Theme::SetAccentColor(previewColor, false);
+			}, editor->lifetime());
+
 			const auto save = crl::guard(container, [=] {
+				*saved = true;
 				applyGlobalAccent(editor->color(), false);
 				box->closeBox();
 			});
 			editor->submitRequests(
 			) | rpl::on_next(save, editor->lifetime());
+
+			box->boxClosing() | rpl::on_next([=] {
+				if (!*saved) {
+					Xenongram::Theme::SetAccentColor(initialColor, false);
+				}
+			}, box->lifetime());
 
 			box->setFocusCallback([=] {
 				editor->setInnerFocus();
@@ -2530,6 +2546,81 @@ void SetupXenongramAppearance(
 		});
 
 	Ui::AddSkip(container);
+
+	// 1-click Hyper-Crystal Glass Material Presets.
+	{
+		struct GlassPreset {
+			QString title;
+			QString sub;
+			int transparency;
+			int glow;
+		};
+		const std::array<GlassPreset, 3> presets = {{
+			{ QStringLiteral("Кристалл"), QStringLiteral("74% · 125%"), 74, 125 },
+			{ QStringLiteral("Баланс"), QStringLiteral("60% · 105%"), 60, 105 },
+			{ QStringLiteral("Матовый"), QStringLiteral("34% · 75%"), 34, 75 },
+		}};
+		const auto row = container->add(
+			object_ptr<Ui::FixedHeightWidget>(container, 46),
+			style::margins(
+				st::settingsButtonNoIcon.padding.left(),
+				4,
+				st::settingsButtonNoIcon.padding.right(),
+				6));
+		auto buttons = std::vector<not_null<Ui::AbstractButton*>>();
+		for (const auto &preset : presets) {
+			const auto btn = Ui::CreateChild<Ui::AbstractButton>(row);
+			btn->setPointerCursor(true);
+			btn->show();
+			btn->paintRequest() | rpl::on_next([=] {
+				QPainter p(btn);
+				const bool active =
+					std::abs(Xenongram::Theme::GlassTransparencyPercent() - preset.transparency) <= 3
+					&& std::abs(Xenongram::Theme::GlassGlowPercent() - preset.glow) <= 5;
+				Xenongram::Theme::PaintGlassPanel(
+					p,
+					QRectF(btn->rect()).adjusted(0., 1., 0., -1.),
+					12.,
+					active,
+					active ? 196 : (btn->isOver() ? 168 : 138));
+				QFont tf = btn->font();
+				tf.setPixelSize(12);
+				tf.setWeight(QFont::DemiBold);
+				p.setFont(tf);
+				p.setPen(QColor(246, 246, 252));
+				p.drawText(
+					QRect(0, 6, btn->width(), 17),
+					Qt::AlignCenter,
+					preset.title);
+				QFont sf = btn->font();
+				sf.setPixelSize(10);
+				p.setFont(sf);
+				p.setPen(active ? QColor(240, 242, 250, 225) : QColor(156, 160, 178));
+				p.drawText(
+					QRect(0, 23, btn->width(), 15),
+					Qt::AlignCenter,
+					preset.sub);
+			}, btn->lifetime());
+			btn->setClickedCallback([=] {
+				Xenongram::Theme::SetGlassTransparencyPercent(preset.transparency, true);
+				Xenongram::Theme::SetGlassGlowPercent(preset.glow, true);
+				transLabel->setText(QString::number(preset.transparency) + '%');
+				transSlider->setValue((preset.transparency - 15) / 70.);
+				glowLabel->setText(QString::number(preset.glow) + '%');
+				glowSlider->setValue((preset.glow - 35) / 125.);
+			});
+			buttons.push_back(btn);
+		}
+		row->widthValue() | rpl::on_next([buttons = std::move(buttons)](int width) {
+			const int gap = 8;
+			const int count = int(buttons.size());
+			const int each = std::max(40, (width - gap * (count - 1)) / count);
+			for (int i = 0; i < count; ++i) {
+				buttons[i]->setGeometry(i * (each + gap), 0, each, 44);
+			}
+		}, row->lifetime());
+	}
+
 	AddButtonWithIcon(
 		container,
 		rpl::single(QStringLiteral("Сбросить цвет и стекло к стандарту")),

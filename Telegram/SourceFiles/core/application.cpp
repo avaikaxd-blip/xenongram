@@ -619,6 +619,25 @@ void Application::startSettingsAndBackground() {
 			Local::writeSettings();
 		}
 	}
+	const auto xenonThemeV6Marker = cWorkingDir() + u"tdata/xenon_theme_v6"_q;
+	if (!QFileInfo::exists(xenonThemeV6Marker)) {
+		QDir().mkpath(cWorkingDir() + u"tdata"_q);
+		if (auto file = QFile(xenonThemeV6Marker); file.open(QIODevice::WriteOnly)) {
+			file.write("1");
+		}
+		const auto bg = Window::Theme::Background();
+		const auto currentPath = bg ? bg->themeObject().pathAbsolute : QString();
+		if (Window::Theme::IsEmbeddedTheme(currentPath)) {
+			Window::Theme::ApplyDefaultWithPath(currentPath);
+			Window::Theme::KeepApplied();
+			if (bg && (Data::IsThemeWallPaper(bg->paper())
+				|| Data::IsDefaultWallPaper(bg->paper())
+				|| Data::IsLegacy1DefaultWallPaper(bg->paper()))) {
+				bg->set(Data::ThemeWallPaper());
+			}
+			Local::writeSettings();
+		}
+	}
 	if (!QFileInfo::exists(cWorkingDir() + u"tdata/xenon_accent.json"_q)) {
 		if (const auto saved = settings().themesAccentColors().get(
 				Window::Theme::EmbeddedType::Night)) {

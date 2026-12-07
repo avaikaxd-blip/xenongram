@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_badge.h"
 
+#include "base/timer.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "data/data_changes.h"
 #include "data/data_emoji_statuses.h"
@@ -133,7 +134,9 @@ void Badge::setContent(Content content) {
 			if (_content.badge == BadgeType::BotVerified) {
 				_emojiStatus = MakeWrappedEmoji<Ui::Text::FirstFrameEmoji>(
 					std::move(_emojiStatus));
-			} else if (_customStatusLoopsLimit > 0) {
+			} else if (_customStatusLoopsLimit > 0
+				&& id.documentId != DocumentId(
+					Xenongram::Theme::kAnimatedFreezeSnowflakeId)) {
 				_emojiStatus = MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
 					std::move(_emojiStatus),
 					_customStatusLoopsLimit);
@@ -216,12 +219,19 @@ void Badge::setContent(Content content) {
 		const auto &style = st();
 		const auto iconSize = std::max(16, style.premium.width());
 		_view->resize(iconSize, iconSize);
+		const auto animTimer = _view->lifetime().make_state<base::Timer>(
+			[badge = _view.data()] {
+				if (badge->isVisible()) {
+					badge->update();
+				}
+			});
+		animTimer->callEach(33);
 		_view->paintRequest(
 		) | rpl::on_next([=, badge = _view.data()] {
 			QPainter p(badge);
 			const auto isBrightSurface = _overrideSt
 				&& (_overrideSt->premiumFg->c.lightness() > 210);
-			Xenongram::Theme::PaintFrozenSnowflake(
+			Xenongram::Theme::PaintAnimatedFrozenSnowflake(
 				p,
 				QRectF(badge->rect()).adjusted(1., 1., -1., -1.),
 				isBrightSurface

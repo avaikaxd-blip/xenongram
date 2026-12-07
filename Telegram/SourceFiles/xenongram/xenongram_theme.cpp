@@ -3,11 +3,13 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_theme.h"
 
+#include "base/timer.h"
 #include "crl/crl_time.h"
 #include "ui/chat/message_bubble.h"
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
 #include "ui/rp_widget.h"
+#include "ui/text/text_custom_emoji.h"
 #include "window/themes/window_theme.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "styles/palette.h"
@@ -147,6 +149,7 @@ struct BlurredWallpaperCache {
 	uint64 paperId = 0;
 	QSize sourceSize;
 	QRgb samplePixel = 0;
+	QRgb accentRgb = 0;
 	QImage blurred;
 };
 
@@ -169,14 +172,18 @@ struct BlurredWallpaperCache {
 		cache = {};
 		return cache.blurred;
 	}
-	const auto sample = (source.width() > 0 && source.height() > 0)
-		? source.pixel(source.width() / 2, source.height() / 2)
+	const auto sample = (source.width() > 3 && source.height() > 3)
+		? (source.pixel(source.width() / 2, source.height() / 2)
+			^ source.pixel(source.width() / 5, source.height() / 5)
+			^ source.pixel((source.width() * 4) / 5, (source.height() * 3) / 10))
 		: QRgb(0);
 	const auto paperId = bg->id();
+	const auto accentRgb = AccentColor().rgb();
 	if (!cache.blurred.isNull()
 		&& cache.paperId == paperId
 		&& cache.sourceSize == source.size()
-		&& cache.samplePixel == sample) {
+		&& cache.samplePixel == sample
+		&& cache.accentRgb == accentRgb) {
 		return cache.blurred;
 	}
 	auto small = source.scaled(
@@ -190,6 +197,7 @@ struct BlurredWallpaperCache {
 	cache.paperId = paperId;
 	cache.sourceSize = source.size();
 	cache.samplePixel = sample;
+	cache.accentRgb = accentRgb;
 	cache.blurred = Images::BlurLargeImage(std::move(small), kBlurRadius);
 	return cache.blurred;
 }
@@ -428,7 +436,7 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		}
 	}
 
-	BoxBlurRgbaInPlace(sampled, 7, 3);
+	BoxBlurRgbaInPlace(sampled, 9, 3);
 	entry.luma = MeasureImageLuminanceRust(sampled);
 	entry.blurred = std::move(sampled);
 	entry.srcRect = targetInInner;
@@ -493,28 +501,50 @@ void DrawSpecularBorder(
 		qreal hover = 0.) {
 	const auto pal = CurrentAccentPalette();
 	const auto mix = std::clamp(accentMix, 0., 1.);
-	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 
-	const auto topNeutral = QColor(255, 255, 255, int(124 + hover * 40));
+	// Pass 1: Diagonal Hyper-Crystal optical Fresnel border (ice-white upper-left → prism accent lower-right).
+	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomRight());
+
+	const auto topNeutral = QColor(255, 255, 255, int(156 + hover * 44));
 	const auto topAccent = MixColors(
-		QColor(255, 255, 255, int(172 + hover * 34)),
-		WithAlpha(pal.bright, int(190 + hover * 32)),
-		0.35);
+		QColor(255, 255, 255, int(206 + hover * 34)),
+		WithAlpha(pal.bright, int(218 + hover * 28)),
+		0.32);
 
-	const auto midNeutral = QColor(255, 255, 255, int(36 + hover * 16));
-	const auto midAccent = WithAlpha(pal.bright, ScaleGlowAlpha(int(114 + hover * 36)));
+	const auto midNeutral = QColor(255, 255, 255, int(44 + hover * 18));
+	const auto midAccent = WithAlpha(pal.bright, ScaleGlowAlpha(int(128 + hover * 36)));
 
-	const auto botNeutral = WithAlpha(pal.primary, ScaleGlowAlpha(int(76 + hover * 34)));
-	const auto botAccent = QColor(255, 255, 255, 58);
+	const auto botNeutral = WithAlpha(pal.bright, ScaleGlowAlpha(int(96 + hover * 38)));
+	const auto botAccent = WithAlpha(pal.bright, ScaleGlowAlpha(int(138 + hover * 32)));
 
 	penGrad.setColorAt(0.0, MixColors(topNeutral, topAccent, mix));
-	penGrad.setColorAt(0.36, MixColors(midNeutral, midAccent, mix));
-	penGrad.setColorAt(0.76, QColor(255, 255, 255, 18));
+	penGrad.setColorAt(0.32, MixColors(midNeutral, midAccent, mix));
+	penGrad.setColorAt(0.72, QColor(255, 255, 255, 22));
 	penGrad.setColorAt(1.0, MixColors(botNeutral, botAccent, mix));
 
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawPath(path);
+
+	// Pass 2: Micro top-edge optical specular catchlight (signature VisionOS / Hyper-Crystal ridge).
+	if (rect.width() >= 24. && rect.height() >= 18.) {
+		p.save();
+		p.setClipPath(path);
+		auto topRidge = QLinearGradient(
+			QPointF(rect.left() + rect.width() * 0.10, rect.top() + 1.0),
+			QPointF(rect.right() - rect.width() * 0.10, rect.top() + 1.0));
+		const int ridgeAlpha = int(74 + mix * 46 + hover * 28);
+		topRidge.setColorAt(0.0, QColor(255, 255, 255, 0));
+		topRidge.setColorAt(0.28, QColor(255, 255, 255, ridgeAlpha));
+		topRidge.setColorAt(0.50, QColor(255, 255, 255, std::min(220, ridgeAlpha + 26)));
+		topRidge.setColorAt(0.72, QColor(255, 255, 255, ridgeAlpha));
+		topRidge.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.setPen(QPen(QBrush(topRidge), 1.0));
+		p.drawLine(
+			QPointF(rect.left() + 6., rect.top() + 1.0),
+			QPointF(rect.right() - 6., rect.top() + 1.0));
+		p.restore();
+	}
 }
 
 [[nodiscard]] qreal BubbleCornerRadius(
@@ -663,6 +693,7 @@ void SetAccentColor(const QColor &color, bool persist) {
 	if (persist) {
 		SaveThemePreferences();
 	}
+	TrimCachedBackdrops(true);
 	RepaintAllWindows();
 }
 
@@ -675,6 +706,7 @@ void ResetAccentColor(bool persist) {
 	if (persist) {
 		SaveThemePreferences();
 	}
+	TrimCachedBackdrops(true);
 	RepaintAllWindows();
 }
 
@@ -836,44 +868,55 @@ void PaintLiquidGlassSurface(
 		p.setOpacity(1.0);
 	}
 
-	// Layer 3: Luminance-adaptive translucent Ultra Liquid Glass veil (dynamic accent or crystal obsidian).
+	// Layer 3: Luminance-adaptive translucent Hyper-Crystal Prism veil.
 	const auto adapt = std::clamp(luma / 0.65, 0., 1.);
 	const auto alpha = ScaleGlassAlpha(
-		int(style.baseAlpha - 12 + adapt * 38 + style.hover * 16),
-		42,
-		186);
-	auto veil = QLinearGradient(inner.topLeft(), inner.bottomLeft());
+		int(style.baseAlpha - 16 + adapt * 38 + style.hover * 16),
+		38,
+		182);
+	auto veil = QLinearGradient(inner.topLeft(), inner.bottomRight());
 	if (style.activeCrimson) {
 		const auto topA = std::clamp(std::max(alpha + 66, 172), 148, 224);
 		const auto botA = std::clamp(std::max(alpha + 84, 194), 168, 238);
-		veil.setColorAt(0.0, WithAlpha(pal.primary, topA));
+		veil.setColorAt(0.0, WithAlpha(MixColors(pal.primary, pal.bright, 0.22), topA));
+		veil.setColorAt(0.52, WithAlpha(pal.primary, std::min(234, topA + 12)));
 		veil.setColorAt(1.0, WithAlpha(pal.deep, botA));
 	} else {
-		veil.setColorAt(0.0, QColor(28, 28, 44, alpha));
-		veil.setColorAt(1.0, QColor(10, 10, 18, std::min(198, alpha + 22)));
+		const auto crystalTop = MixColors(QColor(30, 32, 48), pal.deep, 0.14);
+		const auto crystalBot = MixColors(QColor(10, 10, 18), pal.deep, 0.08);
+		veil.setColorAt(0.0, WithAlpha(crystalTop, alpha));
+		veil.setColorAt(1.0, WithAlpha(crystalBot, std::min(196, alpha + 20)));
 	}
 	p.fillRect(inner, veil);
 
-	// Layer 4: Luminous upper curved caustic glass sheen + internal lens highlight.
+	// Layer 4: Curved optical lens caustic dome + delicate diagonal crystal sheen.
 	if (style.drawCaustic) {
 		auto caustic = QLinearGradient(
 			inner.topLeft(),
-			QPointF(inner.left(), inner.top() + inner.height() * 0.48));
-		caustic.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 78 : int(54 + style.hover * 24)));
-		caustic.setColorAt(0.42, QColor(255, 255, 255, style.activeCrimson ? 24 : 16));
+			QPointF(inner.left(), inner.top() + inner.height() * 0.50));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 92 : int(66 + style.hover * 28)));
+		caustic.setColorAt(0.38, QColor(255, 255, 255, style.activeCrimson ? 28 : 18));
 		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.fillRect(inner, caustic);
+
+		auto dome = QRadialGradient(
+			QPointF(inner.left() + inner.width() * 0.34, inner.top() - inner.height() * 0.15),
+			std::max(inner.width() * 0.58, inner.height() * 1.15));
+		dome.setColorAt(0.0, QColor(255, 255, 255, style.activeCrimson ? 54 : int(38 + style.hover * 18)));
+		dome.setColorAt(0.55, QColor(255, 255, 255, 10));
+		dome.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.fillRect(inner, dome);
 	}
 
-	// Layer 5: Dynamic lower optical accent refraction bounce inside crystal glass.
+	// Layer 5: Dynamic lower optical accent prism refraction bounce inside crystal glass.
 	if (style.drawCrimsonEdge) {
 		auto bounce = QLinearGradient(
-			QPointF(inner.left(), inner.bottom() - inner.height() * 0.28),
+			QPointF(inner.left(), inner.bottom() - inner.height() * 0.34),
 			inner.bottomLeft());
 		bounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
 		bounce.setColorAt(1.0, WithAlpha(
-			pal.primary,
-			ScaleGlowAlpha(style.activeCrimson ? 64 : int(36 + style.hover * 24))));
+			pal.bright,
+			ScaleGlowAlpha(style.activeCrimson ? 78 : int(48 + style.hover * 28))));
 		p.fillRect(inner, bounce);
 	}
 
@@ -1429,22 +1472,41 @@ void PaintGlassDialogRow(
 	const auto pal = CurrentAccentPalette();
 	const auto inset = (geometry.width() > 96) ? 6.0 : 4.0;
 	const auto card = QRectF(geometry).adjusted(inset, 2.0, -inset, -2.0);
-	const auto radius = (card.height() < 44.0) ? 11.0 : 15.0;
+	const auto radius = (card.height() < 44.0) ? 12.0 : 16.0;
 
-	PaintGlassPanel(p, card, radius, active, active ? 196 : 148);
+	PaintGlassPanel(p, card, radius, active, active ? 198 : 146);
 
 	if (active && card.height() >= 20.0) {
-		const auto pillW = 3.0;
-		const auto pillH = std::min(card.height() * 0.48, 24.0);
+		p.save();
+		auto hq = PainterHighQualityEnabler(p);
+		QPainterPath clipPath;
+		clipPath.addRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+		p.setClipPath(clipPath);
+
+		// Soft luminous prism aura radiating from the active left crystal indicator.
+		auto leftAura = QRadialGradient(
+			QPointF(card.left() + 8.0, card.center().y()),
+			std::max(card.height() * 1.45, 76.0));
+		leftAura.setColorAt(0.0, WithAlpha(pal.bright, ScaleGlowAlpha(78)));
+		leftAura.setColorAt(0.55, WithAlpha(pal.primary, ScaleGlowAlpha(28)));
+		leftAura.setColorAt(1.0, WithAlpha(pal.primary, 0));
+		p.fillRect(card, leftAura);
+
+		const auto pillW = 3.2;
+		const auto pillH = std::min(card.height() * 0.52, 28.0);
 		const auto pill = QRectF(
 			card.left() + 4.0,
 			card.center().y() - pillH * 0.5,
 			pillW,
 			pillH);
-		auto hq = PainterHighQualityEnabler(p);
+		auto pillGrad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
+		pillGrad.setColorAt(0.0, QColor(255, 255, 255, 236));
+		pillGrad.setColorAt(0.35, WithAlpha(pal.bright, 255));
+		pillGrad.setColorAt(1.0, WithAlpha(pal.primary, 240));
 		p.setPen(Qt::NoPen);
-		p.setBrush(WithAlpha(pal.bright, 246));
-		p.drawRoundedRect(pill, 1.5, 1.5);
+		p.setBrush(pillGrad);
+		p.drawRoundedRect(pill, 1.6, 1.6);
+		p.restore();
 	}
 }
 
@@ -1482,29 +1544,39 @@ void PaintGlassBubbleRim(
 	p.save();
 	auto hq = PainterHighQualityEnabler(p);
 
-	// Delicate top internal caustic sheen inside chat bubbles.
+	// Hyper-Crystal internal optical caustic sheen + lower jewel refraction inside bubbles.
 	p.save();
 	p.setClipPath(path);
 	auto sheen = QLinearGradient(
 		r.topLeft(),
-		QPointF(r.left(), r.top() + std::min(32., r.height() * 0.30)));
-	sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 26 : 16));
+		QPointF(r.left(), r.top() + std::min(38., r.height() * 0.36)));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 38 : 22));
+	sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 12 : 6));
 	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.fillRect(r, sheen);
+
+	if (outbg) {
+		auto jewelBounce = QLinearGradient(
+			QPointF(r.left(), r.bottom() - std::min(28., r.height() * 0.32)),
+			r.bottomRight());
+		jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
+		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(34)));
+		p.fillRect(r, jewelBounce);
+	}
 	p.restore();
 
-	auto penGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
+	auto penGrad = QLinearGradient(r.topLeft(), r.bottomRight());
 	if (selected) {
-		penGrad.setColorAt(0.0, WithAlpha(pal.bright, 176));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(118)));
+		penGrad.setColorAt(0.0, WithAlpha(pal.bright, 206));
+		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
 	} else if (outbg) {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 118));
-		penGrad.setColorAt(0.45, WithAlpha(pal.bright, ScaleGlowAlpha(72)));
-		penGrad.setColorAt(1.0, QColor(255, 255, 255, 28));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, 146));
+		penGrad.setColorAt(0.42, WithAlpha(pal.bright, ScaleGlowAlpha(92)));
+		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(64)));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 62));
-		penGrad.setColorAt(0.5, QColor(255, 255, 255, 20));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(44)));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, 82));
+		penGrad.setColorAt(0.48, QColor(255, 255, 255, 24));
+		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
@@ -1577,8 +1649,216 @@ void PaintProfileTopBarBackdrop(
 	p.restore();
 }
 
-void PaintFrozenSnowflake(
+namespace {
+
+[[nodiscard]] QPainterPath BuildScallopedRosettePath(
+		const QPointF &center,
+		qreal rOuter,
+		qreal rInner,
+		int petals,
+		qreal phaseOffsetRad = 0.) {
+	constexpr double kPi = 3.14159265358979323846;
+	const int steps = std::max(48, petals * 14);
+	const qreal rMid = (rOuter + rInner) * 0.5;
+	const qreal rAmp = (rOuter - rInner) * 0.5;
+	QPainterPath path;
+	for (int i = 0; i <= steps; ++i) {
+		const double theta = (2.0 * kPi * i) / steps;
+		const double r = rMid + rAmp * std::cos(petals * theta + phaseOffsetRad);
+		const QPointF pt(
+			center.x() + r * std::cos(theta),
+			center.y() + r * std::sin(theta));
+		if (i == 0) {
+			path.moveTo(pt);
+		} else {
+			path.lineTo(pt);
+		}
+	}
+	path.closeSubpath();
+	return path;
+}
+
+class BuiltinVerifyCustomEmoji final : public Ui::Text::CustomEmoji {
+public:
+	BuiltinVerifyCustomEmoji(quint64 id, int logicalSize)
+	: _id(id)
+	, _size(std::max(12, logicalSize)) {
+	}
+
+	int width() override {
+		return _size;
+	}
+	QString entityData() override {
+		return QString::number(_id);
+	}
+	void paint(QPainter &p, const Context &context) override {
+		const QRectF target(
+			context.position.x(),
+			context.position.y(),
+			_size,
+			_size);
+		const QColor tc = context.textColor;
+		QColor col = tc.isValid()
+			? tc
+			: QColor(51, 144, 236);
+		// Official Telegram emblem stays authentic Telegram Sky-Azure on dark surfaces
+		// (only switching to crisp white when placed on bright/colored profile covers).
+		if (_id == kVerifyIconTelegramId && col.lightness() <= 215) {
+			col = QColor(51, 144, 236);
+		}
+		PaintBuiltinVerifyEmblem(p, _id, target, col);
+	}
+	void unload() override {
+	}
+	bool ready() override {
+		return true;
+	}
+	bool readyInDefaultState() override {
+		return true;
+	}
+
+private:
+	const quint64 _id = 0;
+	const int _size = 20;
+};
+
+class AnimatedSnowflakeCustomEmoji final : public Ui::Text::CustomEmoji {
+public:
+	AnimatedSnowflakeCustomEmoji(
+		quint64 id,
+		std::function<void()> update,
+		int logicalSize)
+	: _id(id)
+	, _update(std::move(update))
+	, _size(std::max(12, logicalSize))
+	, _timer([this] { tick(); }) {
+	}
+
+	int width() override {
+		return _size;
+	}
+	QString entityData() override {
+		return QString::number(_id);
+	}
+	void paint(QPainter &p, const Context &context) override {
+		const auto now = (context.now > 0) ? context.now : crl::now();
+		_lastPaintMs = crl::now();
+		if (!context.paused && !context.internal.forceFirstFrame && _update) {
+			if (!_timer.isActive()) {
+				_timer.callEach(33);
+			}
+		}
+		const QRectF target(
+			context.position.x(),
+			context.position.y(),
+			_size,
+			_size);
+		const QColor tc = context.textColor;
+		const QColor base = (tc.isValid() && tc.lightness() > 220)
+			? QColor(186, 236, 255)
+			: QColor(92, 198, 255);
+		PaintAnimatedFrozenSnowflake(
+			p,
+			target,
+			base,
+			context.internal.forceFirstFrame ? 0 : qint64(now));
+	}
+	void unload() override {
+		_timer.cancel();
+	}
+	bool ready() override {
+		return true;
+	}
+	bool readyInDefaultState() override {
+		return true;
+	}
+
+private:
+	void tick() {
+		if ((crl::now() - _lastPaintMs) > 350) {
+			_timer.cancel();
+			return;
+		}
+		if (_update) {
+			_update();
+		}
+	}
+
+	const quint64 _id = 0;
+	std::function<void()> _update;
+	const int _size = 20;
+	base::Timer _timer;
+	crl::time _lastPaintMs = 0;
+};
+
+} // namespace
+
+bool IsBuiltinCustomEmojiId(quint64 documentId) {
+	return documentId == kVerifyIconTelegramId
+		|| documentId == kVerifyIconOrgRosetteId
+		|| documentId == kVerifyIconShieldId
+		|| documentId == kVerifyIconCrownId
+		|| documentId == kAnimatedFreezeSnowflakeId;
+}
+
+std::unique_ptr<Ui::Text::CustomEmoji> TryCreateBuiltinCustomEmoji(
+		quint64 documentId,
+		std::function<void()> update,
+		int logicalSize) {
+	if (documentId == kAnimatedFreezeSnowflakeId) {
+		return std::make_unique<AnimatedSnowflakeCustomEmoji>(
+			documentId,
+			std::move(update),
+			logicalSize);
+	}
+	if (IsBuiltinCustomEmojiId(documentId)) {
+		return std::make_unique<BuiltinVerifyCustomEmoji>(
+			documentId,
+			logicalSize);
+	}
+	return nullptr;
+}
+
+void PaintVerifiedStarburst(
 		QPainter &p,
+		const QRectF &targetRect,
+		const QColor &bgColor,
+		const QColor &checkColor) {
+	if (targetRect.isEmpty()) {
+		return;
+	}
+	const auto side = std::min(targetRect.width(), targetRect.height());
+	if (side < 6.) {
+		return;
+	}
+	const auto c = targetRect.center();
+	const auto star = BuildScallopedRosettePath(
+		c,
+		side * 0.48,
+		side * 0.40,
+		10,
+		0.);
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(Qt::NoPen);
+	p.setBrush(bgColor);
+	p.drawPath(star);
+
+	QPainterPath check;
+	check.moveTo(c.x() - side * 0.20, c.y() + side * 0.02);
+	check.lineTo(c.x() - side * 0.04, c.y() + side * 0.17);
+	check.lineTo(c.x() + side * 0.22, c.y() - side * 0.15);
+	QPen pen(checkColor, std::clamp(side * 0.125, 1.4, 2.4), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	p.setPen(pen);
+	p.setBrush(Qt::NoBrush);
+	p.drawPath(check);
+	p.restore();
+}
+
+void PaintBuiltinVerifyEmblem(
+		QPainter &p,
+		quint64 iconId,
 		const QRectF &targetRect,
 		const QColor &color) {
 	if (targetRect.isEmpty()) {
@@ -1589,38 +1869,159 @@ void PaintFrozenSnowflake(
 		return;
 	}
 	const auto c = targetRect.center();
-	const auto radius = side * 0.44;
-	const auto stroke = std::clamp(side * 0.11, 1.2, 2.2);
+	const QColor useColor = color.isValid() ? color : QColor(51, 144, 236);
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(Qt::NoPen);
+	p.setBrush(useColor);
+
+	if (iconId == kVerifyIconTelegramId) {
+		// Official Telegram Paper-Plane inside 10-wave scalloped badge (matches Pavel Durov).
+		QPainterPath path = BuildScallopedRosettePath(c, side * 0.46, side * 0.39, 10, 0.);
+		path.setFillRule(Qt::OddEvenFill);
+
+		QPainterPath plane;
+		const qreal s = side;
+		plane.moveTo(c.x() + s * 0.24, c.y() - s * 0.20);
+		plane.lineTo(c.x() - s * 0.26, c.y() - s * 0.01);
+		plane.lineTo(c.x() - s * 0.08, c.y() + s * 0.06);
+		plane.lineTo(c.x() + s * 0.14, c.y() - s * 0.11);
+		plane.lineTo(c.x() - s * 0.02, c.y() + s * 0.10);
+		plane.lineTo(c.x() + s * 0.13, c.y() + s * 0.22);
+		plane.closeSubpath();
+
+		path.addPath(plane);
+		p.drawPath(path);
+	} else if (iconId == kVerifyIconOrgRosetteId) {
+		// Organization 8-petal scalloped flower rosette with center circle cutout (matches Cold MM / Hold).
+		QPainterPath path = BuildScallopedRosettePath(c, side * 0.46, side * 0.35, 8, 0.3927);
+		path.setFillRule(Qt::OddEvenFill);
+		path.addEllipse(c, side * 0.145, side * 0.145);
+		p.drawPath(path);
+	} else if (iconId == kVerifyIconShieldId) {
+		// Official Shield with checkmark cutout.
+		const qreal s = side;
+		QPainterPath path;
+		path.setFillRule(Qt::OddEvenFill);
+		path.moveTo(c.x(), c.y() - s * 0.44);
+		path.lineTo(c.x() + s * 0.36, c.y() - s * 0.29);
+		path.lineTo(c.x() + s * 0.36, c.y() - s * 0.02);
+		path.quadTo(c.x() + s * 0.34, c.y() + s * 0.30, c.x(), c.y() + s * 0.45);
+		path.quadTo(c.x() - s * 0.34, c.y() + s * 0.30, c.x() - s * 0.36, c.y() - s * 0.02);
+		path.lineTo(c.x() - s * 0.36, c.y() - s * 0.29);
+		path.closeSubpath();
+
+		QPainterPath check;
+		check.moveTo(c.x() - s * 0.18, c.y() + s * 0.01);
+		check.lineTo(c.x() - s * 0.04, c.y() + s * 0.15);
+		check.lineTo(c.x() + s * 0.20, c.y() - s * 0.13);
+		QPainterPathStroker stroker;
+		stroker.setWidth(std::clamp(s * 0.11, 1.3, 2.3));
+		stroker.setCapStyle(Qt::RoundCap);
+		stroker.setJoinStyle(Qt::RoundJoin);
+		path.addPath(stroker.createStroke(check));
+		p.drawPath(path);
+	} else if (iconId == kVerifyIconCrownId) {
+		// Authority Crown inside circular badge.
+		const qreal s = side;
+		QPainterPath path = BuildScallopedRosettePath(c, side * 0.46, side * 0.40, 12, 0.);
+		path.setFillRule(Qt::OddEvenFill);
+		QPainterPath crown;
+		crown.moveTo(c.x() - s * 0.21, c.y() + s * 0.15);
+		crown.lineTo(c.x() - s * 0.23, c.y() - s * 0.11);
+		crown.lineTo(c.x() - s * 0.09, c.y() + s * 0.01);
+		crown.lineTo(c.x(), c.y() - s * 0.17);
+		crown.lineTo(c.x() + s * 0.09, c.y() + s * 0.01);
+		crown.lineTo(c.x() + s * 0.23, c.y() - s * 0.11);
+		crown.lineTo(c.x() + s * 0.21, c.y() + s * 0.15);
+		crown.closeSubpath();
+		path.addPath(crown);
+		p.drawPath(path);
+	} else {
+		PaintAnimatedFrozenSnowflake(p, targetRect, useColor);
+	}
+	p.restore();
+}
+
+void PaintAnimatedFrozenSnowflake(
+		QPainter &p,
+		const QRectF &targetRect,
+		const QColor &color,
+		qint64 nowMs) {
+	if (targetRect.isEmpty()) {
+		return;
+	}
+	const auto side = std::min(targetRect.width(), targetRect.height());
+	if (side < 6.) {
+		return;
+	}
+	constexpr double kPi = 3.14159265358979323846;
+	const auto c = targetRect.center();
+	const double tSec = ((nowMs >= 0) ? double(nowMs) : double(crl::now())) * 0.001;
+
+	// Majestic slow crystalline rotation + subtle breathing pulse + shimmering ice gradient.
+	const double rotRad = std::fmod(tSec * 0.34, 2.0 * kPi);
+	const double pulse = 0.94 + 0.06 * std::sin(tSec * 2.6);
+	const double radius = side * 0.44 * pulse;
+	const double stroke = std::clamp(side * 0.105, 1.15, 2.4);
 
 	p.save();
 	p.setRenderHint(QPainter::Antialiasing, true);
 
-	const auto primary = color.isValid() ? color : QColor(94, 206, 255);
-	const auto highlight = QColor(
-		std::min(255, primary.red() + 110),
-		std::min(255, primary.green() + 45),
+	const auto primary = color.isValid() ? color : QColor(88, 196, 255);
+	const auto shimmerPhase = 0.5 + 0.5 * std::sin(tSec * 3.1);
+	const auto iceBright = QColor(
+		std::min(255, int(196 + shimmerPhase * 54)),
+		std::min(255, int(238 + shimmerPhase * 17)),
 		255,
-		std::min(235, primary.alpha()));
+		std::min(255, primary.alpha()));
+	const auto iceDeep = QColor(
+		std::max(32, primary.red() - 28),
+		std::max(120, primary.green() - 26),
+		255,
+		std::min(255, primary.alpha()));
 
-	auto halo = QRadialGradient(c, radius * 1.08);
-	halo.setColorAt(0.0, QColor(125, 222, 255, 58));
-	halo.setColorAt(0.65, QColor(94, 206, 255, 22));
-	halo.setColorAt(1.0, Qt::transparent);
-	p.setPen(Qt::NoPen);
-	p.setBrush(halo);
-	p.drawEllipse(c, radius * 1.08, radius * 1.08);
+	// Sweeping crystalline shimmer gradient across the 6 crystal arms.
+	const double gAng = tSec * 1.4;
+	QLinearGradient crystalGrad(
+		c.x() - std::cos(gAng) * radius,
+		c.y() - std::sin(gAng) * radius,
+		c.x() + std::cos(gAng) * radius,
+		c.y() + std::sin(gAng) * radius);
+	crystalGrad.setColorAt(0.0, iceDeep);
+	crystalGrad.setColorAt(0.45, iceBright);
+	crystalGrad.setColorAt(0.75, primary);
+	crystalGrad.setColorAt(1.0, iceBright);
 
-	auto pen = QPen(primary, stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	QPen pen(QBrush(crystalGrad), stroke, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
 	p.setPen(pen);
 	p.setBrush(Qt::NoBrush);
 
-	constexpr double kPi = 3.14159265358979323846;
-	const double branchAt = radius * 0.56;
+	const double branchAt = radius * 0.57;
 	const double branchLen = radius * 0.31;
-	const double branchSpread = 42.0 * (kPi / 180.0);
+	const double branchSpread = 44.0 * (kPi / 180.0);
+	const double hexR = radius * 0.27;
 
+	// Inner geometric frost hexagon (authentic Telegram crystal detail).
+	QPainterPath hex;
 	for (int i = 0; i < 6; ++i) {
-		const double angle = (i * 60.0 - 90.0) * (kPi / 180.0);
+		const double a = rotRad + (i * 60.0 - 90.0) * (kPi / 180.0);
+		const QPointF hp(c.x() + std::cos(a) * hexR, c.y() + std::sin(a) * hexR);
+		if (i == 0) {
+			hex.moveTo(hp);
+		} else {
+			hex.lineTo(hp);
+		}
+	}
+	hex.closeSubpath();
+	QPen hexPen(WithAlpha(iceBright, 210), std::max(0.85, stroke * 0.62));
+	p.setPen(hexPen);
+	p.drawPath(hex);
+
+	p.setPen(pen);
+	for (int i = 0; i < 6; ++i) {
+		const double angle = rotRad + (i * 60.0 - 90.0) * (kPi / 180.0);
 		const double cosA = std::cos(angle);
 		const double sinA = std::sin(angle);
 		const QPointF tip(c.x() + cosA * radius, c.y() + sinA * radius);
@@ -1636,10 +2037,33 @@ void PaintFrozenSnowflake(
 		}
 	}
 
+	// Twinkling micro-sparkles on crystal tips (subtle, crisp, never muddy).
 	p.setPen(Qt::NoPen);
-	p.setBrush(highlight);
-	p.drawEllipse(c, std::max(1.15, stroke * 0.72), std::max(1.15, stroke * 0.72));
+	for (int i = 0; i < 6; ++i) {
+		const double tw = 0.5 + 0.5 * std::sin(tSec * 4.6 + i * 1.0472);
+		if (tw < 0.62) {
+			continue;
+		}
+		const double angle = rotRad + (i * 60.0 - 90.0) * (kPi / 180.0);
+		const QPointF tip(
+			c.x() + std::cos(angle) * (radius * 1.02),
+			c.y() + std::sin(angle) * (radius * 1.02));
+		const double sparkR = std::clamp(side * 0.065 * tw, 0.9, 2.2);
+		p.setBrush(QColor(235, 250, 255, int(220 * tw)));
+		p.drawEllipse(tip, sparkR, sparkR);
+	}
+
+	// Bright icy center crystal node.
+	p.setBrush(iceBright);
+	p.drawEllipse(c, std::max(1.1, stroke * 0.72), std::max(1.1, stroke * 0.72));
 	p.restore();
+}
+
+void PaintFrozenSnowflake(
+		QPainter &p,
+		const QRectF &targetRect,
+		const QColor &color) {
+	PaintAnimatedFrozenSnowflake(p, targetRect, color, -1);
 }
 
 } // namespace Xenongram::Theme

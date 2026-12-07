@@ -12,6 +12,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QImage>
 
 #include <functional>
+#include <memory>
 
 class QPainter;
 class QWidget;
@@ -19,6 +20,9 @@ class QWidget;
 namespace Ui {
 class RpWidget;
 struct BubbleRounding;
+namespace Text {
+class CustomEmoji;
+} // namespace Text
 } // namespace Ui
 
 namespace Xenongram::Theme {
@@ -111,7 +115,42 @@ void PaintLiquidGlassOrb(
 	const QWidget *sourceViewport = nullptr,
 	qreal accentMix = -1.);
 
-// Paint crisp vector Telegram frozen-account snowflake icon inside targetRect.
+// Built-in synthetic Custom Emoji IDs for authentic Telegram verification & animated freeze badge.
+inline constexpr quint64 kVerifyIconTelegramId = 0x7E00000000000001ULL;
+inline constexpr quint64 kVerifyIconOrgRosetteId = 0x7E00000000000002ULL;
+inline constexpr quint64 kVerifyIconShieldId = 0x7E00000000000003ULL;
+inline constexpr quint64 kVerifyIconCrownId = 0x7E00000000000004ULL;
+inline constexpr quint64 kAnimatedFreezeSnowflakeId = 0x7E00000000000010ULL;
+
+[[nodiscard]] bool IsBuiltinCustomEmojiId(quint64 documentId);
+
+[[nodiscard]] std::unique_ptr<Ui::Text::CustomEmoji> TryCreateBuiltinCustomEmoji(
+	quint64 documentId,
+	std::function<void()> update,
+	int logicalSize);
+
+// Paint authentic Telegram #3390EC 12-petal scalloped verified starburst badge.
+void PaintVerifiedStarburst(
+	QPainter &p,
+	const QRectF &targetRect,
+	const QColor &bgColor = QColor(51, 144, 236),
+	const QColor &checkColor = Qt::white);
+
+// Paint built-in monochrome verification emblem (Telegram plane rosette, org rosette, shield, crown).
+void PaintBuiltinVerifyEmblem(
+	QPainter &p,
+	quint64 iconId,
+	const QRectF &targetRect,
+	const QColor &color);
+
+// Paint animated crisp crystalline Telegram frozen-account snowflake inside targetRect.
+void PaintAnimatedFrozenSnowflake(
+	QPainter &p,
+	const QRectF &targetRect,
+	const QColor &color = QColor(94, 206, 255),
+	qint64 nowMs = -1);
+
+// Back-compat alias calling PaintAnimatedFrozenSnowflake with current timestamp.
 void PaintFrozenSnowflake(
 	QPainter &p,
 	const QRectF &targetRect,

@@ -551,9 +551,10 @@ rpl::producer<FreezeInfo> Session::frozenValue() const {
 void Session::refreshXenonFreezeState() {
 	if (Xenongram::IsSelfLocallyFrozen(this)) {
 		const auto now = base::unixtime::now();
+		const auto days = Xenongram::SelfFreezeAppealDays(this);
 		_frozen = FreezeInfo{
 			.since = now - 86400,
-			.until = now + 14 * 86400,
+			.until = now + days * 86400,
 			.appealUrl = u"https://t.me/SpamBot"_q,
 		};
 	} else {

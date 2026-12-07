@@ -1,25 +1,32 @@
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
-index bec3661..6af1ccf 100644
+index bec3661..8e23f55 100644
 --- a/ui/layers/box_layer_widget.cpp
 +++ b/ui/layers/box_layer_widget.cpp
-@@ -160,6 +160,21 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+@@ -160,6 +160,28 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
  			p.fillRect(rect, st().bg);
  		}
  	}
 +	if (width() > 8 && height() > 8 && (_customCornersFilling == RectPart::None)) {
 +		PainterHighQualityEnabler hq(p);
 +		const auto acc = st::windowBgActive->c;
-+		auto rim = QLinearGradient(QPointF(0, 0), QPointF(0, height()));
-+		rim.setColorAt(0.0, QColor(255, 255, 255, 74));
-+		rim.setColorAt(0.28, QColor(255, 255, 255, 22));
-+		rim.setColorAt(0.85, QColor(255, 255, 255, 12));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 62));
++		const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
++		auto topSheen = QLinearGradient(
++			QPointF(0, 0),
++			QPointF(0, std::min(44., height() * 0.22)));
++		topSheen.setColorAt(0.0, QColor(255, 255, 255, 26));
++		topSheen.setColorAt(1.0, QColor(255, 255, 255, 0));
++		p.setPen(Qt::NoPen);
++		p.setBrush(topSheen);
++		p.drawRoundedRect(r, st::boxRadius, st::boxRadius);
++
++		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
++		rim.setColorAt(0.0, QColor(255, 255, 255, 112));
++		rim.setColorAt(0.30, QColor(255, 255, 255, 30));
++		rim.setColorAt(0.78, QColor(255, 255, 255, 16));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 92));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(
-+			QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5),
-+			st::boxRadius,
-+			st::boxRadius);
++		p.drawRoundedRect(r, st::boxRadius, st::boxRadius);
 +	}
  	if (!_additionalTitle.current().isEmpty()
  		&& clip.intersects(QRect(0, 0, width(), titleHeight()))) {
@@ -38,10 +45,20 @@ index 433128b..04d1ced 100644
  boxButtonFont: font(boxFontSize semibold);
  defaultBoxButtonTextStyle: TextStyle(semiboldTextStyle) {
 diff --git a/ui/style/style_palette_colorizer.cpp b/ui/style/style_palette_colorizer.cpp
-index 491d8cd..ef189ad 100644
+index 491d8cd..f60835d 100644
 --- a/ui/style/style_palette_colorizer.cpp
 +++ b/ui/style/style_palette_colorizer.cpp
-@@ -24,14 +24,31 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+@@ -6,6 +6,9 @@
+ //
+ #include "ui/style/style_palette_colorizer.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ namespace style {
+ namespace {
+ 
+@@ -24,14 +27,31 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
  [[nodiscard]] std::optional<colorizer::Color> colorize(
  		const colorizer::Color &color,
  		const colorizer &with) {
@@ -71,22 +88,120 @@ index 491d8cd..ef189ad 100644
 +	const auto nowHue = (with.now.hue >= 0)
 +		? ((with.now.hue + signedDelta + 360) % 360)
 +		: 0;
-+	const auto nowSaturation = (with.now.hue < 0)
++	auto nowSaturation = (with.now.hue < 0)
 +		? 0
 +		: ((color.saturation > with.was.saturation)
 +			&& (with.now.saturation > with.was.saturation))
  		? (((with.now.saturation * (255 - with.was.saturation))
  			+ ((color.saturation - with.was.saturation)
  				* (255 - with.now.saturation)))
-@@ -51,7 +68,7 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+@@ -41,7 +61,7 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+ 		? ((color.saturation * with.now.saturation)
+ 			/ with.was.saturation)
+ 		: with.now.saturation;
+-	const auto nowValue = (color.value > with.was.value)
++	auto nowValue = (color.value > with.was.value)
+ 		? (((with.now.value * (255 - with.was.value))
+ 			+ ((color.value - with.was.value)
+ 				* (255 - with.now.value)))
+@@ -50,13 +70,84 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+ 		? ((color.value * with.now.value)
  			/ with.was.value)
  		: with.now.value;
++
++	// Perceptual refinement for dark obsidian-tinted surfaces (bubbles, sidebar, hovers, ripples):
++	// prevents bright/vivid accents (Gold, Cyan, Lime) from blowing out dark surfaces or turning muddy.
++	if (color.value <= 96 && with.was.value > 120) {
++		nowValue = std::clamp(
++			(color.value * 3 + nowValue) / 4,
++			std::max(8, color.value - 8),
++			std::min(108, color.value + 10));
++		nowSaturation = std::min(nowSaturation, std::max(color.saturation, 192));
++		if (with.now.hue >= 0 && nowHue >= 26 && nowHue <= 76 && color.value <= 82) {
++			nowSaturation = (nowSaturation * 80) / 100;
++		}
++	}
  	return colorizer::Color{
 -		((nowHue + 360) % 360),
+-		nowSaturation,
+-		nowValue
 +		nowHue,
- 		nowSaturation,
- 		nowValue
++		std::clamp(nowSaturation, 0, 255),
++		std::clamp(nowValue, 0, 255),
  	};
+ }
+ 
++void colorizeWallpaperPixel(uchar &r, uchar &g, uchar &b, const colorizer &with) {
++	if (with.was.hue < 0) {
++		return;
++	}
++	int hue = 0, sat = 0, val = 0;
++	QColor(int(r), int(g), int(b)).getHsv(&hue, &sat, &val);
++	if (hue < 0 || sat <= 4) {
++		return;
++	}
++	const auto rawDiff = std::abs(hue - with.was.hue);
++	const auto hueDiff = std::min(rawDiff, 360 - rawDiff);
++	const auto innerWindow = std::max(18, with.hueThreshold);
++	const auto outerWindow = std::max(54, with.hueThreshold * 3);
++	if (hueDiff >= outerWindow) {
++		return;
++	}
++	const double weight = (hueDiff <= innerWindow)
++		? 1.0
++		: 0.5 * (1.0 + std::cos(
++			3.14159265358979323846
++			* double(hueDiff - innerWindow)
++			/ double(outerWindow - innerWindow)));
++	auto signedDelta = hue - with.was.hue;
++	if (signedDelta > 180) {
++		signedDelta -= 360;
++	} else if (signedDelta < -180) {
++		signedDelta += 360;
++	}
++	const auto targetHue = (with.now.hue >= 0)
++		? ((with.now.hue + signedDelta / 2 + 360) % 360)
++		: 0;
++	const auto satScale = (with.now.hue < 0)
++		? 0.0
++		: std::clamp(
++			double(with.now.saturation) / double(std::max(1, with.was.saturation)),
++			0.18,
++			1.08);
++	int targetSat = std::clamp(int(std::lround(sat * satScale)), 0, 224);
++	if (with.now.hue >= 0 && targetHue >= 26 && targetHue <= 76 && val <= 96) {
++		targetSat = (targetSat * 82) / 100;
++	}
++	const auto valScale = std::clamp(
++		0.72 + 0.28 * (double(with.now.value) / double(std::max(1, with.was.value))),
++		0.75,
++		1.06);
++	const int targetVal = std::clamp(int(std::lround(val * valScale)), 0, 255);
++	const QColor shifted = QColor::fromHsv(targetHue, targetSat, targetVal).toRgb();
++	if (weight >= 0.999) {
++		r = uchar(shifted.red());
++		g = uchar(shifted.green());
++		b = uchar(shifted.blue());
++	} else {
++		r = uchar(std::clamp(int(std::lround(r * (1.0 - weight) + shifted.red() * weight)), 0, 255));
++		g = uchar(std::clamp(int(std::lround(g * (1.0 - weight) + shifted.green() * weight)), 0, 255));
++		b = uchar(std::clamp(int(std::lround(b * (1.0 - weight) + shifted.blue() * weight)), 0, 255));
++	}
++}
++
+ } // namespace
+ 
+ QColor ColorFromHex(std::string_view hex) {
+@@ -152,7 +243,8 @@ void colorize(QImage &image, const colorizer &with) {
+ 			bytes + line * bytesPerLine);
+ 		const auto end = ints + image.width();
+ 		for (auto p = ints; p != end; ++p) {
+-			colorize(*p, with);
++			const auto chars = reinterpret_cast<uchar*>(p);
++			colorizeWallpaperPixel(chars[2], chars[1], chars[0], with);
+ 		}
+ 	}
+ }
 diff --git a/ui/text/custom_emoji_instance.cpp b/ui/text/custom_emoji_instance.cpp
 index 256b889..06801d9 100644
 --- a/ui/text/custom_emoji_instance.cpp
@@ -181,7 +296,7 @@ index 1365603..0b95871 100644
  
  void InputField::paintFlatSurrounding(
 diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
-index 6a41ea2..b81953d 100644
+index 6a41ea2..d537cbf 100644
 --- a/ui/widgets/popup_menu.cpp
 +++ b/ui/widgets/popup_menu.cpp
 @@ -20,6 +20,7 @@
@@ -192,7 +307,7 @@ index 6a41ea2..b81953d 100644
  
  #include <QtGui/QtEvents>
  #include <QtGui/QCursor>
-@@ -275,6 +276,26 @@ void PopupMenu::updateRoundingOverlay() {
+@@ -275,6 +276,27 @@ void PopupMenu::updateRoundingOverlay() {
  		_roundRect.paint(p, _inner, RectPart::AllCorners);
  		if (!_grabbingForPanelAnimation) {
  			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
@@ -200,16 +315,17 @@ index 6a41ea2..b81953d 100644
 +			const auto acc = st::windowBgActive->c;
 +			auto caustic = QLinearGradient(
 +				innerF.topLeft(),
-+				QPointF(innerF.left(), innerF.top() + std::min(32., innerF.height() * 0.38)));
-+			caustic.setColorAt(0.0, QColor(255, 255, 255, 44));
++				QPointF(innerF.left(), innerF.top() + std::min(38., innerF.height() * 0.42)));
++			caustic.setColorAt(0.0, QColor(255, 255, 255, 58));
++			caustic.setColorAt(0.45, QColor(255, 255, 255, 16));
 +			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 +			p.setPen(Qt::NoPen);
 +			p.setBrush(caustic);
 +			p.drawRoundedRect(innerF.adjusted(1., 1., -1., -1.), _st.radius - 1., _st.radius - 1.);
-+			auto rimGrad = QLinearGradient(_inner.topLeft(), _inner.bottomLeft());
-+			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 98));
-+			rimGrad.setColorAt(0.42, QColor(255, 255, 255, 28));
-+			rimGrad.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 80));
++			auto rimGrad = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
++			rimGrad.setColorAt(0.0, QColor(255, 255, 255, 134));
++			rimGrad.setColorAt(0.38, QColor(255, 255, 255, 36));
++			rimGrad.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 112));
 +			p.setBrush(Qt::NoBrush);
 +			p.setPen(QPen(QBrush(rimGrad), 1.0));
 +			p.drawRoundedRect(
@@ -220,7 +336,7 @@ index 6a41ea2..b81953d 100644
  		}
  	}, _roundingOverlay->lifetime());
 diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
-index 141fe0e..93c46dd 100644
+index 141fe0e..87d1d05 100644
 --- a/ui/widgets/side_bar_button.cpp
 +++ b/ui/widgets/side_bar_button.cpp
 @@ -9,7 +9,9 @@
@@ -233,7 +349,7 @@ index 141fe0e..93c46dd 100644
  #include <QtGui/QtEvents>
  #include <QAccessible>
  
-@@ -174,10 +176,63 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+@@ -174,10 +176,64 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
  	auto p = Painter(this);
  	const auto clip = e->rect();
  
@@ -271,16 +387,17 @@ index 141fe0e..93c46dd 100644
 +		// Top glass caustic highlight.
 +		auto caustic = QLinearGradient(
 +			pill.topLeft(),
-+			QPointF(pill.left(), pill.top() + pill.height() * 0.45));
-+		caustic.setColorAt(0.0, QColor(255, 255, 255, _active ? 58 : 34));
++			QPointF(pill.left(), pill.top() + pill.height() * 0.48));
++		caustic.setColorAt(0.0, QColor(255, 255, 255, _active ? 76 : 44));
++		caustic.setColorAt(0.5, QColor(255, 255, 255, _active ? 20 : 10));
 +		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 +		p.setBrush(caustic);
 +		p.drawRoundedRect(pill, r, r);
 +
-+		auto rim = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 106 : 58));
-+		rim.setColorAt(0.45, QColor(255, 255, 255, 20));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), _active ? 118 : 48));
++		auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
++		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 142 : 76));
++		rim.setColorAt(0.42, QColor(255, 255, 255, 28));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), _active ? 152 : 68));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
@@ -300,7 +417,7 @@ index 141fe0e..93c46dd 100644
  
  	if (_lock.locked) {
  		p.setOpacity(kPremiumLockedOpacity);
-@@ -242,8 +297,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+@@ -242,8 +298,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
  			p.translate(
  				(width() - lineWidths.front()) / 2.,
  				_st.textTop + (_st.style.font->height - size.height()) / 2.);
@@ -310,7 +427,7 @@ index 141fe0e..93c46dd 100644
  			p.translate(-_st.style.font->spacew / 2., 0);
  		} else {
 diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
-index 42e9d7a..6afbc93 100644
+index 42e9d7a..bc21dd9 100644
 --- a/ui/widgets/tooltip.cpp
 +++ b/ui/widgets/tooltip.cpp
 @@ -16,6 +16,7 @@
@@ -321,7 +438,7 @@ index 42e9d7a..6afbc93 100644
  
  #include <QtGui/QScreen>
  #include <QtGui/QWindow>
-@@ -178,10 +179,30 @@ void Tooltip::paintEvent(QPaintEvent *e) {
+@@ -178,10 +179,31 @@ void Tooltip::paintEvent(QPaintEvent *e) {
  	Painter p(this);
  
  	if (_useTransparency) {
@@ -339,16 +456,17 @@ index 42e9d7a..6afbc93 100644
 +		p.setBrush(bgGrad);
 +		p.drawRoundedRect(r, rad, rad);
 +
-+		auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.48));
-+		sheen.setColorAt(0.0, QColor(255, 255, 255, 38));
++		auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.50));
++		sheen.setColorAt(0.0, QColor(255, 255, 255, 54));
++		sheen.setColorAt(0.45, QColor(255, 255, 255, 14));
 +		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 +		p.setBrush(sheen);
 +		p.drawRoundedRect(r, rad, rad);
 +
-+		auto rim = QLinearGradient(r.topLeft(), r.bottomLeft());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, 92));
-+		rim.setColorAt(0.45, QColor(255, 255, 255, 24));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 68));
++		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
++		rim.setColorAt(0.0, QColor(255, 255, 255, 128));
++		rim.setColorAt(0.42, QColor(255, 255, 255, 32));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 102));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(r, rad, rad);

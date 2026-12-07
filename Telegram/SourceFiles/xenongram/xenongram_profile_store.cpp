@@ -89,6 +89,7 @@ enum ChangeKind : uint32 {
 	ChangeEmojiStatus = 1u << 7,
 	ChangeAvatar = 1u << 8,
 	ChangeGifts = 1u << 9,
+	ChangeVerifyInfo = 1u << 10,
 	ChangeAll = 0xFFFFFFFFu,
 };
 
@@ -144,6 +145,9 @@ std::atomic<uint64> gSyntheticCollectibleId{ 90000000000000ULL };
 	orig.emojiStatusId = user->emojiStatusId();
 	orig.personalChannelId = user->personalChannelId();
 	orig.personalChannelMessageId = user->personalChannelMessageId();
+	if (const auto *bv = user->botVerifyDetails()) {
+		orig.botVerifyDetails = *bv;
+	}
 	return orig;
 }
 
@@ -363,6 +367,15 @@ void ApplyEffectiveState(
 		user->setEmojiStatus(effectiveStatus, 0);
 	}
 
+	// 7b. Official / Organization Verification (BotVerifyDetails).
+	if (changes & (ChangeState | ChangeVerifyInfo)) {
+		const auto effectiveVerify = isInaccessible
+			? Ui::BotVerifyDetails()
+			: entry.botVerifyDetails.value_or(
+				orig.botVerifyDetails.value_or(Ui::BotVerifyDetails()));
+		user->setBotVerifyDetails(effectiveVerify);
+	}
+
 	// 8. Targeted notifications without 23-flag storms.
 	if (changes & (ChangeState | ChangeAvatar | ChangeName)) {
 		user->invalidateEmptyUserpic();
@@ -387,6 +400,7 @@ void ApplyEffectiveState(
 			| UpdateFlag::EmojiStatus
 			| UpdateFlag::PersonalChannel
 			| UpdateFlag::PeerGifts
+			| UpdateFlag::VerifyInfo
 			| UpdateFlag::Color
 			| UpdateFlag::ColorProfile
 			| UpdateFlag::BackgroundEmoji
@@ -397,6 +411,9 @@ void ApplyEffectiveState(
 	}
 	if (changes & ChangeBadges) {
 		notifyFlags |= UpdateFlag::Name | UpdateFlag::FullInfo;
+	}
+	if (changes & ChangeVerifyInfo) {
+		notifyFlags |= UpdateFlag::VerifyInfo | UpdateFlag::Name | UpdateFlag::FullInfo;
 	}
 	if (changes & ChangeName) {
 		notifyFlags |= UpdateFlag::Name;
@@ -479,7 +496,9 @@ bool LocalProfileOverride::hasAnyOverride() const {
 	return frozen.has_value()
 		|| deleted.has_value()
 		|| selfKeepIdentity.has_value()
+		|| freezeAppealDays.has_value()
 		|| verified.has_value()
+		|| botVerifyDetails.has_value()
 		|| scam.has_value()
 		|| fake.has_value()
 		|| firstName.has_value()
@@ -520,6 +539,15 @@ bool IsPeerLocallyFrozen(not_null<const PeerData*> peer) {
 
 bool IsSelfLocallyFrozen(not_null<const Main::Session*> session) {
 	return IsPeerLocallyFrozen(session->user());
+}
+
+int SelfFreezeAppealDays(not_null<const Main::Session*> session) {
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ session.get(), session->user()->id });
+	if (it != ProfileMap().end() && it->second.freezeAppealDays.has_value()) {
+		return std::clamp(*it->second.freezeAppealDays, 1, 90);
+	}
+	return 30;
 }
 
 bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
@@ -622,12 +650,65 @@ void SetAccountStateOverride(
 	});
 }
 
+void SetFreezeAppealDaysOverride(
+		not_null<UserData*> user,
+		std::optional<int> days) {
+	UpdateOverrideAndApply(user, ChangeState, [&](LocalProfileOverride &entry) {
+		if (days.has_value()) {
+			entry.freezeAppealDays = std::clamp(*days, 1, 90);
+		} else {
+			entry.freezeAppealDays.reset();
+		}
+	});
+}
+
 void SetVerifiedOverride(
 		not_null<UserData*> user,
 		std::optional<bool> verified) {
 	UpdateOverrideAndApply(user, ChangeBadges, [&](LocalProfileOverride &entry) {
 		entry.verified = verified;
 	});
+}
+
+void SetBotVerifyOverride(
+		not_null<UserData*> user,
+		std::optional<Ui::BotVerifyDetails> details) {
+	UpdateOverrideAndApply(user, ChangeVerifyInfo, [&](LocalProfileOverride &entry) {
+		if (details.has_value() && *details) {
+			entry.botVerifyDetails = std::move(*details);
+		} else {
+			entry.botVerifyDetails.reset();
+		}
+	});
+}
+
+namespace {
+
+[[nodiscard]] bool IsCyrillicInterface() {
+	const auto sample = tr::lng_deleted(tr::now);
+	for (const auto ch : sample) {
+		if (ch.unicode() >= 0x0400 && ch.unicode() <= 0x04FF) {
+			return true;
+		}
+	}
+	return false;
+}
+
+} // namespace
+
+QString FormatTelegramOfficialVerifyText() {
+	return IsCyrillicInterface()
+		? QStringLiteral("Этот аккаунт подтверждён как официальный представителями Telegram.")
+		: QStringLiteral("This account is verified as official by the representatives of Telegram.");
+}
+
+QString FormatOrganizationVerifyText(const QString &organization) {
+	const auto clean = organization.trimmed().isEmpty()
+		? QStringLiteral("Hold")
+		: organization.trimmed();
+	return IsCyrillicInterface()
+		? QStringLiteral("Этот пользователь верифицирован организацией «%1».").arg(clean)
+		: QStringLiteral("This user was verified by the organization \"%1\".").arg(clean);
 }
 
 void SetScamOverride(not_null<UserData*> user, std::optional<bool> scam) {
@@ -1352,6 +1433,50 @@ bool InterceptServerEmojiStatus(
 	EnsureSnapshotCapturedLocked(entry, user);
 	entry.original.emojiStatusId = emojiStatusId;
 	return EntryMakesPeerInaccessible(user, entry) || entry.emojiStatusId.has_value();
+}
+
+bool InterceptServerBotVerifyDetails(
+		not_null<UserData*> user,
+		const Ui::BotVerifyDetails &details) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	if (details) {
+		entry.original.botVerifyDetails = details;
+	} else {
+		entry.original.botVerifyDetails.reset();
+	}
+	return EntryMakesPeerInaccessible(user, entry) || entry.botVerifyDetails.has_value();
+}
+
+bool InterceptServerBotVerifyIcon(
+		not_null<UserData*> user,
+		DocumentId iconId) {
+	if (IsApplyingOverride()) {
+		return false;
+	}
+	QMutexLocker lock(&ProfileMutex());
+	const auto it = ProfileMap().find({ &user->session(), user->id });
+	if (it == ProfileMap().end()) {
+		return false;
+	}
+	auto &entry = it->second;
+	EnsureSnapshotCapturedLocked(entry, user);
+	if (!iconId) {
+		entry.original.botVerifyDetails.reset();
+	} else {
+		auto info = entry.original.botVerifyDetails.value_or(Ui::BotVerifyDetails());
+		info.iconId = iconId;
+		entry.original.botVerifyDetails = std::move(info);
+	}
+	return EntryMakesPeerInaccessible(user, entry) || entry.botVerifyDetails.has_value();
 }
 
 void UnregisterSession(not_null<Main::Session*> session) {

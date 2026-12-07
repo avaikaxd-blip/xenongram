@@ -2701,16 +2701,27 @@ void Message::paintFromName(
 		const auto y = trect.top();
 		auto color = nameFg;
 		color.setAlpha(115);
-		const auto id = from ? fromNameStatusId(from) : EmojiStatusId();
+		const auto isFrozen = from && Xenongram::IsPeerLocallyFrozen(from);
+		const auto id = isFrozen
+			? EmojiStatusId{
+				.documentId = DocumentId(Xenongram::Theme::kAnimatedFreezeSnowflakeId),
+			}
+			: (from ? fromNameStatusId(from) : EmojiStatusId());
 		if (_fromNameStatus->id != id) {
 			const auto that = const_cast<Message*>(this);
-			_fromNameStatus->custom = id
-				? MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
-					history()->owner().customEmojiManager().create(
-						Data::EmojiStatusCustomId(id),
-						[=] { that->customEmojiRepaint(); }),
-					kPlayStatusLimit)
-				: nullptr;
+			if (id) {
+				auto created = history()->owner().customEmojiManager().create(
+					Data::EmojiStatusCustomId(id),
+					[=] { that->customEmojiRepaint(); });
+				_fromNameStatus->custom = (id.documentId == DocumentId(
+						Xenongram::Theme::kAnimatedFreezeSnowflakeId))
+					? std::move(created)
+					: MakeWrappedEmoji<Ui::Text::LimitedLoopsEmoji>(
+						std::move(created),
+						kPlayStatusLimit);
+			} else {
+				_fromNameStatus->custom = nullptr;
+			}
 			if (id && !_fromNameStatus->id) {
 				history()->owner().registerHeavyViewPart(that);
 			} else if (!id && _fromNameStatus->id) {
@@ -2726,7 +2737,8 @@ void Message::paintFromName(
 				.position = QPoint(
 					x - 2 * _fromNameStatus->skip,
 					y + _fromNameStatus->skip),
-				.paused = context.paused || On(PowerSaving::kEmojiStatus),
+				.paused = context.paused
+					|| (!isFrozen && On(PowerSaving::kEmojiStatus)),
 			});
 		} else if (from && Xenongram::IsPeerLocallyFrozen(from)) {
 			const auto s = st::dialogsPremiumIcon.icon.width();
