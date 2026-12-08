@@ -4746,9 +4746,19 @@ void ChatWidget::updateControlsGeometry() {
 		? std::max(0, height() - kbHeight)
 		: (bottom - top);
 	const auto scrollSize = QSize(innerWidth, scrollHeight);
+	const auto prevScrollTopInset = _scroll->property(
+		"xgTopOverlayInset").toInt();
+	const auto prevScrollBottomInset = _scroll->property(
+		"xgBottomOverlayInset").toInt();
 	_inner->setProperty("xgTopOverlayInset", topOverlayInset);
 	_inner->setProperty("xgBottomOverlayInset", bottomOverlayInset);
 	setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	_scroll->setProperty("xgTopOverlayInset", topOverlayInset);
+	_scroll->setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	_scroll->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
+	_scroll->setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.get()));
+	_scroll->setBarTopInset(topOverlayInset);
+	_scroll->setBarBottomInset(bottomOverlayInset);
 	setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
 	setProperty("xgBackdropViewport", QVariant::fromValue<QObject*>(_scroll.get()));
 	_topBar->setProperty("xgBackdropInner", QVariant::fromValue<QObject*>(_inner.data()));
@@ -4759,11 +4769,15 @@ void ChatWidget::updateControlsGeometry() {
 	_composeControlsTop = composeTop;
 	_scroll->move(tabsLeftSkip, scrollTop);
 	_topBarShadow->hide();
+	const auto insetsChanged = (prevScrollTopInset != topOverlayInset)
+		|| (prevScrollBottomInset != bottomOverlayInset);
 	if (_scroll->size() != scrollSize) {
 		_skipScrollEvent = true;
 		_scroll->resize(scrollSize);
 		_inner->resizeToWidth(scrollSize.width(), _scroll->height());
 		_skipScrollEvent = false;
+	} else if (insetsChanged) {
+		_inner->resizeToWidth(scrollSize.width(), _scroll->height());
 	}
 	if (!_scroll->isHidden()) {
 		if (!_inner->keepsPosition()) {

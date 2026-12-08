@@ -23,13 +23,31 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/emoji_config.h"
+#include "ui/text/text_utilities.h"
+#include "xenongram/xenongram_rent_checker.h"
 
+#include <QtCore/QCryptographicHash>
+#include <QtCore/QDateTime>
+#include <QtCore/QJsonArray>
+#include <QtCore/QJsonDocument>
+#include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
 #include <QtCore/QRecursiveMutex>
+#include <QtCore/QRegularExpression>
+#include <QtCore/QTimer>
+#include <QtCore/QUrl>
+#include <QtNetwork/QNetworkAccessManager>
+#include <QtNetwork/QNetworkReply>
+#include <QtNetwork/QNetworkRequest>
 
+#include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <map>
+#include <memory>
+#include <set>
+#include <vector>
 
 namespace Xenongram {
 namespace {
@@ -716,23 +734,23 @@ QString FormatOrganizationVerifyText(const QString &organization) {
 QString FormatScamWarningText(bool isChannel) {
 	if (IsCyrillicInterface()) {
 		return isChannel
-			? QStringLiteral("Внимание: многие пользователи пожаловались на этот канал как на мошеннический. Будьте осторожны, особенно если у вас просят деньги.")
-			: QStringLiteral("Внимание: многие пользователи пожаловались на этот аккаунт как на мошеннический. Будьте осторожны, особенно если у вас просят деньги.");
+			? QStringLiteral("Внимание: многие пользователи пожаловались на этот канал как на мошеннический. Будьте осторожны, особенно если у вас попросят деньги.")
+			: QStringLiteral("Внимание: многие пользователи пожаловались на этот аккаунт как на мошеннический. Будьте осторожны, особенно если у вас попросят деньги.");
 	}
 	return isChannel
-		? QStringLiteral("Warning: Many users reported this channel as a scam. Please be careful, especially if it asks you for money.")
-		: QStringLiteral("Warning: Many users reported this account as a scam. Please be careful, especially if it asks you for money.");
+		? QStringLiteral("Warning: Many users reported this channel as a scam or a fake account. Please be careful, especially if it asks you for money.")
+		: QStringLiteral("Warning: Many users reported this account as a scam or a fake account. Please be careful, especially if it asks you for money.");
 }
 
 QString FormatFakeWarningText(bool isChannel) {
 	if (IsCyrillicInterface()) {
 		return isChannel
-			? QStringLiteral("Внимание: многие пользователи сообщили, что этот канал выдаёт себя за другого человека или организацию.")
-			: QStringLiteral("Внимание: многие пользователи сообщили, что этот аккаунт выдаёт себя за другого человека или организацию.");
+			? QStringLiteral("Внимание: многие пользователи пожаловались на этот канал как на фейковый. Будьте осторожны, особенно если у вас попросят деньги.")
+			: QStringLiteral("Внимание: многие пользователи пожаловались на этот аккаунт как на фейковый. Будьте осторожны, особенно если у вас попросят деньги.");
 	}
 	return isChannel
-		? QStringLiteral("Warning: Many users reported that this channel impersonates another person or organization.")
-		: QStringLiteral("Warning: Many users reported that this account impersonates another person or organization.");
+		? QStringLiteral("Warning: Many users reported this channel as a fake account. Please be careful, especially if it asks you for money.")
+		: QStringLiteral("Warning: Many users reported this account as a fake account. Please be careful, especially if it asks you for money.");
 }
 
 namespace {
@@ -1794,3 +1812,5 @@ void UnregisterSession(not_null<Main::Session*> session) {
 }
 
 } // namespace Xenongram
+
+#include "xenongram/xenongram_rent_checker_impl.inc"

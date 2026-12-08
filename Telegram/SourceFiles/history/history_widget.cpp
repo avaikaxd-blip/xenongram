@@ -2377,11 +2377,11 @@ void HistoryWidget::applyInlineBotQuery(UserData *bot, const QString &query) {
 }
 
 void HistoryWidget::orderWidgets() {
-	_scroll->lower();
 	if (const auto it = ComposeGlassBars().find(this);
 			it != ComposeGlassBars().end() && it->second) {
-		it->second->raise();
+		it->second->lower();
 	}
+	_scroll->lower();
 	_voiceRecordBar->raise();
 	_send->raise();
 	_aiButton->raise();
@@ -3793,6 +3793,12 @@ void HistoryWidget::showHistory(
 			"xgBackdropInner",
 			QVariant::fromValue<QObject*>(_list.data()));
 		_topBars->setProperty(
+			"xgBackdropViewport",
+			QVariant::fromValue<QObject*>(_scroll.data()));
+		_scroll->setProperty(
+			"xgBackdropInner",
+			QVariant::fromValue<QObject*>(_list.data()));
+		_scroll->setProperty(
 			"xgBackdropViewport",
 			QVariant::fromValue<QObject*>(_scroll.data()));
 		Xenongram::Theme::InstallBackdropDirtyTracker(_list, _topBar);
@@ -8990,19 +8996,24 @@ void HistoryWidget::updateHistoryGeometry(
 			|| isJoinChannel()
 			|| isMuteUnmute()
 			|| isReportMessages())) {
-		bottomOverlay = _unblock->height() + kGlassIslandBottomGap;
+		bottomOverlay = _unblock->height();
 	} else {
-		if (editingMessage() || _canSendMessages) {
+		if (isRecording()) {
+			bottomOverlay += std::max(
+				_voiceRecordBar->height(),
+				fieldHeight() + 2 * st::historySendPadding)
+				+ kGlassIslandBottomGap;
+		} else if (editingMessage() || _canSendMessages) {
 			bottomOverlay += fieldHeight()
 				+ 2 * st::historySendPadding
 				+ kGlassIslandBottomGap;
 		} else if (_sendRestriction) {
-			bottomOverlay += _sendRestriction->height()
-				+ kGlassIslandBottomGap;
+			bottomOverlay += _sendRestriction->height();
 		}
 		if (_editMsgId
 			|| replyTo()
 			|| readyToForward()
+			|| _kbReplyTo
 			|| _previewDrawPreview
 			|| _suggestOptions) {
 			bottomOverlay += st::historyReplyHeight;
@@ -9024,11 +9035,17 @@ void HistoryWidget::updateHistoryGeometry(
 			- bottomOverlay
 			- kbReserve);
 
+	const auto prevScrollBottomInset = _scroll->property(
+		"xgBottomOverlayInset").toInt();
 	if (_list) {
 		_list->setProperty("xgTopOverlayInset", topOverlayInset);
 		_list->setProperty("xgBottomOverlayInset", bottomOverlayInset);
 	}
 	setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	_scroll->setProperty("xgTopOverlayInset", topOverlayInset);
+	_scroll->setProperty("xgBottomOverlayInset", bottomOverlayInset);
+	_scroll->setBarTopInset(topOverlayInset);
+	_scroll->setBarBottomInset(bottomOverlayInset);
 	if (newScrollHeight <= 0) {
 		return;
 	}
@@ -9045,7 +9062,7 @@ void HistoryWidget::updateHistoryGeometry(
 			visibleAreaUpdated();
 		}
 	}
-	if (needResize || initial) {
+	if (needResize || initial || (prevScrollBottomInset != bottomOverlayInset)) {
 		if (_autocomplete) {
 			_autocomplete->setBoundings(_scroll->geometry());
 		}
@@ -9618,7 +9635,10 @@ std::optional<bool> HistoryWidget::cornerButtonsDownShown() {
 			return false;
 		}
 		const auto top = _list->itemTop(unread);
-		return (top >= _scroll->scrollTop() + _scroll->height());
+		const auto bottomInset = std::max(
+			0,
+			_scroll->property("xgBottomOverlayInset").toInt());
+		return (top >= _scroll->scrollTop() + _scroll->height() - bottomInset);
 	};
 	if (haveUnreadBelowBottom(_history)
 		|| haveUnreadBelowBottom(_migrated)) {

@@ -32,6 +32,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_chat_helpers.h"
 #include "styles/style_widgets.h"
 
+#include <QtCore/QDynamicPropertyChangeEvent>
+
 namespace HistoryView {
 namespace {
 
@@ -266,6 +268,7 @@ CornerButtons::CornerButtons(
 	filterScroll(_reactions);
 	filterScroll(_pollVotes);
 	filterScroll(_stash);
+	_parent->installEventFilter(this);
 
 	SendMenu::SetupUnreadMentionsMenu(_mentions.widget.data(), [=] {
 		return _delegate->cornerButtonsThread();
@@ -287,6 +290,13 @@ void CornerButtons::updateAccessibleDescription(CornerButton &button) {
 }
 
 bool CornerButtons::eventFilter(QObject *o, QEvent *e) {
+	if (o == _parent && e->type() == QEvent::DynamicPropertyChange) {
+		const auto prop = static_cast<QDynamicPropertyChangeEvent*>(e);
+		if (prop->propertyName() == "xgBottomOverlayInset") {
+			updatePositions();
+		}
+		return QObject::eventFilter(o, e);
+	}
 	if (e->type() == QEvent::Wheel
 		&& (o == _down.widget
 			|| o == _mentions.widget
@@ -553,9 +563,10 @@ void CornerButtons::updatePositions() {
 	const auto bottomInset = std::max(
 		0,
 		_parent->property("xgBottomOverlayInset").toInt());
+	const auto extraGap = (bottomInset > 0) ? 4 : 0;
 	const auto effectiveBottom = std::max(
 		_down.widget->height() + st::historyToDownPosition.y(),
-		_parent->height() - bottomInset);
+		_parent->height() - bottomInset - extraGap);
 	const auto skip = st::historyUnreadThingsSkip;
 	{
 		const auto top = anim::interpolate(
@@ -678,6 +689,9 @@ void CornerButtons::updatePositions() {
 	if (_columnMask != mask) {
 		_columnMask = mask;
 		_column.setMask(mask);
+	}
+	if (!mask.isEmpty()) {
+		_column.raise();
 	}
 }
 

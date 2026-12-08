@@ -75,6 +75,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "wallet/wallet_content.h"
 #include "window/window_peer_menu.h" // ShowChooseRecipientBox.
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_rent_checker.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -1494,6 +1495,34 @@ struct AddedUniqueDetails {
 	};
 }
 
+void AddUniqueGiftRentRow(
+		not_null<Ui::TableLayout*> table,
+		const std::shared_ptr<Data::UniqueGift> &unique) {
+	if (!unique || (unique->slug.isEmpty() && unique->giftAddress.isEmpty())) {
+		return;
+	}
+	const auto rentText = table->lifetime().make_state<
+		rpl::variable<TextWithEntities>>(
+			tr::marked(Xenongram::RentLoadingText()));
+	const auto label = AddTableRow(
+		table,
+		rpl::single(Xenongram::RentFieldLabel()),
+		rentText->value());
+	label->setSelectable(true);
+
+	Xenongram::RentCheckQuery query;
+	query.kind = Xenongram::RentAssetKind::Gift;
+	query.key = unique->slug;
+	query.nftAddress = unique->giftAddress;
+	query.ownerAddress = unique->ownerAddress;
+	Xenongram::CheckNftRentAsync(
+		query,
+		QPointer<QObject>(table.get()),
+		[rentText](Xenongram::RentCheckResult result) {
+			*rentText = Xenongram::FormatRentTableValue(result);
+		});
+}
+
 void AddStarGiftTable(
 		std::shared_ptr<ChatHelpers::Show> show,
 		not_null<Ui::VerticalLayout*> container,
@@ -1736,6 +1765,7 @@ void AddStarGiftTable(
 				tr::lng_gift_unique_value(),
 				MakeUniqueGiftValueValue(table, show, entry, st));
 		}
+		AddUniqueGiftRentRow(table, entry.uniqueGift);
 		const auto &original = unique->originalDetails;
 		if (original.recipientId) {
 			const auto owner = &show->session().data();
@@ -1841,6 +1871,7 @@ void AddTransferGiftTable(
 			rpl::single(
 				FormatValuePrice(value->valuePrice, value->currency, true)));
 	}
+	AddUniqueGiftRentRow(table, unique);
 }
 
 void AddCreditsHistoryEntryTable(

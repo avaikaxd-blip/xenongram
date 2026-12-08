@@ -46,13 +46,27 @@ void JumpDownButton::paintEvent(QPaintEvent *e) {
 	const auto orbRect = QRectF(
 		_st.rippleAreaPosition,
 		QSizeF(_st.rippleAreaSize, _st.rippleAreaSize));
+	QWidget *backdropHost = parentWidget();
+	if (backdropHost && !backdropHost->property("xgBackdropInner").isValid()) {
+		backdropHost = backdropHost->parentWidget();
+	}
+	auto *srcInner = backdropHost
+		? qobject_cast<QWidget*>(
+			backdropHost->property("xgBackdropInner").value<QObject*>())
+		: nullptr;
+	auto *srcViewport = backdropHost
+		? qobject_cast<QWidget*>(
+			backdropHost->property("xgBackdropViewport").value<QObject*>())
+		: nullptr;
 	Xenongram::Theme::PaintLiquidGlassOrb(
 		p,
 		orbRect,
 		this,
 		false,
-		(over || down) ? 1.0 : 0.25,
-		false);
+		(over || down) ? 1.0 : 0.38,
+		true,
+		srcInner,
+		srcViewport);
 	p.save();
 	auto clip = QPainterPath();
 	clip.addEllipse(orbRect);

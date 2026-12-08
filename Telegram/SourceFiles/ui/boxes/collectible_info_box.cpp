@@ -21,6 +21,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/labels.h"
 #include "ui/dynamic_image.h"
 #include "ui/painter.h"
+#include "xenongram/xenongram_rent_checker.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -30,6 +32,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtCore/QRegularExpression>
 #include <QtGui/QGuiApplication>
+#include <QtGui/QPen>
 
 namespace Ui {
 namespace {
@@ -234,6 +237,94 @@ void CollectibleInfoBox(
 		style::al_top);
 	label->setAttribute(Qt::WA_TransparentForMouseEvents);
 	label->setMarkedText(text);
+
+	// Xenongram: Native TON NFT Rent Status card for @username & +888 numbers.
+	{
+		struct RentCardState {
+			rpl::variable<TextWithEntities> text;
+			Xenongram::RentStatus status = Xenongram::RentStatus::NotFound;
+			bool loading = true;
+		};
+		const auto rentCard = box->addRow(
+			object_ptr<Ui::RpWidget>(box),
+			style::margins(
+				st::collectibleMorePadding.left(),
+				0,
+				st::collectibleMorePadding.right(),
+				st::collectibleMorePadding.bottom()));
+		const auto state = rentCard->lifetime().make_state<RentCardState>();
+		state->text = tr::marked(Xenongram::RentLoadingText());
+
+		const auto rentLabel = Ui::CreateChild<Ui::FlatLabel>(
+			rentCard,
+			state->text.value(),
+			st::collectibleInfo);
+		rentLabel->setSelectable(true);
+		const auto syncSize = [=](int width) {
+			if (width <= 0) {
+				return;
+			}
+			const auto innerW = std::max(40, width - 28);
+			rentLabel->resizeToWidth(innerW);
+			rentLabel->moveToLeft(14, 11, width);
+			rentCard->resize(width, rentLabel->height() + 22);
+		};
+		rentCard->widthValue() | rpl::on_next(syncSize, rentCard->lifetime());
+		rentLabel->heightValue() | rpl::on_next([=] {
+			syncSize(rentCard->width());
+		}, rentCard->lifetime());
+		syncSize(st::boxWideWidth
+			- st::collectibleMorePadding.left()
+			- st::collectibleMorePadding.right());
+		rentCard->paintRequest() | rpl::on_next([=] {
+			QPainter p(rentCard);
+			p.setRenderHint(QPainter::Antialiasing, true);
+			const auto r = QRectF(rentCard->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+			Xenongram::Theme::LiquidGlassStyle gs;
+			gs.radius = 12.;
+			gs.baseAlpha = 128;
+			gs.floatingShadow = false;
+			gs.drawCaustic = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(p, r, rentCard, gs);
+
+			QColor accent(106, 178, 255, 190);
+			if (!state->loading) {
+				switch (state->status) {
+				case Xenongram::RentStatus::RentedActive:
+				case Xenongram::RentStatus::RentedPending:
+				case Xenongram::RentStatus::RentedUnknownDates:
+					accent = QColor(255, 184, 56, 220);
+					break;
+				case Xenongram::RentStatus::RentedExpired:
+					accent = QColor(248, 108, 112, 220);
+					break;
+				case Xenongram::RentStatus::NotRented:
+				case Xenongram::RentStatus::NotFound:
+					accent = QColor(68, 214, 148, 200);
+					break;
+				}
+			}
+			p.setPen(QPen(accent, 1.15));
+			p.setBrush(Qt::NoBrush);
+			p.drawRoundedRect(r, 12., 12.);
+		}, rentCard->lifetime());
+
+		Xenongram::RentCheckQuery query;
+		query.kind = (type == CollectibleType::Phone)
+			? Xenongram::RentAssetKind::Phone
+			: Xenongram::RentAssetKind::Username;
+		query.key = info.entity;
+		query.fragmentUrl = info.url;
+		Xenongram::CheckNftRentAsync(
+			query,
+			QPointer<QObject>(rentCard),
+			[=](Xenongram::RentCheckResult result) {
+				state->loading = false;
+				state->status = result.status;
+				state->text = Xenongram::FormatRentTableValue(result);
+				rentCard->update();
+			});
+	}
 
 	const auto more = box->addRow(
 		object_ptr<Ui::RoundButton>(

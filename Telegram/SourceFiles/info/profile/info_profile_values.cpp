@@ -48,9 +48,23 @@ using UpdateFlag = Data::PeerUpdate::Flag;
 auto PlainAboutValue(not_null<PeerData*> peer) {
 	return peer->session().changes().peerFlagsValue(
 		peer,
-		UpdateFlag::About
+		UpdateFlag::About | UpdateFlag::FullInfo | UpdateFlag::Name
 	) | rpl::map([=] {
-		return peer->about();
+		const auto about = peer->about();
+		const auto inaccessible = Xenongram::IsPeerLocallyInaccessible(peer)
+			|| (peer->isUser() && peer->asUser()->isInaccessible());
+		if (!inaccessible && (peer->isScam() || peer->isFake())) {
+			const auto baseWarning = peer->isScam()
+				? Xenongram::FormatScamWarningText(peer->isChannel())
+				: Xenongram::FormatFakeWarningText(peer->isChannel());
+			if (!about.contains(baseWarning, Qt::CaseInsensitive)) {
+				const auto warn = QStringLiteral("\u26A0\uFE0F ") + baseWarning;
+				return about.isEmpty()
+					? warn
+					: (warn + QStringLiteral("\n\n") + about);
+			}
+		}
+		return about;
 	});
 }
 

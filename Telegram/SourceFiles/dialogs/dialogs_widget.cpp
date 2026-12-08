@@ -285,6 +285,9 @@ Widget::Widget(
 			_childListShown.value(),
 			makeChildListShown)));
 	_searchControls->raise();
+	if (_stories) {
+		_stories->raise();
+	}
 	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _searchControls);
 	_searchControls->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
@@ -297,14 +300,15 @@ Widget::Widget(
 		QPainter p(_searchControls.data());
 		p.setRenderHint(QPainter::Antialiasing, true);
 
+		const auto baseBg = st::dialogsBg->c;
 		auto topFade = QLinearGradient(
 			0.,
 			0.,
 			0.,
 			qreal(_searchControls->height()));
-		topFade.setColorAt(0.0, QColor(7, 7, 11, 214));
-		topFade.setColorAt(0.65, QColor(7, 7, 11, 138));
-		topFade.setColorAt(1.0, QColor(7, 7, 11, 0));
+		topFade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 220));
+		topFade.setColorAt(0.65, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 144));
+		topFade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 0));
 		p.fillRect(_searchControls->rect(), topFade);
 
 		if (!_subsectionTopBar || _subsectionTopBar->isHidden()) {
@@ -2103,6 +2107,9 @@ void Widget::toggleFiltersMenu(bool enabled) {
 			&& !_searchState.community
 			&& !searchInPeer());
 		raw->raise();
+		if (_stories) {
+			_stories->raise();
+		}
 		raw->resizeToWidth(width());
 		const auto shadow = Ui::CreateChild<Ui::PlainShadow>(raw);
 		shadow->hide();
@@ -2118,9 +2125,10 @@ void Widget::toggleFiltersMenu(bool enabled) {
 			QPainter p(raw);
 			p.setRenderHint(QPainter::Antialiasing, true);
 
+			const auto baseBg = st::dialogsBg->c;
 			auto fade = QLinearGradient(0., 0., 0., qreal(raw->height()));
-			fade.setColorAt(0.0, QColor(7, 7, 11, 148));
-			fade.setColorAt(1.0, QColor(7, 7, 11, 0));
+			fade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 156));
+			fade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 0));
 			p.fillRect(raw->rect(), fade);
 
 			Xenongram::Theme::LiquidGlassStyle trayStyle;
@@ -2978,6 +2986,9 @@ void Widget::updateStoriesVisibility(anim::type animated) {
 		storiesExplicitCollapse();
 	}
 	_stories->setToggledHidden(hiddenInstant, hiddenAnimated);
+	if (!hidden) {
+		_stories->raise();
+	}
 	if (changed) {
 		using Type = Ui::ElasticScroll::OverscrollType;
 		if (hidden) {
@@ -4995,12 +5006,31 @@ void Widget::updateControlsGeometry() {
 			_inner->setProperty("xgTopOverlayInset", targetInset);
 			_inner->refresh();
 		}
-		if (fullBleedGlass) {
-			_scroll->lower();
-			if (_chatFilters) {
-				_chatFilters->raise();
+		if (!_topBarSuggestion && !_communityRequests) {
+			_scroll->setBarTopInset(targetInset);
+		}
+		_scroll->lower();
+		if (_chatFilters) {
+			_chatFilters->raise();
+		}
+		_searchControls->raise();
+		if (_subsectionTopBar) {
+			_subsectionTopBar->raise();
+		}
+		if (_stories) {
+			_stories->raise();
+		}
+		if (_suggestions) {
+			_suggestions->raise();
+		}
+		if (_connecting) {
+			_connecting->raise();
+		}
+		if (_childList) {
+			_childList->raise();
+			if (_childListShadow) {
+				_childListShadow->raise();
 			}
-			_searchControls->raise();
 		}
 		if (_chatsFilterSlideCanvas) {
 			_chatsFilterSlideCanvas->setGeometry(_scroll->geometry());

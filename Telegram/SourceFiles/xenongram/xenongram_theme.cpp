@@ -982,15 +982,15 @@ void PaintLiquidGlassOrb(
 	const auto accentBotAlpha = std::clamp(int(222 + hover * 24), 204, 248);
 
 	const auto topCol = MixColors(
-		QColor(42, 42, 62, neutralAlpha),
+		MixColors(QColor(42, 42, 62, neutralAlpha), WithAlpha(pal.primary, neutralAlpha), 0.16),
 		WithAlpha(pal.bright, accentTopAlpha),
 		mix);
 	const auto midCol = MixColors(
-		QColor(22, 22, 34, std::min(194, neutralAlpha + 14)),
+		MixColors(QColor(22, 22, 34, std::min(194, neutralAlpha + 14)), WithAlpha(pal.deep, std::min(194, neutralAlpha + 14)), 0.22),
 		WithAlpha(pal.primary, std::min(244, accentTopAlpha + 8)),
 		mix);
 	const auto botCol = MixColors(
-		QColor(12, 12, 20, std::min(208, neutralAlpha + 26)),
+		MixColors(QColor(12, 12, 20, std::min(208, neutralAlpha + 26)), WithAlpha(pal.deep, std::min(208, neutralAlpha + 26)), 0.24),
 		WithAlpha(pal.deep, accentBotAlpha),
 		mix);
 
