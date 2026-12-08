@@ -1288,10 +1288,24 @@ void InstallGlassCardDecoration(
 
 	class CardRaiseFilter final : public QObject {
 	public:
-		CardRaiseFilter(QWidget *parent, QWidget *overlay)
+		CardRaiseFilter(Ui::RpWidget *parent, QWidget *overlay)
 		: QObject(parent)
 		, _card(parent)
 		, _overlay(overlay) {
+		}
+
+		void syncOverlayGeometry() const {
+			if (!_card || !_overlay) {
+				return;
+			}
+			const auto visible = _card->rect().marginsRemoved(_card->getMargins());
+			const auto target = (visible.width() >= 6 && visible.height() >= 6)
+				? visible
+				: _card->rect();
+			if (_overlay->geometry() != target) {
+				_overlay->setGeometry(target);
+			}
+			_overlay->raise();
 		}
 
 	protected:
@@ -1302,30 +1316,20 @@ void InstallGlassCardDecoration(
 				case QEvent::Move:
 				case QEvent::Show:
 				case QEvent::LayoutRequest:
-					if (_overlay->geometry() != _card->rect()) {
-						_overlay->setGeometry(_card->rect());
-					}
-					_overlay->raise();
+					syncOverlayGeometry();
 					break;
 				case QEvent::ChildAdded:
 					// Defer raise/geometry to the next event loop tick so we never mutate
 					// widget z-order synchronously mid-constructor of newly added children.
 					if (!_queuedRaise) {
 						_queuedRaise = true;
-						const QPointer<QWidget> cardPtr = _card;
-						const QPointer<QWidget> overlayPtr = _overlay;
 						const QPointer<CardRaiseFilter> selfPtr(this);
 						QMetaObject::invokeMethod(
 							_overlay.data(),
-							[cardPtr, overlayPtr, selfPtr] {
+							[selfPtr] {
 								if (selfPtr) {
 									selfPtr->_queuedRaise = false;
-								}
-								if (cardPtr && overlayPtr) {
-									if (overlayPtr->geometry() != cardPtr->rect()) {
-										overlayPtr->setGeometry(cardPtr->rect());
-									}
-									overlayPtr->raise();
+									selfPtr->syncOverlayGeometry();
 								}
 							},
 							Qt::QueuedConnection);
@@ -1339,7 +1343,7 @@ void InstallGlassCardDecoration(
 		}
 
 	private:
-		QPointer<QWidget> _card;
+		QPointer<Ui::RpWidget> _card;
 		QPointer<QWidget> _overlay;
 		bool _queuedRaise = false;
 	};
@@ -1347,13 +1351,17 @@ void InstallGlassCardDecoration(
 	card->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		Q_UNUSED(clip);
-		if (card->width() < 6 || card->height() < 6) {
+		const auto visible = card->rect().marginsRemoved(card->getMargins());
+		const auto target = (visible.width() >= 6 && visible.height() >= 6)
+			? visible
+			: card->rect();
+		if (target.width() < 6 || target.height() < 6) {
 			return;
 		}
 		QPainter p(card);
 		PaintGlassCard(
 			p,
-			QRectF(card->rect()),
+			QRectF(target),
 			radius,
 			crimsonRim,
 			0.);
@@ -1364,10 +1372,15 @@ void InstallGlassCardDecoration(
 		radius,
 		std::move(outerCanvasColor),
 		crimsonRim);
-	overlay->setGeometry(card->rect());
+	auto *filter = new CardRaiseFilter(card, overlay);
+	filter->syncOverlayGeometry();
 	overlay->show();
 	overlay->raise();
-	card->installEventFilter(new CardRaiseFilter(card, overlay));
+	card->installEventFilter(filter);
+	card->sizeValue(
+	) | rpl::on_next([=](QSize) {
+		filter->syncOverlayGeometry();
+	}, card->lifetime());
 }
 
 void PaintLiquidGlassTabPill(
