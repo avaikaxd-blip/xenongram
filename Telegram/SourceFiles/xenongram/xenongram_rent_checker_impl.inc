@@ -59,7 +59,7 @@ struct RentCacheEntry {
 	return out;
 }
 
-[[nodiscard]] QString NormalizePhoneDigits(QString value) {
+[[nodiscard]] QString NormalizeRentPhoneDigits(QString value) {
 	static const auto kNonDigits = QRegularExpression(QStringLiteral("[^\\d]"));
 	value.replace(kNonDigits, QString());
 	return value;
@@ -92,7 +92,7 @@ struct RentCacheEntry {
 		k = QStringLiteral("u:") + NormalizeUsernameKey(q.key);
 		break;
 	case RentAssetKind::Phone:
-		k = QStringLiteral("p:") + NormalizePhoneDigits(q.key);
+		k = QStringLiteral("p:") + NormalizeRentPhoneDigits(q.key);
 		break;
 	}
 	return k;
@@ -576,7 +576,7 @@ private:
 
 	// ---- +888 ANONYMOUS NUMBER RESOLUTION ----
 	void startPhoneResolve() {
-		const auto digits = NormalizePhoneDigits(_query.key);
+		const auto digits = NormalizeRentPhoneDigits(_query.key);
 		static const auto kNumRe = QRegularExpression(QStringLiteral("^888[0-9]{8}$"));
 		if (!kNumRe.match(digits).hasMatch()) {
 			finish({ RentStatus::NotRented });
