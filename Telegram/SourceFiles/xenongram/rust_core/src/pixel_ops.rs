@@ -489,3 +489,78 @@ pub extern "C" fn xg_xor_bytes(dst: *mut u8, src: *const u8, len: usize) {
         d[i] ^= s[i];
     }
 }
+
+/// Fast Rust replacement for lib_ui `Images::Colored(QImage&&, QColor)`.
+/// Composites a uniform color overlay `argb_color` over premultiplied BGRA32/RGB32 pixels in-place.
+#[no_mangle]
+pub extern "C" fn xg_colored_overlay_argb32(
+    rgba: *mut u8,
+    width: i32,
+    height: i32,
+    stride_bytes: i32,
+    argb_color: u32,
+) -> bool {
+    if rgba.is_null() || width <= 0 || height <= 0 || stride_bytes < width * 4 {
+        return false;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let stride = stride_bytes as usize;
+    let ca = (argb_color >> 24) & 0xFF;
+    let cr = ((argb_color >> 16) & 0xFF) * (ca + 1);
+    let cg = ((argb_color >> 8) & 0xFF) * (ca + 1);
+    let cb = (argb_color & 0xFF) * (ca + 1);
+    let ra = (0x100u32 - ca) << 8;
+
+    let data = unsafe { slice::from_raw_parts_mut(rgba, stride * h) };
+    for y in 0..h {
+        let row = &mut data[y * stride..y * stride + w * 4];
+        for px in row.chunks_exact_mut(4) {
+            let a = (px[3] as u32) + 1;
+            px[0] = ((ra * (px[0] as u32) + a * cb) >> 16) as u8;
+            px[1] = ((ra * (px[1] as u32) + a * cg) >> 16) as u8;
+            px[2] = ((ra * (px[2] as u32) + a * cr) >> 16) as u8;
+        }
+    }
+    true
+}
+
+/// Fast Rust replacement for lib_ui `Images::Opaque(QImage&&)`.
+/// Flattens premultiplied ARGB32 onto solid white (`0xFFFFFFFF`) in-place using exact integer math.
+#[no_mangle]
+pub extern "C" fn xg_opaque_argb32(
+    rgba: *mut u8,
+    width: i32,
+    height: i32,
+    stride_bytes: i32,
+) -> bool {
+    if rgba.is_null() || width <= 0 || height <= 0 || stride_bytes < width * 4 {
+        return false;
+    }
+    let w = width as usize;
+    let h = height as usize;
+    let stride = stride_bytes as usize;
+    let data = unsafe { slice::from_raw_parts_mut(rgba, stride * h) };
+    for y in 0..h {
+        let row = &mut data[y * stride..y * stride + w * 4];
+        for px in row.chunks_exact_mut(4) {
+            let a = px[3];
+            if a == 255 {
+                continue;
+            }
+            if a == 0 {
+                px[0] = 255;
+                px[1] = 255;
+                px[2] = 255;
+                px[3] = 255;
+                continue;
+            }
+            let inv = (255u32 - (a as u32)) * 255u32;
+            px[0] = (((px[0] as u32) * 256 + inv) >> 8).min(255) as u8;
+            px[1] = (((px[1] as u32) * 256 + inv) >> 8).min(255) as u8;
+            px[2] = (((px[2] as u32) * 256 + inv) >> 8).min(255) as u8;
+            px[3] = 255;
+        }
+    }
+    true
+}

@@ -9,6 +9,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_histories.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "dialogs/dialogs_key.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_theme.h"
 #include "window/main_window.h"
@@ -34,13 +35,16 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram {
 namespace {
 
-constexpr auto kDefaultPixmapCacheLimitKb = 3072; // 3 MB active cap.
+constexpr auto kDefaultPixmapCacheLimitKb = 2048; // 2 MB active cap.
 constexpr auto kMinimizedPixmapCacheLimitKb = 512; // 512 KB minimized cap.
 constexpr auto kGovernorPollIntervalMs = 4500;
+constexpr auto kChatSwitchTrimDelayMs = 6000;
 
 base::weak_ptr<Main::Session> GlobalSession;
 base::weak_ptr<Window::SessionController> GlobalController;
+base::weak_ptr<Window::SessionController> GlobalSubscribedController;
 QPointer<QTimer> GlobalGovernorTimer;
+QPointer<QTimer> GlobalChatSwitchTimer;
 
 [[nodiscard]] bool IsWindowMinimizedOrInactive() {
 	if (const auto controller = GlobalController.get()) {
@@ -169,10 +173,12 @@ void ConfigureLowRamStartup() {
 #ifdef __GLIBC__
 	// Keep glibc arena count at 1 to eliminate multi-arena heap retention.
 	mallopt(M_ARENA_MAX, 1);
-	// Direct medium/large image buffers (>=64 KiB) via mmap so unmap returns pages immediately.
-	mallopt(M_MMAP_THRESHOLD, 64 * 1024);
+	// Direct >=16 KiB buffers (QImages, stickers, thumbnails, video frames) via mmap
+	// so munmap returns physical RAM pages immediately instead of pinning brk [heap].
+	mallopt(M_MMAP_THRESHOLD, 16 * 1024);
+	mallopt(M_MMAP_MAX, 65536);
 	// Aggressively trim trailing heap pages back to OS.
-	mallopt(M_TRIM_THRESHOLD, 32 * 1024);
+	mallopt(M_TRIM_THRESHOLD, 16 * 1024);
 	mallopt(M_TOP_PAD, 0);
 #endif // __GLIBC__
 }
@@ -192,6 +198,23 @@ void InitRamGovernor(
 	}
 	if (controller) {
 		GlobalController = controller;
+		if (!GlobalChatSwitchTimer && QCoreApplication::instance()) {
+			GlobalChatSwitchTimer = new QTimer(QCoreApplication::instance());
+			GlobalChatSwitchTimer->setSingleShot(true);
+			GlobalChatSwitchTimer->setInterval(kChatSwitchTrimDelayMs);
+			QObject::connect(GlobalChatSwitchTimer, &QTimer::timeout, [] {
+				ExecuteMemoryActions(1u | 2u);
+			});
+		}
+		if (GlobalSubscribedController.get() != controller) {
+			GlobalSubscribedController = controller;
+			controller->activeChatChanges(
+			) | rpl::on_next([](const Dialogs::Key &) {
+				if (GlobalChatSwitchTimer) {
+					GlobalChatSwitchTimer->start(kChatSwitchTrimDelayMs);
+				}
+			}, controller->lifetime());
+		}
 	}
 	xg_anim_set_window_inactive(IsWindowMinimizedOrInactive());
 	if (!GlobalGovernorTimer && QCoreApplication::instance()) {

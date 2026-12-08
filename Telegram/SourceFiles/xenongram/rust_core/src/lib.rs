@@ -485,4 +485,33 @@ mod tests {
         assert_eq!(xg_anim_backdrop_interval_ms(false), 1000);
         xg_anim_set_window_inactive(false);
     }
+
+    #[test]
+    fn colored_and_opaque_argb32_work() {
+        let mut img = vec![
+            0, 0, 0, 255, // opaque black
+            0, 0, 0, 0,   // transparent
+            50, 100, 150, 128, // half-alpha premul
+        ];
+        assert!(xg_colored_overlay_argb32(
+            img.as_mut_ptr(),
+            3,
+            1,
+            12,
+            0x80FF0000 // 50% red overlay
+        ));
+        assert!(img[2] >= 120 && img[2] <= 132); // black tinted toward red
+        assert_eq!(img[4..8], [0, 0, 0, 0]);     // transparent untouched
+
+        let mut op = vec![
+            10, 20, 30, 255,
+            0, 0, 0, 0,
+            64, 64, 64, 128,
+        ];
+        assert!(xg_opaque_argb32(op.as_mut_ptr(), 3, 1, 12));
+        assert_eq!(&op[0..4], &[10, 20, 30, 255]);
+        assert_eq!(&op[4..8], &[255, 255, 255, 255]);
+        assert_eq!(op[11], 255);
+        assert!(op[8] >= 188 && op[8] <= 194);
+    }
 }

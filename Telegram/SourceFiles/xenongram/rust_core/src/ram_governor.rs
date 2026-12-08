@@ -70,24 +70,24 @@ pub extern "C" fn xg_ram_governor_tick(
 
     // Dual metric: trigger if private heap (`anon_kb`) OR total RSS crosses tight low-RAM budgets.
     let trim_hit = if window_minimized {
-        anon_kb >= 64 * 1024 || rss_kb >= 140 * 1024
+        anon_kb >= 48 * 1024 || rss_kb >= 120 * 1024
     } else {
-        anon_kb >= 110 * 1024 || rss_kb >= 210 * 1024
+        anon_kb >= 85 * 1024 || rss_kb >= 180 * 1024
     };
     let unload_hit = if window_minimized {
-        anon_kb >= 80 * 1024 || rss_kb >= 165 * 1024
+        anon_kb >= 64 * 1024 || rss_kb >= 145 * 1024
     } else {
-        anon_kb >= 145 * 1024 || rss_kb >= 250 * 1024
+        anon_kb >= 115 * 1024 || rss_kb >= 220 * 1024
     };
     let deep_hit = if window_minimized {
-        anon_kb >= 96 * 1024 || rss_kb >= 190 * 1024
+        anon_kb >= 80 * 1024 || rss_kb >= 170 * 1024
     } else {
-        anon_kb >= 180 * 1024 || rss_kb >= 290 * 1024
+        anon_kb >= 145 * 1024 || rss_kb >= 260 * 1024
     };
     let heavy_hit = if window_minimized {
-        anon_kb >= 72 * 1024 || rss_kb >= 155 * 1024
+        anon_kb >= 56 * 1024 || rss_kb >= 135 * 1024
     } else {
-        anon_kb >= 160 * 1024 || rss_kb >= 270 * 1024
+        anon_kb >= 130 * 1024 || rss_kb >= 240 * 1024
     };
 
     let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
@@ -101,7 +101,7 @@ pub extern "C" fn xg_ram_governor_tick(
             && cooldown_elapsed(
                 now_ms,
                 last_trim,
-                if window_minimized { 6_000 } else { 9_000 },
+                if window_minimized { 4_500 } else { 6_500 },
             ))
     {
         LAST_TRIM_MS.store(now_ms, Ordering::Relaxed);
@@ -112,7 +112,7 @@ pub extern "C" fn xg_ram_governor_tick(
             && cooldown_elapsed(
                 now_ms,
                 last_unload,
-                if window_minimized { 12_000 } else { 20_000 },
+                if window_minimized { 9_000 } else { 14_000 },
             ))
     {
         LAST_UNLOAD_MS.store(now_ms, Ordering::Relaxed);
@@ -123,7 +123,7 @@ pub extern "C" fn xg_ram_governor_tick(
             && cooldown_elapsed(
                 now_ms,
                 last_deep,
-                if window_minimized { 20_000 } else { 32_000 },
+                if window_minimized { 15_000 } else { 22_000 },
             ))
     {
         LAST_DEEP_MS.store(now_ms, Ordering::Relaxed);
@@ -134,7 +134,7 @@ pub extern "C" fn xg_ram_governor_tick(
             && cooldown_elapsed(
                 now_ms,
                 last_heavy,
-                if window_minimized { 15_000 } else { 28_000 },
+                if window_minimized { 12_000 } else { 20_000 },
             ))
     {
         LAST_HEAVY_MS.store(now_ms, Ordering::Relaxed);

@@ -60,16 +60,6 @@ PinnedBar::PinnedBar(
 				st,
 				srcInner,
 				srcViewport);
-			p.setPen(Qt::NoPen);
-			p.setBrush(Xenongram::Theme::CurrentAccentPalette().bright);
-			p.drawRoundedRect(
-				QRectF(
-					capsule.left() + 8.,
-					capsule.top() + 8.,
-					3.,
-					std::max(10., capsule.height() - 16.)),
-				1.5,
-				1.5);
 		}
 	}, lifetime());
 

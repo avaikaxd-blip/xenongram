@@ -619,7 +619,7 @@ void SetupAboutPeerIdDrag(
 	) | rpl::on_next([=](int width, int h1, QSize size) {
 		opened->moveToLeft(0, 0, width);
 		timingArrow->moveToRight(0, 0, width);
-		timing->moveToRight(timingArrow->width(), 0, width);
+		timing->moveToRight(timingArrow->width() + 4, 0, width);
 
 		const auto margins = opened->getMargins();
 		const auto added = margins.top() + margins.bottom();
@@ -677,8 +677,11 @@ void SetupAboutPeerIdDrag(
 	}) | rpl::flatten_latest();
 	const auto link = Ui::CreateChild<Ui::RoundButton>(
 		labelWrap,
-		std::move(linkText),
+		rpl::duplicate(linkText),
 		st::defaultTableSmallButton);
+	std::move(linkText) | rpl::on_next([=](const QString &text) {
+		link->setVisible(!text.isEmpty());
+	}, link->lifetime());
 	link->setClickedCallback([=] {
 		state->myTimezone = !state->myTimezone.current();
 		state->expanded = true;
@@ -719,14 +722,28 @@ void SetupAboutPeerIdDrag(
 				? (crl::now() - arrowAnimation->started()) / kSlideDuration
 				: 1.;
 
+			auto hq = PainterHighQualityEnabler(p);
+			const auto d = std::min(timingArrow->width(), timingArrow->height()) - 1.;
+			if (d >= 10.) {
+				const auto circle = QRectF(
+					(timingArrow->width() - d) * 0.5,
+					(timingArrow->height() - d) * 0.5,
+					d,
+					d);
+				const auto acc = st::windowBgActive->c;
+				p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 34));
+				p.setPen(QPen(QColor(255, 255, 255, 64), 0.9));
+				p.drawEllipse(circle);
+			}
+
 			const auto path = Ui::ToggleUpDownArrowPath(
-				timingArrow->width() / 2,
-				timingArrow->height() / 2,
+				timingArrow->width() / 2.,
+				timingArrow->height() / 2.,
 				st::infoHoursArrowSize,
 				st::mainMenuToggleFourStrokes,
 				other->toggled() ? progress : 1 - progress);
 
-			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
 			p.fillPath(path, timing->st().textFg);
 		}, timingArrow->lifetime());
 		state->expanded.value() | rpl::on_next([=] {

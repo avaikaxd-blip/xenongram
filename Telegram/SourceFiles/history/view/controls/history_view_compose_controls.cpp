@@ -416,7 +416,7 @@ void FieldHeader::init() {
 			st.floatingShadow = false;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
-				QRectF(rect()).adjusted(12., 2., -12., 0.),
+				QRectF(rect()).adjusted(8., 2., -8., 0.),
 				this,
 				st,
 				srcInner,

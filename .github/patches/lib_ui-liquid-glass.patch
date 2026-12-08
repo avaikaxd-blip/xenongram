@@ -1,8 +1,8 @@
 diff --git a/ui/image/image_prepare.cpp b/ui/image/image_prepare.cpp
-index a5a5faa..8d3b54e 100644
+index a5a5faa..726ef38 100644
 --- a/ui/image/image_prepare.cpp
 +++ b/ui/image/image_prepare.cpp
-@@ -6,6 +6,24 @@
+@@ -6,6 +6,35 @@
  //
  #include "ui/image/image_prepare.h"
  
@@ -22,12 +22,23 @@ index a5a5faa..8d3b54e 100644
 +	int32_t stride_bytes,
 +	int32_t radius,
 +	int32_t passes);
++bool xg_colored_overlay_argb32(
++	uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes,
++	uint32_t argb_color);
++bool xg_opaque_argb32(
++	uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes);
 +} // extern "C"
 +
  #include "ui/effects/animation_value.h"
  #include "ui/image/image_blur_simd.h"
  #include "ui/image/svg_safety.h"
-@@ -651,6 +669,13 @@ QImage Blur(QImage &&image, bool ignoreAlpha) {
+@@ -651,6 +680,13 @@ QImage Blur(QImage &&image, bool ignoreAlpha) {
  		pix = image.bits();
  		if (!pix) return was;
  	}
@@ -41,7 +52,7 @@ index a5a5faa..8d3b54e 100644
  	const auto buffer = std::make_unique<uint64[]>(w * h);
  	const auto rgb = buffer.get();
  
-@@ -848,6 +873,19 @@ void Pass(
+@@ -848,6 +884,19 @@ void Pass(
  		image = std::move(image).convertToFormat(
  			QImage::Format_ARGB32_Premultiplied);
  	}
@@ -61,11 +72,58 @@ index a5a5faa..8d3b54e 100644
  	const auto pixels = image.bits();
  	const auto stride = width * 4;
  	const auto divider = StackBlur::MakeDivider(radius);
+@@ -1223,6 +1272,14 @@ QImage Colored(QImage &&image, QColor add) {
+ 	}
+ 
+ 	if (const auto pix = image.bits()) {
++		if (xg_colored_overlay_argb32(
++				pix,
++				image.width(),
++				image.height(),
++				image.bytesPerLine(),
++				uint32_t(add.rgba()))) {
++			return std::move(image);
++		}
+ 		const auto ca = add.alpha();
+ 		const auto cr = add.red() * (ca + 1);
+ 		const auto cg = add.green() * (ca + 1);
+@@ -1230,7 +1287,7 @@ QImage Colored(QImage &&image, QColor add) {
+ 		const auto ra = (0x100 - ca) * 0x100;
+ 		const auto w = image.width();
+ 		const auto h = image.height();
+-		const auto add = image.bytesPerLine() - (w * 4);
++		const auto addBytes = image.bytesPerLine() - (w * 4);
+ 		auto i = index_type();
+ 		for (auto y = 0; y != h; ++y) {
+ 			for (auto to = i + (w * 4); i != to; i += 4) {
+@@ -1239,7 +1296,7 @@ QImage Colored(QImage &&image, QColor add) {
+ 				pix[i + 1] = (ra * pix[i + 1] + a * cg) >> 16;
+ 				pix[i + 2] = (ra * pix[i + 2] + a * cr) >> 16;
+ 			}
+-			i += add;
++			i += addBytes;
+ 		}
+ 	}
+ 	return std::move(image);
+@@ -1249,6 +1306,13 @@ QImage Opaque(QImage &&image) {
+ 	if (image.hasAlphaChannel()) {
+ 		image = std::move(image).convertToFormat(
+ 			QImage::Format_ARGB32_Premultiplied);
++		if (xg_opaque_argb32(
++				image.bits(),
++				image.width(),
++				image.height(),
++				image.bytesPerLine())) {
++			return std::move(image);
++		}
+ 		auto ints = reinterpret_cast<uint32*>(image.bits());
+ 		const auto bg = anim::shifted(QColor(Qt::white));
+ 		const auto width = image.width();
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
-index bec3661..8e23f55 100644
+index bec3661..b054725 100644
 --- a/ui/layers/box_layer_widget.cpp
 +++ b/ui/layers/box_layer_widget.cpp
-@@ -160,6 +160,28 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+@@ -160,6 +160,19 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
  			p.fillRect(rect, st().bg);
  		}
  	}
@@ -73,20 +131,11 @@ index bec3661..8e23f55 100644
 +		PainterHighQualityEnabler hq(p);
 +		const auto acc = st::windowBgActive->c;
 +		const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-+		auto topSheen = QLinearGradient(
-+			QPointF(0, 0),
-+			QPointF(0, std::min(44., height() * 0.22)));
-+		topSheen.setColorAt(0.0, QColor(255, 255, 255, 26));
-+		topSheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-+		p.setPen(Qt::NoPen);
-+		p.setBrush(topSheen);
-+		p.drawRoundedRect(r, st::boxRadius, st::boxRadius);
-+
 +		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, 112));
-+		rim.setColorAt(0.30, QColor(255, 255, 255, 30));
-+		rim.setColorAt(0.78, QColor(255, 255, 255, 16));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 92));
++		rim.setColorAt(0.0, QColor(255, 255, 255, 92));
++		rim.setColorAt(0.30, QColor(255, 255, 255, 26));
++		rim.setColorAt(0.78, QColor(255, 255, 255, 14));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 86));
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
 +		p.drawRoundedRect(r, st::boxRadius, st::boxRadius);
@@ -391,7 +440,7 @@ index 256b889..1cf4680 100644
  
  PaintFrameResult Cache::paintCurrentFrame(
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..f583eec 100644
+index bac6449..83e611c 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
 @@ -16,6 +16,7 @@
@@ -402,12 +451,18 @@ index bac6449..f583eec 100644
  
  #include <QtGui/QtEvents>
  
-@@ -529,6 +530,38 @@ void RoundButton::paintEvent(QPaintEvent *e) {
+@@ -529,6 +530,44 @@ void RoundButton::paintEvent(QPaintEvent *e) {
  			rounded.topLeft(),
  			_rippleOverride ? &*_rippleOverride : nullptr);
  	}
++	const auto bgCol = _roundRect.color()->c;
++	const auto isFlatWindowBg = !_brushOverride
++		&& (bgCol == st::windowBg->c || bgCol == st::boxBg->c);
++	const auto hasVisibleContent = !_text.isEmpty() || !_st.icon.empty();
 +	if (!_penOverride
-+		&& (_brushOverride || _roundRect.color()->c.alpha() > 0)
++		&& hasVisibleContent
++		&& !isFlatWindowBg
++		&& (_brushOverride || bgCol.alpha() > 0)
 +		&& !rounded.isEmpty()) {
 +		const auto fill = myrtlrect(rounded);
 +		const auto fillF = QRectF(fill).adjusted(0.5, 0.5, -0.5, -0.5);

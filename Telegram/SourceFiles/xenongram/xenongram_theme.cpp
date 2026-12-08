@@ -551,23 +551,26 @@ void DrawSpecularBorder(
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawPath(path);
 
-	// Pass 2: Micro top-edge optical specular catchlight (signature VisionOS / Hyper-Crystal ridge).
-	if (rect.width() >= 24. && rect.height() >= 18.) {
+	// Pass 2: Micro top-edge optical specular catchlight inset safely inside rounded corners.
+	const auto cornerSafeInset = std::max(14., std::min(22., rect.width() * 0.16));
+	if (rect.width() > cornerSafeInset * 2. + 12. && rect.height() >= 20.) {
 		p.save();
 		p.setClipPath(path);
+		const auto x0 = rect.left() + cornerSafeInset;
+		const auto x1 = rect.right() - cornerSafeInset;
 		auto topRidge = QLinearGradient(
-			QPointF(rect.left() + rect.width() * 0.10, rect.top() + 1.0),
-			QPointF(rect.right() - rect.width() * 0.10, rect.top() + 1.0));
-		const int ridgeAlpha = int(74 + mix * 46 + hover * 28);
+			QPointF(x0, rect.top() + 1.0),
+			QPointF(x1, rect.top() + 1.0));
+		const int ridgeAlpha = int(58 + mix * 38 + hover * 24);
 		topRidge.setColorAt(0.0, QColor(255, 255, 255, 0));
-		topRidge.setColorAt(0.28, QColor(255, 255, 255, ridgeAlpha));
-		topRidge.setColorAt(0.50, QColor(255, 255, 255, std::min(220, ridgeAlpha + 26)));
-		topRidge.setColorAt(0.72, QColor(255, 255, 255, ridgeAlpha));
+		topRidge.setColorAt(0.24, QColor(255, 255, 255, ridgeAlpha));
+		topRidge.setColorAt(0.50, QColor(255, 255, 255, std::min(190, ridgeAlpha + 22)));
+		topRidge.setColorAt(0.76, QColor(255, 255, 255, ridgeAlpha));
 		topRidge.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setPen(QPen(QBrush(topRidge), 1.0));
 		p.drawLine(
-			QPointF(rect.left() + 6., rect.top() + 1.0),
-			QPointF(rect.right() - 6., rect.top() + 1.0));
+			QPointF(x0, rect.top() + 1.0),
+			QPointF(x1, rect.top() + 1.0));
 		p.restore();
 	}
 }
@@ -1296,6 +1299,7 @@ void InstallGlassCardDecoration(
 			if (watched == _card && _overlay) {
 				switch (event->type()) {
 				case QEvent::Resize:
+				case QEvent::Move:
 				case QEvent::Show:
 				case QEvent::LayoutRequest:
 					if (_overlay->geometry() != _card->rect()) {
@@ -1614,22 +1618,26 @@ void PaintGlassBubbleRim(
 	auto hq = PainterHighQualityEnabler(p);
 
 	// Hyper-Crystal internal optical caustic sheen + lower jewel refraction across BOTH bubble & tail.
+	// Skip top white sheen when top corners are flat (Corner::None, e.g. photo/caption seam or split piece).
+	const auto hasTopRounded = (tl > 0. || tr > 0.);
 	p.save();
 	p.setClipPath(path);
-	auto sheen = QLinearGradient(
-		bounds.topLeft(),
-		QPointF(bounds.left(), bounds.top() + std::min(38., bounds.height() * 0.36)));
-	sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 38 : 22));
-	sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 12 : 6));
-	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-	p.fillRect(bounds, sheen);
+	if (hasTopRounded) {
+		auto sheen = QLinearGradient(
+			bounds.topLeft(),
+			QPointF(bounds.left(), bounds.top() + std::min(34., bounds.height() * 0.28)));
+		sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 30 : 18));
+		sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 10 : 5));
+		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.fillRect(bounds, sheen);
+	}
 
 	if (outbg) {
 		auto jewelBounce = QLinearGradient(
 			QPointF(bounds.left(), bounds.bottom() - std::min(28., bounds.height() * 0.34)),
 			bounds.bottomRight());
 		jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
-		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(36)));
+		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(34)));
 		p.fillRect(bounds, jewelBounce);
 	} else {
 		auto softBounce = QLinearGradient(
@@ -1641,18 +1649,20 @@ void PaintGlassBubbleRim(
 	}
 	p.restore();
 
+	// Keep diagonal Fresnel rim balanced even on very tall long-description bubbles (no stark white cutoff).
+	const auto tallFactor = (bounds.height() > 260.) ? 0.72 : 1.0;
 	auto penGrad = QLinearGradient(bounds.topLeft(), bounds.bottomRight());
 	if (selected) {
 		penGrad.setColorAt(0.0, WithAlpha(pal.bright, 206));
 		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
 	} else if (outbg) {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 146));
-		penGrad.setColorAt(0.42, WithAlpha(pal.bright, ScaleGlowAlpha(92)));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(68)));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(124 * tallFactor)));
+		penGrad.setColorAt(0.38, WithAlpha(pal.bright, ScaleGlowAlpha(86)));
+		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(66)));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 84));
-		penGrad.setColorAt(0.48, QColor(255, 255, 255, 26));
-		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(62)));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(74 * tallFactor)));
+		penGrad.setColorAt(0.42, QColor(255, 255, 255, 24));
+		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
@@ -1664,19 +1674,24 @@ void PaintGlassServicePillRim(
 		QPainter &p,
 		const QRect &rect,
 		int radius) {
-	if (rect.width() < 8 || rect.height() < 8) {
+	if (rect.width() < 8 || rect.height() < 8 || InBackdropCapture()) {
 		return;
 	}
 	const auto pal = CurrentAccentPalette();
 	const auto r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto clampedRadius = std::min({
+		qreal(radius),
+		r.width() * 0.5,
+		r.height() * 0.5,
+	});
 	auto hq = PainterHighQualityEnabler(p);
 	auto penGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
-	penGrad.setColorAt(0.0, QColor(255, 255, 255, 86));
-	penGrad.setColorAt(0.5, QColor(255, 255, 255, 24));
-	penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(64)));
+	penGrad.setColorAt(0.0, QColor(255, 255, 255, 76));
+	penGrad.setColorAt(0.5, QColor(255, 255, 255, 22));
+	penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(60)));
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
-	p.drawRoundedRect(r, radius, radius);
+	p.drawRoundedRect(r, clampedRadius, clampedRadius);
 }
 
 void PaintProfileTopBarBackdrop(

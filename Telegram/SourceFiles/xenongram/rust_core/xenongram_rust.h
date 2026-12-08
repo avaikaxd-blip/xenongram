@@ -88,6 +88,17 @@ bool xg_lottie_encode_alpha(
 	int32_t stride_bytes,
 	uint8_t *out_alpha_packed);
 void xg_xor_bytes(uint8_t *dst, const uint8_t *src, size_t len);
+bool xg_colored_overlay_argb32(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	uint32_t argb_color);
+bool xg_opaque_argb32(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
 
 bool xg_is_banned_nick_rgb(uint8_t r, uint8_t g, uint8_t b);
 uint32_t xg_fnv1a64_step(uint32_t seed, const uint8_t *data, size_t len);
