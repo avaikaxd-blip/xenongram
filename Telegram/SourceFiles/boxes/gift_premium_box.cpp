@@ -1497,18 +1497,24 @@ struct AddedUniqueDetails {
 
 void AddUniqueGiftRentRow(
 		not_null<Ui::TableLayout*> table,
-		const std::shared_ptr<Data::UniqueGift> &unique) {
+		const std::shared_ptr<Data::UniqueGift> &unique,
+		const style::FlatLabel *valueStyle = nullptr) {
 	if (!unique || (unique->slug.isEmpty() && unique->giftAddress.isEmpty())) {
 		return;
 	}
 	const auto rentText = table->lifetime().make_state<
 		rpl::variable<TextWithEntities>>(
 			tr::marked(Xenongram::RentLoadingText()));
-	const auto label = AddTableRow(
+	auto valueWidget = object_ptr<Ui::FlatLabel>(
+		table,
+		rentText->value(),
+		valueStyle ? *valueStyle : st::giveawayGiftMessage);
+	const auto label = valueWidget.data();
+	label->setSelectable(true);
+	AddTableRow(
 		table,
 		rpl::single(Xenongram::RentFieldLabel()),
-		rentText->value());
-	label->setSelectable(true);
+		std::move(valueWidget));
 
 	Xenongram::RentCheckQuery query;
 	query.kind = Xenongram::RentAssetKind::Gift;
@@ -1518,8 +1524,11 @@ void AddUniqueGiftRentRow(
 	Xenongram::CheckNftRentAsync(
 		query,
 		QPointer<QObject>(table.get()),
-		[rentText](Xenongram::RentCheckResult result) {
+		[rentText, table](Xenongram::RentCheckResult result) {
 			*rentText = Xenongram::FormatRentTableValue(result);
+			if (table && table->width() > 0) {
+				table->resizeToWidth(table->width());
+			}
 		});
 }
 
@@ -1765,7 +1774,7 @@ void AddStarGiftTable(
 				tr::lng_gift_unique_value(),
 				MakeUniqueGiftValueValue(table, show, entry, st));
 		}
-		AddUniqueGiftRentRow(table, entry.uniqueGift);
+		AddUniqueGiftRentRow(table, entry.uniqueGift, st.tableValueMessage);
 		const auto &original = unique->originalDetails;
 		if (original.recipientId) {
 			const auto owner = &show->session().data();
