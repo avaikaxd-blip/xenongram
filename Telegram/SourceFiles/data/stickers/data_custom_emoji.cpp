@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "ui/dynamic_thumbnails.h"
 #include "ui/ui_utility.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #include "styles/style_chat.h"
 
@@ -885,7 +886,19 @@ void CustomEmojiManager::requestFinished() {
 void CustomEmojiManager::repaintLater(
 		not_null<Ui::CustomEmoji::Instance*> instance,
 		Ui::CustomEmoji::RepaintRequest request) {
-	auto &bunch = _repaints[request.duration];
+	// Quantize duration into synchronized vsync buckets so dozens of animated custom emoji
+	// coalesce into a single unified repaint instead of firing scattered timers per frame.
+	const auto quantizedDuration = (request.duration <= 24)
+		? crl::time(16)
+		: (request.duration <= 40)
+		? crl::time(33)
+		: crl::time(((request.duration + 15) / 16) * 16);
+	const auto now = crl::now();
+	const auto alignedWhen = crl::time(xg_anim_quantize_emoji_ms(
+		uint64_t(std::max<crl::time>(0, now)),
+		uint64_t(std::max<crl::time>(0, request.when)),
+		uint32_t(_repaints.size() + 1)));
+	auto &bunch = _repaints[quantizedDuration];
 	if (bunch.when > 0) {
 		for (const auto &already : bunch.instances) {
 			if (already.get() == instance) {
@@ -894,10 +907,10 @@ void CustomEmojiManager::repaintLater(
 			}
 		}
 	}
-	if (bunch.when < request.when) {
-		bunch.when = request.when;
+	if (bunch.when < alignedWhen) {
+		bunch.when = alignedWhen;
 #if 0 // inject-to-on_main
-		_repaintsLastAdded = request.when;
+		_repaintsLastAdded = alignedWhen;
 #endif
 	}
 	bunch.instances.emplace_back(instance);
@@ -913,6 +926,7 @@ bool CustomEmojiManager::checkEmptyRepaints() {
 		_repaintsLifetime.destroy();
 #endif
 	}
+	xg_anim_quantize_emoji_ms(0, 0, 0);
 	return true;
 }
 

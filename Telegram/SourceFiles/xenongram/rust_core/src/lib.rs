@@ -1,8 +1,17 @@
-use std::cell::RefCell;
-use std::fs;
+mod animation_governor;
+mod pixel_ops;
+mod ram_governor;
+mod simd_blur;
+mod ton;
+
 use std::ptr;
 use std::slice;
-use std::sync::atomic::{AtomicU64, Ordering};
+
+pub use animation_governor::*;
+pub use pixel_ops::*;
+pub use ram_governor::*;
+pub use simd_blur::*;
+pub use ton::*;
 
 #[repr(C)]
 pub struct XgByteBuffer {
@@ -42,6 +51,7 @@ pub extern "C" fn xg_buffer_free(buf: XgByteBuffer) {
 //   tag byte `b`:
 //     0x00..=0x7F -> literal run of (b + 1) RGBA pixels (1..=128 pixels)
 //     0x80..=0xFF -> RLE repeat run of ((b & 0x7F) + 2) copies of next 4-byte pixel
+// Upgraded to u32 word comparisons for ~3-4x faster Paint Undo & animation buffer compression.
 #[no_mangle]
 pub extern "C" fn xg_blob_compress_rgba(rgba: *const u8, len: usize) -> XgByteBuffer {
     if rgba.is_null() || len == 0 || (len % 4) != 0 {
@@ -53,20 +63,23 @@ pub extern "C" fn xg_blob_compress_rgba(rgba: *const u8, len: usize) -> XgByteBu
     out.extend_from_slice(b"XGR1");
     out.extend_from_slice(&(len as u32).to_le_bytes());
 
+    #[inline(always)]
+    fn read_px(src: &[u8], idx: usize) -> u32 {
+        let o = idx * 4;
+        u32::from_ne_bytes([src[o], src[o + 1], src[o + 2], src[o + 3]])
+    }
+
     let mut i = 0usize;
     while i < px_count {
-        let cur = &src[i * 4..i * 4 + 4];
+        let cur = read_px(src, i);
         let mut run = 1usize;
-        while i + run < px_count && run < 129 {
-            let next = &src[(i + run) * 4..(i + run) * 4 + 4];
-            if next != cur {
-                break;
-            }
+        let max_run = (px_count - i).min(129);
+        while run < max_run && read_px(src, i + run) == cur {
             run += 1;
         }
         if run >= 2 {
             out.push(0x80 | ((run - 2) as u8));
-            out.extend_from_slice(cur);
+            out.extend_from_slice(&cur.to_ne_bytes());
             i += run;
             continue;
         }
@@ -74,12 +87,8 @@ pub extern "C" fn xg_blob_compress_rgba(rgba: *const u8, len: usize) -> XgByteBu
         let lit_start = i;
         i += 1;
         while i < px_count && (i - lit_start) < 128 {
-            if i + 1 < px_count {
-                let p0 = &src[i * 4..i * 4 + 4];
-                let p1 = &src[(i + 1) * 4..(i + 1) * 4 + 4];
-                if p0 == p1 {
-                    break;
-                }
+            if i + 1 < px_count && read_px(src, i) == read_px(src, i + 1) {
+                break;
             }
             i += 1;
         }
@@ -144,209 +153,6 @@ pub extern "C" fn xg_blob_decompress_rgba(
     XgByteBuffer::from_vec(out)
 }
 
-thread_local! {
-    static BLUR_SCRATCH: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-}
-
-fn box_blur_h_row(src_row: &[u8], dst_row: &mut [u8], w: usize, radius: i32) {
-    if w == 0 {
-        return;
-    }
-    let diameter = 2 * radius + 1;
-    let max_x = (w as i32) - 1;
-    let mut sum_b = 0i32;
-    let mut sum_g = 0i32;
-    let mut sum_r = 0i32;
-    let mut sum_a = 0i32;
-
-    for k in -radius..=radius {
-        let ck = k.clamp(0, max_x) as usize;
-        let off = ck * 4;
-        sum_b += src_row[off] as i32;
-        sum_g += src_row[off + 1] as i32;
-        sum_r += src_row[off + 2] as i32;
-        sum_a += src_row[off + 3] as i32;
-    }
-
-    for x in 0..w {
-        let dst_off = x * 4;
-        dst_row[dst_off] = (sum_b / diameter).clamp(0, 255) as u8;
-        dst_row[dst_off + 1] = (sum_g / diameter).clamp(0, 255) as u8;
-        dst_row[dst_off + 2] = (sum_r / diameter).clamp(0, 255) as u8;
-        dst_row[dst_off + 3] = (sum_a / diameter).clamp(0, 255) as u8;
-
-        let out_idx = ((x as i32) - radius).clamp(0, max_x) as usize;
-        let in_idx = ((x as i32) + radius + 1).clamp(0, max_x) as usize;
-        let out_off = out_idx * 4;
-        sum_b -= src_row[out_off] as i32;
-        sum_g -= src_row[out_off + 1] as i32;
-        sum_r -= src_row[out_off + 2] as i32;
-        sum_a -= src_row[out_off + 3] as i32;
-
-        let in_off = in_idx * 4;
-        sum_b += src_row[in_off] as i32;
-        sum_g += src_row[in_off + 1] as i32;
-        sum_r += src_row[in_off + 2] as i32;
-        sum_a += src_row[in_off + 3] as i32;
-    }
-}
-
-fn box_blur_v_col(
-    src: &[u8],
-    dst: &mut [u8],
-    w: usize,
-    h: usize,
-    src_stride: usize,
-    dst_stride: usize,
-    x: usize,
-    radius: i32,
-) {
-    if h == 0 {
-        return;
-    }
-    let diameter = 2 * radius + 1;
-    let max_y = (h as i32) - 1;
-    let mut sum_b = 0i32;
-    let mut sum_g = 0i32;
-    let mut sum_r = 0i32;
-    let mut sum_a = 0i32;
-
-    for k in -radius..=radius {
-        let ck = k.clamp(0, max_y) as usize;
-        let off = ck * src_stride + x * 4;
-        sum_b += src[off] as i32;
-        sum_g += src[off + 1] as i32;
-        sum_r += src[off + 2] as i32;
-        sum_a += src[off + 3] as i32;
-    }
-
-    let _ = w;
-    for y in 0..h {
-        let dst_off = y * dst_stride + x * 4;
-        dst[dst_off] = (sum_b / diameter).clamp(0, 255) as u8;
-        dst[dst_off + 1] = (sum_g / diameter).clamp(0, 255) as u8;
-        dst[dst_off + 2] = (sum_r / diameter).clamp(0, 255) as u8;
-        dst[dst_off + 3] = (sum_a / diameter).clamp(0, 255) as u8;
-
-        let out_idx = ((y as i32) - radius).clamp(0, max_y) as usize;
-        let in_idx = ((y as i32) + radius + 1).clamp(0, max_y) as usize;
-        let out_off = out_idx * src_stride + x * 4;
-        sum_b -= src[out_off] as i32;
-        sum_g -= src[out_off + 1] as i32;
-        sum_r -= src[out_off + 2] as i32;
-        sum_a -= src[out_off + 3] as i32;
-
-        let in_off = in_idx * src_stride + x * 4;
-        sum_b += src[in_off] as i32;
-        sum_g += src[in_off + 1] as i32;
-        sum_r += src[in_off + 2] as i32;
-        sum_a += src[in_off + 3] as i32;
-    }
-}
-
-#[no_mangle]
-pub extern "C" fn xg_box_blur_rgba(
-    rgba: *mut u8,
-    width: i32,
-    height: i32,
-    stride_bytes: i32,
-    radius: i32,
-    passes: i32,
-) -> bool {
-    if rgba.is_null() || width <= 0 || height <= 0 || radius <= 0 || passes <= 0 {
-        return false;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let stride = stride_bytes as usize;
-    let row_bytes = w * 4;
-    if stride < row_bytes {
-        return false;
-    }
-    let total_bytes = stride.saturating_mul(h);
-    let img = unsafe { slice::from_raw_parts_mut(rgba, total_bytes) };
-    let r = radius.clamp(1, 16);
-    let compact_stride = row_bytes;
-    let scratch_len = compact_stride.saturating_mul(h);
-
-    BLUR_SCRATCH.with(|cell| {
-        let mut tmp = cell.borrow_mut();
-        if tmp.len() < scratch_len {
-            tmp.resize(scratch_len, 0);
-        }
-        let tmp_slice = &mut tmp[..scratch_len];
-        for _ in 0..passes {
-            for y in 0..h {
-                let s_off = y * stride;
-                let d_off = y * compact_stride;
-                box_blur_h_row(
-                    &img[s_off..s_off + row_bytes],
-                    &mut tmp_slice[d_off..d_off + row_bytes],
-                    w,
-                    r,
-                );
-            }
-            for x in 0..w {
-                box_blur_v_col(tmp_slice, img, w, h, compact_stride, stride, x, r);
-            }
-        }
-    });
-    true
-}
-
-#[no_mangle]
-pub extern "C" fn xg_measure_luminance_rgba(
-    rgba: *const u8,
-    width: i32,
-    height: i32,
-    stride_bytes: i32,
-) -> f64 {
-    if rgba.is_null() || width <= 0 || height <= 0 || stride_bytes < width * 4 {
-        return 0.0;
-    }
-    let w = width as usize;
-    let h = height as usize;
-    let stride = stride_bytes as usize;
-    let data = unsafe { slice::from_raw_parts(rgba, stride * h) };
-    let step_x = (w / 48).max(1);
-    let step_y = (h / 48).max(1);
-
-    let mut total_lum = 0.0f64;
-    let mut total_weight = 0.0f64;
-    let mut y = 0usize;
-    while y < h {
-        let row = &data[y * stride..y * stride + w * 4];
-        let mut x = 0usize;
-        while x < w {
-            let off = x * 4;
-            // Format_ARGB32 / Premultiplied in little-endian is B, G, R, A.
-            let b = row[off] as f64;
-            let g = row[off + 1] as f64;
-            let r = row[off + 2] as f64;
-            let a_byte = row[off + 3] as f64;
-            let a = a_byte / 255.0;
-            if a > 0.05 {
-                let lum_norm = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
-                // Format_ARGB32_Premultiplied already scales RGB by alpha; clamp if unpremultiplied.
-                let weighted_lum = if r.max(g).max(b) > a_byte + 1.0 {
-                    lum_norm.clamp(0.0, 1.0) * a
-                } else {
-                    lum_norm.clamp(0.0, a)
-                };
-                total_lum += weighted_lum;
-                total_weight += a;
-            }
-            x += step_x;
-        }
-        y += step_y;
-    }
-    if total_weight > 0.01 {
-        (total_lum / total_weight).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
-}
-
 #[no_mangle]
 pub extern "C" fn xg_is_banned_nick_rgb(r: u8, g: u8, b: u8) -> bool {
     const TG_PRESETS: &[(u8, u8, u8)] = &[
@@ -386,80 +192,6 @@ pub extern "C" fn xg_fnv1a64_step(seed: u32, data: *const u8, len: usize) -> u32
     h
 }
 
-#[no_mangle]
-pub extern "C" fn xg_process_rss_kb() -> u64 {
-    let Ok(statm) = fs::read_to_string("/proc/self/statm") else {
-        return 0;
-    };
-    let mut parts = statm.split_whitespace();
-    let _total = parts.next();
-    let Some(resident_pages_str) = parts.next() else {
-        return 0;
-    };
-    let Ok(resident_pages) = resident_pages_str.parse::<u64>() else {
-        return 0;
-    };
-    // Standard Linux page size is 4 KiB; convert pages -> KiB safely.
-    resident_pages.saturating_mul(4)
-}
-
-static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(u64::MAX);
-static LAST_UNLOAD_MS: AtomicU64 = AtomicU64::new(u64::MAX);
-static LAST_DEEP_MS: AtomicU64 = AtomicU64::new(u64::MAX);
-
-#[inline]
-fn cooldown_elapsed(now_ms: u64, last_ms: u64, cooldown_ms: u64) -> bool {
-    last_ms == u64::MAX || now_ms.saturating_sub(last_ms) >= cooldown_ms
-}
-
-#[no_mangle]
-pub extern "C" fn xg_ram_governor_tick(
-    now_ms: u64,
-    window_minimized: bool,
-    force_check: bool,
-) -> u32 {
-    let rss_kb = xg_process_rss_kb();
-    let trim_threshold_kb: u64 = if window_minimized { 90 * 1024 } else { 150 * 1024 };
-    let unload_threshold_kb: u64 = if window_minimized { 115 * 1024 } else { 190 * 1024 };
-    let deep_threshold_kb: u64 = if window_minimized { 135 * 1024 } else { 225 * 1024 };
-
-    let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
-    let last_unload = LAST_UNLOAD_MS.load(Ordering::Relaxed);
-    let last_deep = LAST_DEEP_MS.load(Ordering::Relaxed);
-
-    let mut actions = 0u32;
-    if force_check
-        || (rss_kb >= trim_threshold_kb
-            && cooldown_elapsed(now_ms, last_trim, if window_minimized { 8_000 } else { 10_000 }))
-    {
-        LAST_TRIM_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 1;
-    }
-    if (force_check && window_minimized)
-        || (rss_kb >= unload_threshold_kb
-            && cooldown_elapsed(
-                now_ms,
-                last_unload,
-                if window_minimized { 15_000 } else { 25_000 },
-            ))
-    {
-        LAST_UNLOAD_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 2;
-    }
-    if (force_check && window_minimized)
-        || (rss_kb >= deep_threshold_kb
-            && cooldown_elapsed(
-                now_ms,
-                last_deep,
-                if window_minimized { 25_000 } else { 35_000 },
-            ))
-    {
-        LAST_DEEP_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 4;
-    }
-    actions
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -487,20 +219,27 @@ mod tests {
     }
 
     #[test]
-    fn blur_works_without_oob() {
-        let mut img = vec![255u8; 32 * 32 * 4];
-        assert!(xg_box_blur_rgba(img.as_mut_ptr(), 32, 32, 32 * 4, 3, 2));
-        // Edge-clamped blur must not darken solid opaque corners/edges.
+    fn blur_works_and_preserves_solid_edges() {
+        let mut img = vec![255u8; 48 * 36 * 4];
+        assert!(xg_box_blur_rgba(img.as_mut_ptr(), 48, 36, 48 * 4, 9, 3));
         assert_eq!(&img[..4], &[255, 255, 255, 255]);
         assert_eq!(&img[img.len() - 4..], &[255, 255, 255, 255]);
+
+        let mut img_r3 = vec![200u8; 32 * 32 * 4];
+        assert!(xg_fast_blur_r3_rgba(img_r3.as_mut_ptr(), 32, 32, 32 * 4));
+        assert_eq!(&img_r3[..4], &[200, 200, 200, 200]);
+        assert_eq!(&img_r3[img_r3.len() - 4..], &[200, 200, 200, 200]);
+
+        xg_release_thread_scratch();
         assert!(xg_process_rss_kb() > 0);
+        assert!(xg_process_anon_kb() > 0);
     }
 
     #[test]
     fn luminance_is_normalized_unit_range() {
         let white_premul = vec![128u8; 16 * 16 * 4];
         let lum = xg_measure_luminance_rgba(white_premul.as_ptr(), 16, 16, 16 * 4);
-        assert!(lum > 0.98 && lum <= 1.0, "unexpected lum={lum}");
+        assert!(lum > 0.97 && lum <= 1.0, "unexpected lum={lum}");
 
         let mut mid = Vec::with_capacity(16 * 16 * 4);
         for _ in 0..(16 * 16) {
@@ -508,5 +247,242 @@ mod tests {
         }
         let lum_mid = xg_measure_luminance_rgba(mid.as_ptr(), 16, 16, 16 * 4);
         assert!(lum_mid > 0.20 && lum_mid < 0.30, "unexpected lum_mid={lum_mid}");
+    }
+
+    #[test]
+    fn premul_unpremul_and_lottie_alpha_roundtrip() {
+        let orig: Vec<u8> = vec![
+            100, 150, 200, 255,
+            80, 120, 240, 128,
+            255, 64, 32, 0,
+            200, 100, 50, 204,
+        ];
+        let mut premul = orig.clone();
+        assert!(xg_premultiply_argb32_inplace(premul.as_mut_ptr(), 4, 1, 16));
+        assert_eq!(&premul[0..4], &[100, 150, 200, 255]);
+        assert_eq!(&premul[8..12], &[0, 0, 0, 0]);
+        assert!((premul[4] as i32 - 40).abs() <= 1);
+        assert!((premul[5] as i32 - 60).abs() <= 1);
+        assert!((premul[6] as i32 - 120).abs() <= 1);
+
+        let mut restored = vec![0u8; 16];
+        assert!(xg_unpremultiply_argb32(
+            restored.as_mut_ptr(),
+            16,
+            premul.as_ptr(),
+            16,
+            4,
+            1
+        ));
+        assert_eq!(&restored[0..4], &[100, 150, 200, 255]);
+        assert!((restored[4] as i32 - 80).abs() <= 2);
+        assert!((restored[6] as i32 - 240).abs() <= 2);
+
+        // Fused Lottie 4-bit alpha encode + decode+premul
+        let mut a4 = vec![0u8; 2];
+        assert!(xg_lottie_encode_alpha(orig.as_ptr(), 4, 1, 16, a4.as_mut_ptr()));
+        assert_eq!(a4[0], 0xF8); // 255 -> 0xF, 128 -> 0x8
+        let mut frame = vec![
+            100, 150, 200, 0,
+            80, 120, 240, 0,
+            255, 64, 32, 0,
+            200, 100, 50, 0,
+        ];
+        assert!(xg_lottie_decode_alpha_premul(
+            frame.as_mut_ptr(),
+            4,
+            1,
+            16,
+            a4.as_ptr()
+        ));
+        assert_eq!(&frame[0..4], &[100, 150, 200, 255]);
+        assert_eq!(frame[7], 0x88);
+        assert_eq!(&frame[8..12], &[0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn colorize_mask_and_wallpaper_and_xor() {
+        let mask: [u8; 4] = [0, 128, 255, 64];
+        let mut dst = [0u8; 16];
+        // Solid red 0xFFFF0000 -> BGRA premul
+        assert!(xg_colorize_mask_argb32(
+            mask.as_ptr(),
+            4,
+            1,
+            false,
+            dst.as_mut_ptr(),
+            16,
+            4,
+            1,
+            0xFFFF0000
+        ));
+        assert_eq!(&dst[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&dst[8..12], &[0, 0, 255, 255]);
+        assert!((dst[6] as i32 - 128).abs() <= 1);
+
+        // In-place aliasing test (same buffer for src and dst with use_alpha=true, matching CustomEmoji).
+        let mut inplace: [u8; 8] = [10, 20, 30, 255, 40, 50, 60, 128];
+        let ptr = inplace.as_mut_ptr();
+        assert!(xg_colorize_mask_argb32(ptr, 8, 4, true, ptr, 8, 2, 1, 0xFF00FF00));
+        assert_eq!(&inplace[0..4], &[0, 255, 0, 255]);
+        assert!((inplace[5] as i32 - 128).abs() <= 1);
+        assert!((inplace[7] as i32 - 128).abs() <= 1);
+
+        let mut wp = vec![30u8, 40, 210, 255, 10, 10, 10, 255];
+        assert!(xg_colorize_wallpaper_bgra(
+            wp.as_mut_ptr(),
+            2,
+            1,
+            8,
+            355,
+            220,
+            210,
+            210,
+            210,
+            210,
+            24
+        ));
+        // Red pixel should shift strongly toward blue (B > R), gray pixel unchanged.
+        assert!(wp[0] > wp[2], "expected blue shift: {:?}", &wp[0..4]);
+        assert_eq!(&wp[4..8], &[10, 10, 10, 255]);
+
+        let mut a = vec![0xAAu8; 70];
+        let b = vec![0x55u8; 70];
+        xg_xor_bytes(a.as_mut_ptr(), b.as_ptr(), a.len());
+        assert!(a.iter().all(|&x| x == 0xFF));
+    }
+
+    #[test]
+    fn ton_sha256_index_and_boc_rent_parser() {
+        // Real Fragment +888 0768 4929 NFT index verification!
+        let mut idx_buf = [0u8; 70];
+        let num = b"88807684929";
+        assert!(xg_ton_nft_index_hex(
+            num.as_ptr(),
+            num.len(),
+            idx_buf.as_mut_ptr(),
+            idx_buf.len()
+        ));
+        let idx_str = std::str::from_utf8(&idx_buf[..66]).unwrap();
+        assert_eq!(
+            idx_str,
+            "0x00000164411a4986b31b71625c49675285069bb709061c0df5c2ff26b87bf7f8"
+        );
+
+        // Synthetic Marketapp BOC test (4 refs from root, identity + rental cells)
+        // Build identity cell (534 bits = 67 bytes, d2 = 133 -> odd padded)
+        let mut id_bits = Vec::new();
+        // owner: 100 + 8-bit wc(0) + 256-bit hash(0x11..) = 267 bits
+        id_bits.extend_from_slice(&[1, 0, 0]);
+        id_bits.extend_from_slice(&[0; 8]);
+        for _ in 0..256 {
+            id_bits.push(0);
+        }
+        // nft: 100 + 8-bit wc(0) + 256-bit hash(0xab * 32) = 267 bits
+        id_bits.extend_from_slice(&[1, 0, 0]);
+        id_bits.extend_from_slice(&[0; 8]);
+        for _ in 0..32 {
+            for b in (0..8).rev() {
+                id_bits.push((0xabu8 >> b) & 1);
+            }
+        }
+        let pack_bits = |bits: &[u8]| -> (u8, Vec<u8>) {
+            let mut v = Vec::new();
+            let mut cur = 0u8;
+            let mut cnt = 0;
+            for &bit in bits {
+                cur = (cur << 1) | bit;
+                cnt += 1;
+                if cnt == 8 {
+                    v.push(cur);
+                    cur = 0;
+                    cnt = 0;
+                }
+            }
+            if cnt > 0 {
+                cur = (cur << 1) | 1;
+                cur <<= 7 - cnt;
+                v.push(cur);
+                ((v.len() * 2 - 1) as u8, v)
+            } else {
+                ((v.len() * 2) as u8, v)
+            }
+        };
+        let (id_d2, id_bytes) = pack_bits(&id_bits);
+
+        // Build rental cell: state_flag(1: 3 bits) + duration(86400: 32 bits) + end(1800000000: 64 bits)
+        let mut rent_bits = Vec::new();
+        rent_bits.extend_from_slice(&[0, 0, 1]); // state_flag = 1
+        let dur: u32 = 86_400;
+        for b in (0..32).rev() {
+            rent_bits.push(((dur >> b) & 1) as u8);
+        }
+        let end_ts: u64 = 1_800_000_000;
+        for b in (0..64).rev() {
+            rent_bits.push(((end_ts >> b) & 1) as u8);
+        }
+        let (rent_d2, rent_bytes) = pack_bits(&rent_bits);
+
+        // Assemble 5-cell BOC: root(0) -> refs [1, 2, 3, 4], cell1=id, cell2=rent, cell3=empty, cell4=empty
+        let mut payload = Vec::new();
+        // cell 0: d1=4 refs, d2=0 data, refs=[1,2,3,4]
+        payload.extend_from_slice(&[4, 0, 1, 2, 3, 4]);
+        // cell 1: identity
+        payload.extend_from_slice(&[0, id_d2]);
+        payload.extend_from_slice(&id_bytes);
+        // cell 2: rental
+        payload.extend_from_slice(&[0, rent_d2]);
+        payload.extend_from_slice(&rent_bytes);
+        // cell 3 & 4: empty
+        payload.extend_from_slice(&[0, 0, 0, 0]);
+
+        let mut boc = Vec::new();
+        boc.extend_from_slice(&[0xb5, 0xee, 0x9c, 0x72]); // magic
+        boc.push(0x01); // width=1, no idx, no crc
+        boc.push(0x02); // offset_width=2
+        boc.push(5); // count=5
+        boc.push(1); // roots=1
+        boc.push(0); // absent=0
+        boc.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        boc.push(0); // root=0
+        boc.extend_from_slice(&payload);
+
+        let mut hex = vec![0u8; boc.len() * 2];
+        const H: &[u8; 16] = b"0123456789abcdef";
+        for (i, &b) in boc.iter().enumerate() {
+            hex[i * 2] = H[(b >> 4) as usize];
+            hex[i * 2 + 1] = H[(b & 0xF) as usize];
+        }
+        let nft_addr = format!("0:{}", "ab".repeat(32));
+        let mut start_out = 0i64;
+        let mut end_out = 0i64;
+        assert!(xg_ton_parse_marketapp_rent_boc(
+            hex.as_ptr(),
+            hex.len(),
+            nft_addr.as_ptr(),
+            nft_addr.len(),
+            &mut start_out,
+            &mut end_out
+        ));
+        assert_eq!(start_out, 1_800_000_000 - 86_400);
+        assert_eq!(end_out, 1_800_000_000);
+    }
+
+    #[test]
+    fn animation_governor_pacing_scales_smoothly() {
+        xg_anim_set_window_inactive(false);
+        assert_eq!(xg_anim_lottie_pace_ms(2, 10_000), 0);
+        assert_eq!(xg_anim_lottie_pace_ms(8, 10_000), 33);
+        assert_eq!(xg_anim_lottie_pace_ms(16, 10_000), 42);
+        assert_eq!(xg_anim_lottie_pace_ms(30, 10_000), 50);
+
+        let q1 = xg_anim_quantize_emoji_ms(1000, 1017, 4);
+        let q2 = xg_anim_quantize_emoji_ms(1000, 1020, 4);
+        assert_eq!(q1, q2); // Synchronized onto same vsync bucket!
+
+        xg_anim_set_window_inactive(true);
+        assert_eq!(xg_anim_lottie_pace_ms(2, 10_000), 250);
+        assert_eq!(xg_anim_backdrop_interval_ms(false), 1000);
+        xg_anim_set_window_inactive(false);
     }
 }

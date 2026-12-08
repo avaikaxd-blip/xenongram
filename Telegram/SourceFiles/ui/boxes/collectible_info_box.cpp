@@ -252,8 +252,11 @@ void CollectibleInfoBox(
 				0,
 				st::collectibleMorePadding.right(),
 				st::collectibleMorePadding.bottom()));
+		const auto assetKind = (type == CollectibleType::Phone)
+			? Xenongram::RentAssetKind::Phone
+			: Xenongram::RentAssetKind::Username;
 		const auto state = rentCard->lifetime().make_state<RentCardState>();
-		state->text = tr::marked(Xenongram::RentLoadingText());
+		state->text = tr::marked(Xenongram::RentLoadingText(assetKind));
 
 		const auto rentLabel = Ui::CreateChild<Ui::FlatLabel>(
 			rentCard,

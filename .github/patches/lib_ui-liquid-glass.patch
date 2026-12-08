@@ -1,3 +1,66 @@
+diff --git a/ui/image/image_prepare.cpp b/ui/image/image_prepare.cpp
+index a5a5faa..8d3b54e 100644
+--- a/ui/image/image_prepare.cpp
++++ b/ui/image/image_prepare.cpp
+@@ -6,6 +6,24 @@
+ //
+ #include "ui/image/image_prepare.h"
+ 
++#include <algorithm>
++#include <cstdint>
++
++extern "C" {
++bool xg_fast_blur_r3_rgba(
++	uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes);
++bool xg_box_blur_rgba(
++	uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes,
++	int32_t radius,
++	int32_t passes);
++} // extern "C"
++
+ #include "ui/effects/animation_value.h"
+ #include "ui/image/image_blur_simd.h"
+ #include "ui/image/svg_safety.h"
+@@ -651,6 +669,13 @@ QImage Blur(QImage &&image, bool ignoreAlpha) {
+ 		pix = image.bits();
+ 		if (!pix) return was;
+ 	}
++	if (xg_fast_blur_r3_rgba(
++			reinterpret_cast<uint8_t*>(pix),
++			w,
++			h,
++			int32_t(image.bytesPerLine()))) {
++		return std::move(image);
++	}
+ 	const auto buffer = std::make_unique<uint64[]>(w * h);
+ 	const auto rgb = buffer.get();
+ 
+@@ -848,6 +873,19 @@ void Pass(
+ 		image = std::move(image).convertToFormat(
+ 			QImage::Format_ARGB32_Premultiplied);
+ 	}
++	// Xenongram Rust SIMD zero-alloc blur for radii <= 64 (3 box passes ~= Gaussian/StackBlur).
++	if (radius <= 64) {
++		const auto boxR = std::clamp((radius * 3 + 2) / 5, 1, 64);
++		if (xg_box_blur_rgba(
++				reinterpret_cast<uint8_t*>(image.bits()),
++				int32_t(width),
++				int32_t(height),
++				int32_t(image.bytesPerLine()),
++				int32_t(boxR),
++				3)) {
++			return std::move(image);
++		}
++	}
+ 	const auto pixels = image.bits();
+ 	const auto stride = width * 4;
+ 	const auto divider = StackBlur::MakeDivider(radius);
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
 index bec3661..8e23f55 100644
 --- a/ui/layers/box_layer_widget.cpp
@@ -44,21 +107,93 @@ index 433128b..04d1ced 100644
  
  boxButtonFont: font(boxFontSize semibold);
  defaultBoxButtonTextStyle: TextStyle(semiboldTextStyle) {
+diff --git a/ui/style/style_core.cpp b/ui/style/style_core.cpp
+index e589944..59dd518 100644
+--- a/ui/style/style_core.cpp
++++ b/ui/style/style_core.cpp
+@@ -6,6 +6,21 @@
+ //
+ #include "ui/style/style_core.h"
+ 
++#include <cstdint>
++
++extern "C" {
++bool xg_colorize_mask_argb32(
++	const uint8_t *src,
++	int32_t src_stride,
++	int32_t src_bpp,
++	bool use_alpha,
++	uint8_t *dst,
++	int32_t dst_stride,
++	int32_t width,
++	int32_t height,
++	uint32_t argb_color);
++} // extern "C"
++
+ #include "ui/effects/animation_value.h"
+ #include "ui/painter.h"
+ #include "styles/style_basic.h"
+@@ -130,6 +145,29 @@ void colorizeImage(
+ 		+ (useAlpha ? 3 : 0);
+ 	Assert(maskBytesAdded >= 0);
+ 	Assert(src.depth() == (maskBytesPerPixel << 3));
++	if ((maskBytesPerPixel == 1 || maskBytesPerPixel == 4)
++		&& width > 0
++		&& height > 0) {
++		const auto srcStart = src.constBits()
++			+ (srcRect.y() * maskBytesPerLine)
++			+ (srcRect.x() * maskBytesPerPixel);
++		const auto dstStart = outResult->bits()
++			+ (dstPoint.y() * outResult->bytesPerLine())
++			+ (dstPoint.x() * 4);
++		if (xg_colorize_mask_argb32(
++				reinterpret_cast<const uint8_t*>(srcStart),
++				int32_t(maskBytesPerLine),
++				int32_t(maskBytesPerPixel),
++				useAlpha,
++				reinterpret_cast<uint8_t*>(dstStart),
++				int32_t(outResult->bytesPerLine()),
++				int32_t(width),
++				int32_t(height),
++				uint32_t(color.rgba()))) {
++			outResult->setDevicePixelRatio(src.devicePixelRatio());
++			return;
++		}
++	}
+ 	for (int y = 0; y != height; ++y) {
+ 		for (int x = 0; x != width; ++x) {
+ 			auto maskOpacity = static_cast<anim::ShiftedMultiplier>(*maskBytes) + 1;
 diff --git a/ui/style/style_palette_colorizer.cpp b/ui/style/style_palette_colorizer.cpp
-index 491d8cd..f60835d 100644
+index 491d8cd..e8817b2 100644
 --- a/ui/style/style_palette_colorizer.cpp
 +++ b/ui/style/style_palette_colorizer.cpp
-@@ -6,6 +6,9 @@
+@@ -6,6 +6,25 @@
  //
  #include "ui/style/style_palette_colorizer.h"
  
 +#include <algorithm>
 +#include <cmath>
++#include <cstdint>
++
++extern "C" {
++bool xg_colorize_wallpaper_bgra(
++	uint8_t *bgra,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes,
++	int32_t was_hue,
++	int32_t was_sat,
++	int32_t was_val,
++	int32_t now_hue,
++	int32_t now_sat,
++	int32_t now_val,
++	int32_t hue_threshold);
++} // extern "C"
 +
  namespace style {
  namespace {
  
-@@ -24,14 +27,31 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+@@ -24,14 +43,31 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
  [[nodiscard]] std::optional<colorizer::Color> colorize(
  		const colorizer::Color &color,
  		const colorizer &with) {
@@ -95,7 +230,7 @@ index 491d8cd..f60835d 100644
  		? (((with.now.saturation * (255 - with.was.saturation))
  			+ ((color.saturation - with.was.saturation)
  				* (255 - with.now.saturation)))
-@@ -41,7 +61,7 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+@@ -41,7 +77,7 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
  		? ((color.saturation * with.now.saturation)
  			/ with.was.saturation)
  		: with.now.saturation;
@@ -104,7 +239,7 @@ index 491d8cd..f60835d 100644
  		? (((with.now.value * (255 - with.was.value))
  			+ ((color.value - with.was.value)
  				* (255 - with.now.value)))
-@@ -50,13 +70,84 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
+@@ -50,13 +86,84 @@ void FillColorizeResult(uchar &r, uchar &g, uchar &b, const QColor &color) {
  		? ((color.value * with.now.value)
  			/ with.was.value)
  		: with.now.value;
@@ -192,7 +327,28 @@ index 491d8cd..f60835d 100644
  } // namespace
  
  QColor ColorFromHex(std::string_view hex) {
-@@ -152,7 +243,8 @@ void colorize(QImage &image, const colorizer &with) {
+@@ -145,6 +252,20 @@ void colorize(uint32 &pixel, const colorizer &with) {
+ 
+ void colorize(QImage &image, const colorizer &with) {
+ 	image = std::move(image).convertToFormat(QImage::Format_ARGB32);
++	if (xg_colorize_wallpaper_bgra(
++			reinterpret_cast<uint8_t*>(image.bits()),
++			int32_t(image.width()),
++			int32_t(image.height()),
++			int32_t(image.bytesPerLine()),
++			int32_t(with.was.hue),
++			int32_t(with.was.saturation),
++			int32_t(with.was.value),
++			int32_t(with.now.hue),
++			int32_t(with.now.saturation),
++			int32_t(with.now.value),
++			int32_t(with.hueThreshold))) {
++		return;
++	}
+ 	const auto bytes = image.bits();
+ 	const auto bytesPerLine = image.bytesPerLine();
+ 	for (auto line = 0; line != image.height(); ++line) {
+@@ -152,7 +273,8 @@ void colorize(QImage &image, const colorizer &with) {
  			bytes + line * bytesPerLine);
  		const auto end = ints + image.width();
  		for (auto p = ints; p != end; ++p) {
@@ -203,10 +359,29 @@ index 491d8cd..f60835d 100644
  	}
  }
 diff --git a/ui/text/custom_emoji_instance.cpp b/ui/text/custom_emoji_instance.cpp
-index 256b889..06801d9 100644
+index 256b889..1cf4680 100644
 --- a/ui/text/custom_emoji_instance.cpp
 +++ b/ui/text/custom_emoji_instance.cpp
-@@ -373,6 +373,8 @@ void Cache::finish() {
+@@ -42,11 +42,14 @@ void PaintScaledImage(
+ 	auto q = std::optional<QPainter>();
+ 	if (cache) {
+ 		const auto ratio = style::DevicePixelRatio();
+-		if (cache->width() < target.width() * ratio
+-			|| cache->height() < target.height() * ratio) {
++		const auto needW = target.width() * ratio;
++		const auto needH = target.height() * ratio;
++		if (cache->width() < needW
++			|| cache->height() < needH
++			|| (cache->width() > 192 && needW <= 96 && cache->height() > 192 && needH <= 96)) {
+ 			*cache = QImage(
+-				std::max(cache->width(), target.width() * ratio),
+-				std::max(cache->height(), target.height() * ratio),
++				(cache->width() > 192 && needW <= 96) ? needW : std::max(cache->width(), needW),
++				(cache->height() > 192 && needH <= 96) ? needH : std::max(cache->height(), needH),
+ 				QImage::Format_ARGB32_Premultiplied);
+ 			cache->setDevicePixelRatio(ratio);
+ 		}
+@@ -373,6 +376,8 @@ void Cache::finish() {
  			dst += dstPerLine;
  		}
  	}

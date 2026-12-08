@@ -35,6 +35,8 @@ using Corner = BubbleCornerRounding;
 	return args.st->msgOutBg()->c.alphaF() * wasOpacity;
 }
 
+void PaintBubbleBase(QPainter &p, const SimpleBubble &args);
+
 void PaintBubblePiece(
 		QPainter &p,
 		const SimpleBubble &args,
@@ -54,7 +56,7 @@ void PaintBubblePiece(
 			= Corner::None;
 		simple.shadowed = false;
 	}
-	PaintBubble(p, simple);
+	PaintBubbleBase(p, simple);
 }
 
 void PaintBubblePiece(
@@ -298,6 +300,14 @@ void PaintSolidBubble(QPainter &p, const SimpleBubble &args) {
 	});
 }
 
+void PaintBubbleBase(QPainter &p, const SimpleBubble &args) {
+	if (UsePatternBubble(args)) {
+		PaintPatternBubble(p, args);
+	} else {
+		PaintSolidBubble(p, args);
+	}
+}
+
 } // namespace
 
 std::unique_ptr<BubblePattern> PrepareBubblePattern(
@@ -348,11 +358,7 @@ void FinishBubblePatternOnMain(not_null<BubblePattern*> pattern) {
 }
 
 void PaintBubble(QPainter &p, const SimpleBubble &args) {
-	if (UsePatternBubble(args)) {
-		PaintPatternBubble(p, args);
-	} else {
-		PaintSolidBubble(p, args);
-	}
+	PaintBubbleBase(p, args);
 	Xenongram::Theme::PaintGlassBubbleRim(
 		p,
 		args.geometry,
@@ -471,12 +477,26 @@ void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
 		const auto gapTop = gap.top;
 		const auto gapBottom = gap.top + gap.height;
 		if (gapTop > from) {
+			const auto pieceRect = QRect(left, from, width, gapTop - from);
 			PaintBubblePiece(
 				p,
 				args.simple,
-				QRect(left, from, width, gapTop - from),
+				pieceRect,
 				(from <= top),
 				false);
+			auto pieceRounding = args.simple.rounding;
+			if (from > top) {
+				pieceRounding.topLeft = pieceRounding.topRight = Corner::None;
+			}
+			pieceRounding.bottomLeft = pieceRounding.bottomRight = Corner::None;
+			Xenongram::Theme::PaintGlassBubbleRim(
+				p,
+				pieceRect,
+				pieceRounding,
+				BubbleRadiusSmall(),
+				BubbleRadiusLarge(),
+				args.simple.outbg,
+				args.simple.selected);
 			paintStrip(
 				torn->maskBottom,
 				torn->patternCacheBottom,
@@ -495,12 +515,23 @@ void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
 		from = gapBottom;
 	}
 	if (from < bottom) {
+		const auto pieceRect = QRect(left, from, width, bottom - from);
 		PaintBubblePiece(
 			p,
 			args.simple,
-			QRect(left, from, width, bottom - from),
+			pieceRect,
 			false,
 			true);
+		auto pieceRounding = args.simple.rounding;
+		pieceRounding.topLeft = pieceRounding.topRight = Corner::None;
+		Xenongram::Theme::PaintGlassBubbleRim(
+			p,
+			pieceRect,
+			pieceRounding,
+			BubbleRadiusSmall(),
+			BubbleRadiusLarge(),
+			args.simple.outbg,
+			args.simple.selected);
 	}
 }
 

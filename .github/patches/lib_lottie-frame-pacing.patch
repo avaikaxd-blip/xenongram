@@ -11,17 +11,183 @@ index d68ee71..29e3e92 100644
  
  } // namespace
  
+diff --git a/lottie/details/lottie_cache_frame_storage.cpp b/lottie/details/lottie_cache_frame_storage.cpp
+index 1dc37f4..15215b0 100644
+--- a/lottie/details/lottie_cache_frame_storage.cpp
++++ b/lottie/details/lottie_cache_frame_storage.cpp
+@@ -11,6 +11,24 @@
+ #include <QtGui/QImage>
+ #include <lz4.h>
+ #include <lz4hc.h>
++#include <cstddef>
++#include <cstdint>
++
++extern "C" {
++bool xg_lottie_decode_alpha_premul(
++	uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes,
++	const uint8_t *alpha_packed);
++bool xg_lottie_encode_alpha(
++	const uint8_t *rgba,
++	int32_t width,
++	int32_t height,
++	int32_t stride_bytes,
++	uint8_t *out_alpha_packed);
++void xg_xor_bytes(uint8_t *dst, const uint8_t *src, size_t len);
++} // extern "C"
+ 
+ namespace Lottie {
+ namespace {
+@@ -118,6 +136,14 @@ void EncodeRGB2YUV(
+ }
+ 
+ void EncodeAlpha(EncodedStorage &to, const QImage &from) {
++	if (xg_lottie_encode_alpha(
++			reinterpret_cast<const uint8_t*>(from.constBits()),
++			int32_t(from.width()),
++			int32_t(from.height()),
++			int32_t(from.bytesPerLine()),
++			to.aData())) {
++		return;
++	}
+ 	auto bytes = from.bits();
+ 	auto alpha = to.aData();
+ 	const auto perLine = from.bytesPerLine();
+@@ -251,24 +277,10 @@ int EncodedStorage::aBytesPerLine() const {
+ void Xor(EncodedStorage &to, const EncodedStorage &from) {
+ 	Expects(to.size() == from.size());
+ 
+-	using Block = std::conditional_t<
+-		sizeof(void*) == sizeof(uint64),
+-		uint64,
+-		uint32>;
+-	constexpr auto kBlockSize = sizeof(Block);
+-	const auto amount = from.size();
+-	const auto fromBytes = reinterpret_cast<const uchar*>(from.data());
+-	const auto toBytes = reinterpret_cast<uchar*>(to.data());
+-	const auto blocks = amount / kBlockSize;
+-	const auto fromBlocks = reinterpret_cast<const Block*>(fromBytes);
+-	const auto toBlocks = reinterpret_cast<Block*>(toBytes);
+-	for (auto i = 0; i != blocks; ++i) {
+-		toBlocks[i] ^= fromBlocks[i];
+-	}
+-	const auto left = amount - (blocks * kBlockSize);
+-	for (auto i = amount - left; i != amount; ++i) {
+-		toBytes[i] ^= fromBytes[i];
+-	}
++	xg_xor_bytes(
++		reinterpret_cast<uint8_t*>(to.data()),
++		reinterpret_cast<const uint8_t*>(from.data()),
++		size_t(from.size()));
+ }
+ 
+ void Encode(
+@@ -290,8 +302,16 @@ void Decode(
+ 		to = FFmpeg::CreateFrameStorage(fromSize);
+ 	}
+ 	DecodeYUV2RGB(to, from, context);
+-	DecodeAlpha(to, from);
+-	FFmpeg::PremultiplyInplace(to);
++	// Fused single-pass Rust 4-bit alpha unpack + ARGB32 premultiply (halves memory bandwidth!).
++	if (!xg_lottie_decode_alpha_premul(
++			reinterpret_cast<uint8_t*>(to.bits()),
++			int32_t(to.width()),
++			int32_t(to.height()),
++			int32_t(to.bytesPerLine()),
++			from.aData())) {
++		DecodeAlpha(to, from);
++		FFmpeg::PremultiplyInplace(to);
++	}
+ }
+ 
+ void CompressFromRaw(QByteArray &to, const EncodedStorage &from) {
+diff --git a/lottie/details/lottie_frame_renderer.cpp b/lottie/details/lottie_frame_renderer.cpp
+index ae4f9a8..b98079e 100644
+--- a/lottie/details/lottie_frame_renderer.cpp
++++ b/lottie/details/lottie_frame_renderer.cpp
+@@ -53,6 +53,7 @@ private:
+ 
+ 	crl::weak_on_queue<FrameRendererObject> _weak;
+ 	std::vector<Entry> _entries;
++	size_t _cursor = 0;
+ 	bool _queued = false;
+ 
+ };
+@@ -106,6 +107,10 @@ QImage PrepareFrameByRequest(
+ 	Expects(!frame->original.isNull());
+ 
+ 	if (GoodForRequest(frame->original, frame->request)) {
++		if (!frame->prepared.isNull()) {
++			// Free redundant duplicate frame copy immediately to save RAM.
++			frame->prepared = QImage();
++		}
+ 		return frame->original;
+ 	} else if (frame->prepared.isNull() || !useExistingPrepared) {
+ 		frame->prepared = PrepareByRequest(
+@@ -156,7 +161,26 @@ void FrameRendererObject::generateFrames() {
+ 		}
+ 		return result.rendered;
+ 	};
+-	const auto rendered = ranges::count_if(_entries, renderOne);
++	const auto total = _entries.size();
++	size_t rendered = 0;
++	if (total <= 8) {
++		for (const auto &entry : _entries) {
++			if (renderOne(entry)) {
++				++rendered;
++			}
++		}
++	} else {
++		// Fair round-robin batch cap (max 6 rendered frames per slice) prevents
++		// 20+ simultaneous animations from stalling frame delivery to the main thread.
++		const auto start = _cursor % total;
++		auto visited = size_t(0);
++		for (; visited < total && rendered < 6; ++visited) {
++			if (renderOne(_entries[(start + visited) % total])) {
++				++rendered;
++			}
++		}
++		_cursor = (start + visited) % total;
++	}
+ 	if (rendered) {
+ 		if (!players.empty()) {
+ 			crl::on_main([players = std::move(players)] {
 diff --git a/lottie/lottie_multi_player.cpp b/lottie/lottie_multi_player.cpp
-index 809bef0..deb3aa8 100644
+index 809bef0..9445a24 100644
 --- a/lottie/lottie_multi_player.cpp
 +++ b/lottie/lottie_multi_player.cpp
-@@ -311,9 +311,12 @@ void MultiPlayer::checkNextFrameRender() {
+@@ -10,6 +10,11 @@
+ #include "lottie/lottie_animation.h"
+ 
+ #include <range/v3/algorithm/remove.hpp>
++#include <cstdint>
++
++extern "C" {
++uint32_t xg_anim_lottie_pace_ms(uint32_t active_count, uint64_t now_ms);
++} // extern "C"
+ 
+ namespace Lottie {
+ 
+@@ -174,6 +179,7 @@ void MultiPlayer::removeNow(not_null<Animation*> animation) {
+ 		end(_animations));
+ 
+ 	if (_active.empty()) {
++		xg_anim_lottie_pace_ms(0, uint64_t(std::max<crl::time>(0, crl::now())));
+ 		_nextFrameTime = kTimeUnknown;
+ 		_timer.cancel();
+ 		if (_paused.empty()) {
+@@ -311,9 +317,15 @@ void MultiPlayer::checkNextFrameRender() {
  	Expects(_nextFrameTime != kTimeUnknown);
  
  	const auto now = crl::now();
 -	if (now < _nextFrameTime) {
-+	const auto pacedTime = (_active.size() >= 6 && _lastSyncTime != kTimeUnknown)
-+		? std::max(_nextFrameTime, _lastSyncTime + crl::time(42))
++	const auto paceFloor = crl::time(xg_anim_lottie_pace_ms(
++		uint32_t(_active.size()),
++		uint64_t(std::max<crl::time>(0, now))));
++	const auto pacedTime = (paceFloor > 0 && _lastSyncTime != kTimeUnknown)
++		? std::max(_nextFrameTime, _lastSyncTime + paceFloor)
 +		: _nextFrameTime;
 +	if (now < pacedTime) {
  		if (!_timer.isActive()) {

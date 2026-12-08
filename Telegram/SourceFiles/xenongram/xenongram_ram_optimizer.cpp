@@ -34,9 +34,9 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram {
 namespace {
 
-constexpr auto kDefaultPixmapCacheLimitKb = 4096; // 4 MB active cap.
-constexpr auto kMinimizedPixmapCacheLimitKb = 1024; // 1 MB minimized cap.
-constexpr auto kGovernorPollIntervalMs = 5000;
+constexpr auto kDefaultPixmapCacheLimitKb = 3072; // 3 MB active cap.
+constexpr auto kMinimizedPixmapCacheLimitKb = 512; // 512 KB minimized cap.
+constexpr auto kGovernorPollIntervalMs = 4500;
 
 base::weak_ptr<Main::Session> GlobalSession;
 base::weak_ptr<Window::SessionController> GlobalController;
@@ -56,10 +56,12 @@ QPointer<QTimer> GlobalGovernorTimer;
 
 void ExecuteMemoryActions(uint32_t actions) {
 	const auto minimized = IsWindowMinimizedOrInactive();
+	xg_anim_set_window_inactive(minimized);
 	if (actions & 1u) {
 		QPixmapCache::clear();
 		QPixmapCache::setCacheLimit(
 			minimized ? kMinimizedPixmapCacheLimitKb : kDefaultPixmapCacheLimitKb);
+		xg_release_thread_scratch();
 	}
 	if (actions & 2u) {
 		if (const auto session = GlobalSession.get()) {
@@ -90,7 +92,14 @@ void ExecuteMemoryActions(uint32_t actions) {
 	if (actions & 4u) {
 		QPixmapCache::clear();
 		Xenongram::Theme::TrimCachedBackdrops(true);
+		xg_release_thread_scratch();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+	}
+	if ((actions & 8u) && minimized) {
+		if (const auto session = GlobalSession.get()) {
+			session->data().histories().unloadAll();
+		}
+		Xenongram::Theme::TrimCachedBackdrops(true);
 	}
 #ifdef __GLIBC__
 	if (actions != 0) {
@@ -171,7 +180,7 @@ void ConfigureLowRamStartup() {
 void ConfigureQtCaches() {
 	QPixmapCache::setCacheLimit(kDefaultPixmapCacheLimitKb);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-	QImageReader::setAllocationLimit(48);
+	QImageReader::setAllocationLimit(32);
 #endif // Qt >= 6.0
 }
 
@@ -184,13 +193,16 @@ void InitRamGovernor(
 	if (controller) {
 		GlobalController = controller;
 	}
+	xg_anim_set_window_inactive(IsWindowMinimizedOrInactive());
 	if (!GlobalGovernorTimer && QCoreApplication::instance()) {
 		GlobalGovernorTimer = new QTimer(QCoreApplication::instance());
 		GlobalGovernorTimer->setInterval(kGovernorPollIntervalMs);
 		QObject::connect(GlobalGovernorTimer, &QTimer::timeout, [] {
+			const auto inactive = IsWindowMinimizedOrInactive();
+			xg_anim_set_window_inactive(inactive);
 			const auto actions = xg_ram_governor_tick(
 				uint64_t(std::max<crl::time>(0, crl::now())),
-				IsWindowMinimizedOrInactive(),
+				inactive,
 				false);
 			ExecuteMemoryActions(actions);
 		});
@@ -201,7 +213,9 @@ void InitRamGovernor(
 				app,
 				&QApplication::applicationStateChanged,
 				[](Qt::ApplicationState state) {
-					if (state != Qt::ApplicationActive) {
+					const auto inactive = (state != Qt::ApplicationActive);
+					xg_anim_set_window_inactive(inactive);
+					if (inactive) {
 						ScheduleMemoryTrim(false);
 					}
 				});

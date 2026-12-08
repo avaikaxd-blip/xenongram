@@ -1,6 +1,6 @@
 /*
 This file is part of Xenongram (based on Telegram Desktop).
-C FFI bindings to the native Rust core (xenongram_core).
+C FFI bindings to the native Rust core (xenongram_core v0.2).
 */
 #pragma once
 
@@ -17,11 +17,11 @@ struct XgByteBuffer {
 
 void xg_buffer_free(XgByteBuffer buf);
 
-// Lossless RGBA pixel-stream RLE+delta compressor for Paint Undo & animation frames.
+// Lossless RGBA pixel-stream RLE compressor (u32 word-accelerated) for Paint Undo & caches.
 XgByteBuffer xg_blob_compress_rgba(const uint8_t *rgba, size_t len);
 XgByteBuffer xg_blob_decompress_rgba(const uint8_t *compressed, size_t len, size_t expected_len);
 
-// Fast in-place 2-pass RGBA box blur using Rust thread-local scratch buffer.
+// Row-major SIMD-vectorized fixed-point box blur & exact radius-3 triangular blur.
 bool xg_box_blur_rgba(
 	uint8_t *rgba,
 	int32_t width,
@@ -29,22 +29,99 @@ bool xg_box_blur_rgba(
 	int32_t stride_bytes,
 	int32_t radius,
 	int32_t passes);
+bool xg_fast_blur_r3_rgba(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
 
-// Pixel & color math helpers.
+// Fast Rust pixel & color pipelines (used by lib_ui, lib_lottie, FFmpeg, Xenongram).
 double xg_measure_luminance_rgba(
 	const uint8_t *rgba,
 	int32_t width,
 	int32_t height,
 	int32_t stride_bytes);
+bool xg_colorize_mask_argb32(
+	const uint8_t *src,
+	int32_t src_stride,
+	int32_t src_bpp,
+	bool use_alpha,
+	uint8_t *dst,
+	int32_t dst_stride,
+	int32_t width,
+	int32_t height,
+	uint32_t argb_color);
+bool xg_colorize_wallpaper_bgra(
+	uint8_t *bgra,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	int32_t was_hue,
+	int32_t was_sat,
+	int32_t was_val,
+	int32_t now_hue,
+	int32_t now_sat,
+	int32_t now_val,
+	int32_t hue_threshold);
+bool xg_premultiply_argb32_inplace(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
+bool xg_unpremultiply_argb32(
+	uint8_t *dst,
+	int32_t dst_stride,
+	const uint8_t *src,
+	int32_t src_stride,
+	int32_t width,
+	int32_t height);
+bool xg_lottie_decode_alpha_premul(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	const uint8_t *alpha_packed);
+bool xg_lottie_encode_alpha(
+	const uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	uint8_t *out_alpha_packed);
+void xg_xor_bytes(uint8_t *dst, const uint8_t *src, size_t len);
+
 bool xg_is_banned_nick_rgb(uint8_t r, uint8_t g, uint8_t b);
 uint32_t xg_fnv1a64_step(uint32_t seed, const uint8_t *data, size_t len);
 
-// Linux memory governor: reads /proc/self/statm RSS and decides trim/unload actions.
-// Returns bitmask: bit 0 = trim malloc/pixmap, bit 1 = unload inactive chat histories.
+// Adaptive animation & Liquid Glass frame-pacing governor.
+void xg_anim_set_window_inactive(bool inactive);
+void xg_anim_notify_scroll(uint64_t now_ms);
+uint32_t xg_anim_current_pressure();
+uint32_t xg_anim_lottie_pace_ms(uint32_t active_count, uint64_t now_ms);
+uint64_t xg_anim_quantize_emoji_ms(uint64_t now_ms, uint64_t target_ms, uint32_t active_bunches);
+uint32_t xg_anim_backdrop_interval_ms(bool is_geometry_moving);
+
+// Linux multi-tier RAM governor & thread scratch reclaimer.
 uint64_t xg_process_rss_kb();
+uint64_t xg_process_anon_kb();
+void xg_release_thread_scratch();
 uint32_t xg_ram_governor_tick(
 	uint64_t now_ms,
 	bool window_minimized,
 	bool force_check);
+
+// Native Rust TON crypto & Marketapp BOC rental verifier.
+bool xg_ton_nft_index_hex(
+	const uint8_t *input,
+	size_t input_len,
+	uint8_t *out_buf,
+	size_t out_cap);
+bool xg_ton_is_marketapp_code_hex(const uint8_t *code_hex, size_t code_hex_len);
+bool xg_ton_parse_marketapp_rent_boc(
+	const uint8_t *data_hex,
+	size_t data_hex_len,
+	const uint8_t *nft_addr,
+	size_t nft_addr_len,
+	int64_t *out_start_unix,
+	int64_t *out_end_unix);
 
 } // extern "C"

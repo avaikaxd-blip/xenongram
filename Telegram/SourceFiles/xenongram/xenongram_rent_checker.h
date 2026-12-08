@@ -35,6 +35,7 @@ enum class RentStatus {
 
 struct RentCheckResult {
 	RentStatus status = RentStatus::NotFound;
+	RentAssetKind kind = RentAssetKind::Gift;
 	qint64 startUnix = 0;
 	qint64 endUnix = 0;
 	QString provider;
@@ -49,8 +50,8 @@ void CheckNftRentAsync(
 
 [[nodiscard]] QString FormatRentDateTime(qint64 unixSeconds);
 [[nodiscard]] QString FormatRentRemaining(qint64 endUnix);
-[[nodiscard]] QString RentFieldLabel();
-[[nodiscard]] QString RentLoadingText();
+[[nodiscard]] QString RentFieldLabel(RentAssetKind kind = RentAssetKind::Gift);
+[[nodiscard]] QString RentLoadingText(RentAssetKind kind = RentAssetKind::Gift);
 [[nodiscard]] TextWithEntities FormatRentTableValue(
 	const RentCheckResult &result);
 

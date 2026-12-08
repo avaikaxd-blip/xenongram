@@ -1,0 +1,118 @@
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+/// Shared lock-free telemetry across Lottie, CustomEmoji, and Liquid Glass subsystems.
+static ACTIVE_LOTTIE_COUNT: AtomicU32 = AtomicU32::new(0);
+static ACTIVE_EMOJI_BUNCHES: AtomicU32 = AtomicU32::new(0);
+static WINDOW_INACTIVE: AtomicBool = AtomicBool::new(false);
+static LAST_SCROLL_MS: AtomicU64 = AtomicU64::new(0);
+
+#[no_mangle]
+pub extern "C" fn xg_anim_set_window_inactive(inactive: bool) {
+    WINDOW_INACTIVE.store(inactive, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "C" fn xg_anim_notify_scroll(now_ms: u64) {
+    LAST_SCROLL_MS.store(now_ms, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "C" fn xg_anim_current_pressure() -> u32 {
+    let lottie = ACTIVE_LOTTIE_COUNT.load(Ordering::Relaxed);
+    let emoji = ACTIVE_EMOJI_BUNCHES.load(Ordering::Relaxed);
+    // Weighted pressure score (0..100+): each Lottie sticker is heavier than a custom emoji bunch.
+    lottie.saturating_mul(3).saturating_add(emoji.saturating_mul(2))
+}
+
+/// Adaptive frame pacing floor (in ms) for `Lottie::MultiPlayer`.
+/// Returns 0 when full native 60fps should run unobstructed, or a smooth interval (33/42/50/250ms)
+/// under heavy simultaneous animations or inactive window state so UI scrolling stays locked at 0 lag.
+#[no_mangle]
+pub extern "C" fn xg_anim_lottie_pace_ms(active_count: u32, now_ms: u64) -> u32 {
+    ACTIVE_LOTTIE_COUNT.store(active_count, Ordering::Relaxed);
+
+    if WINDOW_INACTIVE.load(Ordering::Relaxed) {
+        return 250; // ~4 fps while unfocused/minimized -> near-zero background CPU.
+    }
+    let last_scroll = LAST_SCROLL_MS.load(Ordering::Relaxed);
+    let scrolling_recently = last_scroll != 0 && now_ms.saturating_sub(last_scroll) < 180;
+
+    if scrolling_recently {
+        // Prioritize silky 60fps scroll responsiveness when user is actively scrolling past stickers.
+        if active_count >= 12 {
+            return 50;
+        }
+        if active_count >= 4 {
+            return 33;
+        }
+        return 16;
+    }
+
+    match active_count {
+        0..=4 => 0,   // Full native 60fps for 1..4 stickers!
+        5..=10 => 33, // Smooth 30fps for moderate sticker bursts
+        11..=20 => 42, // Steady 24fps for heavy animated chats
+        _ => 50,      // Solid 20fps floor for massive sticker walls -> zero main-thread stutter
+    }
+}
+
+/// Coalesces scattered custom-emoji repaint timestamps (`16ms`, `17ms`, `33ms`, `34ms`, `40ms`...)
+/// into synchronized vsync buckets so 50 animated emoji trigger ONE repaint instead of 15/frame.
+/// Returns the quantized target repaint timestamp (`>= now_ms`).
+#[no_mangle]
+pub extern "C" fn xg_anim_quantize_emoji_ms(
+    now_ms: u64,
+    target_ms: u64,
+    active_bunches: u32,
+) -> u64 {
+    ACTIVE_EMOJI_BUNCHES.store(active_bunches, Ordering::Relaxed);
+
+    let bucket: u64 = if WINDOW_INACTIVE.load(Ordering::Relaxed) {
+        250
+    } else {
+        let pressure = xg_anim_current_pressure();
+        let last_scroll = LAST_SCROLL_MS.load(Ordering::Relaxed);
+        let scrolling = last_scroll != 0 && now_ms.saturating_sub(last_scroll) < 180;
+        if scrolling && pressure >= 12 {
+            50
+        } else if pressure >= 36 || active_bunches >= 18 {
+            42
+        } else if pressure >= 18 || active_bunches >= 8 {
+            33
+        } else {
+            16
+        }
+    };
+
+    let base = target_ms.max(now_ms);
+    let quantized = ((base + bucket - 1) / bucket) * bucket;
+    quantized.max(now_ms + 4)
+}
+
+/// Computes how long (in ms) Liquid Glass live backdrop cache should wait before recapturing
+/// `sourceInner->render(...)`. Dramatically cuts CPU load when animations run behind glass bars.
+#[no_mangle]
+pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 {
+    if WINDOW_INACTIVE.load(Ordering::Relaxed) {
+        return 1000;
+    }
+    let pressure = xg_anim_current_pressure();
+    if is_geometry_moving {
+        if pressure >= 24 {
+            56
+        } else if pressure >= 12 {
+            42
+        } else {
+            33
+        }
+    } else {
+        // Stationary glass bar: animations behind the bar don't need 40fps full widget-tree re-renders!
+        if pressure >= 24 {
+            240
+        } else if pressure >= 8 {
+            160
+        } else {
+            110
+        }
+    }
+}

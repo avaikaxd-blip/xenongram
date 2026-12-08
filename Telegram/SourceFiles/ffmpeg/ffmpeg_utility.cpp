@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/algorithm.h"
 #include "base/options.h"
 #include "logs.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #if !defined Q_OS_WIN && !defined Q_OS_MACOS
 #include "base/platform/linux/base_linux_library.h"
@@ -923,6 +924,15 @@ void UnPremultiply(QImage &dst, const QImage &src) {
 	if (width <= 0 || height <= 0) {
 		return;
 	}
+	if (xg_unpremultiply_argb32(
+			reinterpret_cast<uint8_t*>(dst.bits()),
+			int32_t(dstPerLine),
+			reinterpret_cast<const uint8_t*>(src.constBits()),
+			int32_t(srcPerLine),
+			int32_t(width),
+			int32_t(height))) {
+		return;
+	}
 	const auto packedLine = int64_t(width) * kPixelBytesSize;
 	const auto packedCount = int64_t(width) * height;
 	const auto fast = (srcPerLine == packedLine)
@@ -946,6 +956,13 @@ void PremultiplyInplace(QImage &image) {
 	const auto width = image.width();
 	const auto height = image.height();
 	if (width <= 0 || height <= 0) {
+		return;
+	}
+	if (xg_premultiply_argb32_inplace(
+			reinterpret_cast<uint8_t*>(image.bits()),
+			int32_t(width),
+			int32_t(height),
+			int32_t(perLine))) {
 		return;
 	}
 	const auto packedLine = int64_t(width) * kPixelBytesSize;

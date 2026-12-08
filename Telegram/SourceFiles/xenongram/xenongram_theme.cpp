@@ -8,7 +8,9 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/image/image_prepare.h"
 #include "ui/painter.h"
 #include "ui/rp_widget.h"
+#include "ui/style/style_core_scale.h"
 #include "window/themes/window_theme.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "styles/palette.h"
 
@@ -22,6 +24,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
 #include <QtGui/QLinearGradient>
+#include <QtGui/QPaintEvent>
 #include <QtGui/QPainterPath>
 #include <QtGui/QRadialGradient>
 #include <QtWidgets/QApplication>
@@ -37,10 +40,9 @@ namespace {
 
 constexpr auto kBlurSampleSize = 192;
 constexpr auto kBlurRadius = 26;
-constexpr auto kLiveCaptureScale = 0.26;
-constexpr auto kLiveCaptureIntervalMs = crl::time(24);
-constexpr auto kMaxBackdropCacheEntries = 14;
-constexpr auto kMaxAvatarHeroCacheEntries = 4;
+constexpr auto kLiveCaptureScale = 0.20;
+constexpr auto kMaxBackdropCacheEntries = 10;
+constexpr auto kMaxAvatarHeroCacheEntries = 3;
 
 constexpr auto kDefaultTransparencyPct = 66;
 constexpr auto kDefaultGlowPct = 105;
@@ -278,11 +280,13 @@ protected:
 		if (!InBackdropCapture()) {
 			const auto type = event->type();
 			if (type == QEvent::Move || type == QEvent::Resize) {
+				const auto now = crl::now();
+				xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, now)));
 				++_state.seq;
 				_state.awaitingEchoPaint = false;
 				if (_state.overlay && _state.overlay->isVisible()) {
-					const auto now = crl::now();
-					if (now - _state.lastTriggerMs >= 32) {
+					const auto interval = crl::time(xg_anim_backdrop_interval_ms(true));
+					if (now - _state.lastTriggerMs >= interval) {
 						_state.lastTriggerMs = now;
 						_state.awaitingEchoPaint = true;
 						_state.overlay->update();
@@ -293,15 +297,32 @@ protected:
 				if (_state.awaitingEchoPaint
 					&& (now - _state.lastTriggerMs) <= 45) {
 					_state.awaitingEchoPaint = false;
-				} else {
-					_state.awaitingEchoPaint = false;
-					++_state.seq;
-					if (_state.overlay
-						&& _state.overlay->isVisible()
-						&& (now - _state.lastTriggerMs) >= 64) {
-						_state.lastTriggerMs = now;
-						_state.awaitingEchoPaint = true;
-						_state.overlay->update();
+				} else if (_state.overlay && _state.overlay->isVisible()) {
+					// Zero-cost spatial culling: ignore animations painting outside the glass overlay!
+					bool overlapsOverlay = true;
+					if (const auto *src = qobject_cast<const QWidget*>(watched)) {
+						if (const auto *pe = static_cast<const QPaintEvent*>(event)) {
+							const auto *win = _state.overlay->window();
+							if (win
+								&& win == src->window()
+								&& win->isAncestorOf(_state.overlay)
+								&& win->isAncestorOf(src)) {
+								const auto ovOrigin = _state.overlay->mapTo(win, QPoint(0, 0))
+									- src->mapTo(win, QPoint(0, 0));
+								const auto ovInSrc = QRect(ovOrigin, _state.overlay->size());
+								overlapsOverlay = pe->rect().intersects(ovInSrc);
+							}
+						}
+					}
+					if (overlapsOverlay) {
+						_state.awaitingEchoPaint = false;
+						++_state.seq;
+						const auto interval = crl::time(xg_anim_backdrop_interval_ms(false));
+						if ((now - _state.lastTriggerMs) >= interval) {
+							_state.lastTriggerMs = now;
+							_state.awaitingEchoPaint = true;
+							_state.overlay->update();
+						}
 					}
 				}
 			}
@@ -399,22 +420,29 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	}
 
 	const auto now = crl::now();
+	const auto moved = (entry.srcRect != targetInInner)
+		|| (entry.targetSize != targetSize);
 	const auto unchanged = !entry.blurred.isNull()
-		&& entry.srcRect == targetInInner
-		&& entry.targetSize == targetSize
+		&& !moved
 		&& entry.dirtySeq == seq;
-	if (unchanged || (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < kLiveCaptureIntervalMs && entry.srcRect == targetInInner)) {
+	const auto minInterval = crl::time(xg_anim_backdrop_interval_ms(moved));
+	if (unchanged || (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < minInterval)) {
 		return &entry;
 	}
 
-	const auto imgW = std::clamp(int(std::lround(glassRect.width() * kLiveCaptureScale)), 16, 640);
-	const auto imgH = std::clamp(int(std::lround(glassRect.height() * kLiveCaptureScale)), 16, 480);
-	QImage sampled(imgW, imgH, QImage::Format_ARGB32_Premultiplied);
-	sampled.fill(QColor(8, 8, 13, 255));
+	const auto imgW = std::clamp(int(std::lround(glassRect.width() * kLiveCaptureScale)), 16, 480);
+	const auto imgH = std::clamp(int(std::lround(glassRect.height() * kLiveCaptureScale)), 16, 360);
+	if (entry.blurred.isNull()
+		|| entry.blurred.width() != imgW
+		|| entry.blurred.height() != imgH
+		|| entry.blurred.format() != QImage::Format_ARGB32_Premultiplied) {
+		entry.blurred = QImage(imgW, imgH, QImage::Format_ARGB32_Premultiplied);
+	}
+	entry.blurred.fill(QColor(8, 8, 13, 255));
 
 	{
 		CaptureGuard guard;
-		QPainter cp(&sampled);
+		QPainter cp(&entry.blurred);
 		const auto sx = qreal(imgW) / std::max(1., glassRect.width());
 		const auto sy = qreal(imgH) / std::max(1., glassRect.height());
 		cp.scale(sx, sy);
@@ -434,9 +462,8 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		}
 	}
 
-	BoxBlurRgbaInPlace(sampled, 9, 3);
-	entry.luma = MeasureImageLuminanceRust(sampled);
-	entry.blurred = std::move(sampled);
+	BoxBlurRgbaInPlace(entry.blurred, 7, 2);
+	entry.luma = MeasureImageLuminanceRust(entry.blurred);
 	entry.srcRect = targetInInner;
 	entry.targetSize = targetSize;
 	entry.dirtySeq = seq;
@@ -551,8 +578,8 @@ void DrawSpecularBorder(
 		int radiusLarge) {
 	switch (corner) {
 	case Ui::BubbleCornerRounding::Large: return radiusLarge;
-	case Ui::BubbleCornerRounding::Small:
-	case Ui::BubbleCornerRounding::Tail: return radiusSmall;
+	case Ui::BubbleCornerRounding::Small: return radiusSmall;
+	case Ui::BubbleCornerRounding::Tail:
 	case Ui::BubbleCornerRounding::None: return 0.;
 	}
 	return 0.;
@@ -563,13 +590,17 @@ void DrawSpecularBorder(
 		qreal tl,
 		qreal tr,
 		qreal br,
-		qreal bl) {
+		qreal bl,
+		bool hasLeftTail,
+		bool hasRightTail,
+		qreal tailW,
+		qreal tailH) {
 	auto path = QPainterPath();
 	const auto maxR = std::min(r.width(), r.height()) * 0.5;
 	tl = std::min(tl, maxR);
 	tr = std::min(tr, maxR);
-	br = std::min(br, maxR);
-	bl = std::min(bl, maxR);
+	br = hasRightTail ? 0. : std::min(br, maxR);
+	bl = hasLeftTail ? 0. : std::min(bl, maxR);
 
 	path.moveTo(r.left() + tl, r.top());
 	path.lineTo(r.right() - tr, r.top());
@@ -579,19 +610,43 @@ void DrawSpecularBorder(
 			90,
 			-90);
 	}
-	path.lineTo(r.right(), r.bottom() - br);
-	if (br > 0.) {
-		path.arcTo(
-			QRectF(r.right() - 2 * br, r.bottom() - 2 * br, 2 * br, 2 * br),
-			0,
-			-90);
+	if (hasRightTail) {
+		const auto tH = std::min(tailH, std::max(4., r.height() - tr));
+		path.lineTo(r.right(), r.bottom() - tH);
+		path.cubicTo(
+			QPointF(r.right(), r.bottom() - tH * 0.70),
+			QPointF(r.right() + tailW * 0.38, r.bottom() - tH * 0.28),
+			QPointF(r.right() + tailW - 0.3, r.bottom() - 0.5));
+		path.quadTo(
+			QPointF(r.right() + tailW, r.bottom()),
+			QPointF(r.right() + tailW - 1.1, r.bottom()));
+	} else {
+		path.lineTo(r.right(), r.bottom() - br);
+		if (br > 0.) {
+			path.arcTo(
+				QRectF(r.right() - 2 * br, r.bottom() - 2 * br, 2 * br, 2 * br),
+				0,
+				-90);
+		}
 	}
-	path.lineTo(r.left() + bl, r.bottom());
-	if (bl > 0.) {
-		path.arcTo(
-			QRectF(r.left(), r.bottom() - 2 * bl, 2 * bl, 2 * bl),
-			270,
-			-90);
+	if (hasLeftTail) {
+		const auto tH = std::min(tailH, std::max(4., r.height() - tl));
+		path.lineTo(r.left() - tailW + 1.1, r.bottom());
+		path.quadTo(
+			QPointF(r.left() - tailW, r.bottom()),
+			QPointF(r.left() - tailW + 0.3, r.bottom() - 0.5));
+		path.cubicTo(
+			QPointF(r.left() - tailW * 0.38, r.bottom() - tH * 0.28),
+			QPointF(r.left(), r.bottom() - tH * 0.70),
+			QPointF(r.left(), r.bottom() - tH));
+	} else {
+		path.lineTo(r.left() + bl, r.bottom());
+		if (bl > 0.) {
+			path.arcTo(
+				QRectF(r.left(), r.bottom() - 2 * bl, 2 * bl, 2 * bl),
+				270,
+				-90);
+		}
 	}
 	path.lineTo(r.left(), r.top() + tl);
 	if (tl > 0.) {
@@ -1516,10 +1571,12 @@ void PaintGlassBubbleRim(
 		int radiusLarge,
 		bool outbg,
 		bool selected) {
-	if (rect.width() < 12 || rect.height() < 12) {
+	if (rect.width() < 12 || rect.height() < 12 || InBackdropCapture()) {
 		return;
 	}
 	const auto pal = CurrentAccentPalette();
+	const auto hasLeftTail = (rounding.bottomLeft == Ui::BubbleCornerRounding::Tail);
+	const auto hasRightTail = (rounding.bottomRight == Ui::BubbleCornerRounding::Tail);
 	const auto tl = BubbleCornerRadius(
 		rounding.topLeft,
 		radiusSmall,
@@ -1536,45 +1593,66 @@ void PaintGlassBubbleRim(
 		rounding.bottomLeft,
 		radiusSmall,
 		radiusLarge);
+	const auto tailW = qreal(style::ConvertScale(6));
+	const auto tailH = qreal(style::ConvertScale(10));
 	const auto r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
-	const auto path = BuildBubbleOutlinePath(r, tl, tr, br, bl);
+	const auto path = BuildBubbleOutlinePath(
+		r,
+		tl,
+		tr,
+		br,
+		bl,
+		hasLeftTail,
+		hasRightTail,
+		tailW,
+		tailH);
+	const auto bounds = (hasLeftTail || hasRightTail)
+		? path.boundingRect()
+		: r;
 
 	p.save();
 	auto hq = PainterHighQualityEnabler(p);
 
-	// Hyper-Crystal internal optical caustic sheen + lower jewel refraction inside bubbles.
+	// Hyper-Crystal internal optical caustic sheen + lower jewel refraction across BOTH bubble & tail.
 	p.save();
 	p.setClipPath(path);
 	auto sheen = QLinearGradient(
-		r.topLeft(),
-		QPointF(r.left(), r.top() + std::min(38., r.height() * 0.36)));
+		bounds.topLeft(),
+		QPointF(bounds.left(), bounds.top() + std::min(38., bounds.height() * 0.36)));
 	sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 38 : 22));
 	sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 12 : 6));
 	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-	p.fillRect(r, sheen);
+	p.fillRect(bounds, sheen);
 
 	if (outbg) {
 		auto jewelBounce = QLinearGradient(
-			QPointF(r.left(), r.bottom() - std::min(28., r.height() * 0.32)),
-			r.bottomRight());
+			QPointF(bounds.left(), bounds.bottom() - std::min(28., bounds.height() * 0.34)),
+			bounds.bottomRight());
 		jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
-		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(34)));
-		p.fillRect(r, jewelBounce);
+		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(36)));
+		p.fillRect(bounds, jewelBounce);
+	} else {
+		auto softBounce = QLinearGradient(
+			QPointF(bounds.left(), bounds.bottom() - std::min(22., bounds.height() * 0.28)),
+			bounds.bottomLeft());
+		softBounce.setColorAt(0.0, WithAlpha(pal.bright, 0));
+		softBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(16)));
+		p.fillRect(bounds, softBounce);
 	}
 	p.restore();
 
-	auto penGrad = QLinearGradient(r.topLeft(), r.bottomRight());
+	auto penGrad = QLinearGradient(bounds.topLeft(), bounds.bottomRight());
 	if (selected) {
 		penGrad.setColorAt(0.0, WithAlpha(pal.bright, 206));
 		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
 	} else if (outbg) {
 		penGrad.setColorAt(0.0, QColor(255, 255, 255, 146));
 		penGrad.setColorAt(0.42, WithAlpha(pal.bright, ScaleGlowAlpha(92)));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(64)));
+		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(68)));
 	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, 82));
-		penGrad.setColorAt(0.48, QColor(255, 255, 255, 24));
-		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
+		penGrad.setColorAt(0.0, QColor(255, 255, 255, 84));
+		penGrad.setColorAt(0.48, QColor(255, 255, 255, 26));
+		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(62)));
 	}
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
