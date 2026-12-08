@@ -32,8 +32,9 @@ jobs:
 
       - name: Pull prebuilt tdesktop centos_env image
         run: |
-          docker pull ghcr.io/telegramdesktop/tdesktop/centos_env:latest
-          docker tag ghcr.io/telegramdesktop/tdesktop/centos_env:latest tdesktop:centos_env
+          IMAGE="ghcr.io/telegramdesktop/tdesktop/centos_env@sha256:970a12ac1b8eb0a41a3d5313e627db34eb4e973ce41e04478f47c04d7c1ef80c"
+          docker pull "$IMAGE"
+          docker tag "$IMAGE" tdesktop:centos_env
 
       - name: Restore ccache
         uses: actions/cache/restore@v4
