@@ -105,6 +105,7 @@ struct FakeMessageMeta {
 	bool showSenderNameInPm = false;
 	bool markRead = true;
 	bool edited = false;
+	bool deleted = false;
 	quint64 authorPeerId = 0;
 	QString authorName;
 	QColor fallbackColor = QColor(200, 30, 58);
@@ -124,6 +125,7 @@ struct FakeTemplateMessage {
 	int replyToTemplateIndex = -1;
 	bool markRead = true;
 	bool edited = false;
+	bool deleted = false;
 	bool useCustomBubble = false;
 	QString styleId;
 	bool showSenderNameInPm = false;

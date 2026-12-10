@@ -49,6 +49,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_game.h"
 #include "data/data_group_call.h"
 #include "data/data_histories.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "data/data_media_rotation.h"
 #include "data/data_message_reactions.h"
 #include "data/data_peer_values.h"
@@ -2741,6 +2742,25 @@ void Session::unloadHeavyViewParts(
 	}
 }
 
+void Session::reloadViewsForOverriddenEmoji(
+		not_null<const DocumentData*> document) {
+	if (_heavyViewParts.empty()) {
+		return;
+	}
+	auto toReload = std::vector<not_null<ViewElement*>>();
+	toReload.reserve(_heavyViewParts.size());
+	for (const auto &view : _heavyViewParts) {
+		const auto media = view->data()->media();
+		if (media && media->document() == document) {
+			toReload.push_back(view);
+		}
+	}
+	for (const auto &view : toReload) {
+		view->unloadHeavyPart();
+		requestViewRepaint(view);
+	}
+}
+
 void Session::registerShownSpoiler(not_null<ViewElement*> view) {
 	_shownSpoilers.emplace(view);
 }
@@ -3420,10 +3440,15 @@ void Session::processMessagesDeleted(
 	for (const auto &messageId : data) {
 		const auto i = list ? list->find(messageId.v) : Messages::iterator();
 		if (list && i != list->end()) {
-			const auto history = i->second->history();
-			history->rememberDeletedMessage(messageId.v);
-			toDestroy.push_back(i->second);
-			historiesToCheck.emplace(history);
+			const auto item = i->second;
+			const auto history = item->history();
+			if (Xenongram::MarkItemDeletedByServer(item)) {
+				historiesToCheck.emplace(history);
+			} else {
+				history->rememberDeletedMessage(messageId.v);
+				toDestroy.push_back(item);
+				historiesToCheck.emplace(history);
+			}
 		} else if (affected) {
 			affected->unknownMessageDeleted(messageId.v);
 		}
@@ -3448,8 +3473,12 @@ void Session::processNonChannelMessagesDeleted(const QVector<MTPint> &data) {
 	for (const auto &messageId : data) {
 		if (const auto item = nonChannelMessage(messageId.v)) {
 			const auto history = item->history();
-			toDestroy.push_back(item);
-			historiesToCheck.emplace(history);
+			if (Xenongram::MarkItemDeletedByServer(item)) {
+				historiesToCheck.emplace(history);
+			} else {
+				toDestroy.push_back(item);
+				historiesToCheck.emplace(history);
+			}
 		}
 	}
 	if (!toDestroy.empty()) {

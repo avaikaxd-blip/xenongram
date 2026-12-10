@@ -3432,7 +3432,7 @@ void HistoryItem::setRealId(MsgId newId) {
 }
 
 bool HistoryItem::canPin() const {
-	if (!isRegular() || isService()) {
+	if (!isRegular() || isService() || isXenongramDeleted()) {
 		return false;
 	} else if (const auto m = media(); m && m->call()) {
 		return false;
@@ -3469,6 +3469,9 @@ bool HistoryItem::isTooOldForEdit(TimeId now) const {
 }
 
 bool HistoryItem::allowsEdit(TimeId now) const {
+	if (isXenongramDeleted()) {
+		return false;
+	}
 	const auto richPageSource = Get<HistoryMessageRichPageSource>();
 	const auto richPage = BestRichPage(richPageSource);
 	return !isService()
@@ -3588,6 +3591,9 @@ bool HistoryItem::canDelete() const {
 }
 
 bool HistoryItem::canDeleteForEveryone(TimeId now) const {
+	if (isXenongramDeleted()) {
+		return false;
+	}
 	const auto peer = _history->peer;
 	const auto &config = _history->session().serverConfig();
 	const auto messageToMyself = peer->isSelf();
@@ -4675,6 +4681,9 @@ bool HistoryItem::unread(not_null<Data::Thread*> thread) const {
 	}
 
 	if (isRegular()) {
+		if (isXenongramDeleted()) {
+			return false;
+		}
 		if (!thread->isServerSideUnread(this)) {
 			return false;
 		}

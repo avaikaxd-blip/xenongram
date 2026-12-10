@@ -402,6 +402,12 @@ public:
 	[[nodiscard]] bool needCheck() const;
 
 	[[nodiscard]] bool isService() const;
+	[[nodiscard]] bool isXenongramDeleted() const noexcept {
+		return _isXenongramDeleted;
+	}
+	void setXenongramDeleted(bool deleted) noexcept {
+		_isXenongramDeleted = deleted;
+	}
 	void applyEdition(HistoryMessageEdition &&edition);
 	void applyXenongramFakeExtras(
 		TimeId editDate,
@@ -840,6 +846,7 @@ private:
 	BusinessShortcutId _shortcutId = 0;
 	// Service-styled regular messages still accept ordinary content updates.
 	bool _isServiceMessage = false;
+	bool _isXenongramDeleted = false;
 
 	MessageGroupId _groupId = MessageGroupId();
 	EffectId _effectId = 0;

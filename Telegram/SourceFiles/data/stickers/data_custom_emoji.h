@@ -79,6 +79,7 @@ public:
 		int sizeOverride = 0);
 
 	[[nodiscard]] QString lookupSetName(uint64 setId);
+	void reloadOverriddenEmoji(DocumentId documentId);
 
 	[[nodiscard]] Main::Session &session() const;
 	[[nodiscard]] Session &owner() const;

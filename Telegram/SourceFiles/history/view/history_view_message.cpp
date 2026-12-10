@@ -68,6 +68,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/unread_badge.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_quote_renderer.h"
@@ -1871,6 +1872,89 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	}
 
 	const auto item = data();
+	const auto gestureShift = context.gestureHorizontal.visualTranslationFor(
+		item->id.bare);
+	const auto selectionModeResult = delegate()->elementInSelectionMode(this);
+	const auto selectionTranslation = (selectionModeResult.progress > 0)
+		? (selectionModeResult.progress
+			* AdditionalSpaceForSelectionCheckbox(this, g))
+		: 0;
+
+	if (item->hasUnrequestedFactcheck()
+		&& (Message::context() != Context::MediaEditor)) {
+		item->history()->session().factchecks().requestFor(item);
+	}
+
+	if (const auto bar = Get<UnreadBar>()) {
+		if (gestureShift + selectionTranslation) {
+			p.translate(gestureShift + selectionTranslation, 0);
+		}
+		auto unreadbarh = bar->height();
+		auto aboveh = 0;
+		if (const auto date = Get<DateBadge>()) {
+			aboveh += date->height();
+		}
+		if (const auto bar = Get<ForumThreadBar>()) {
+			aboveh += bar->height();
+		}
+		if (context.clip.intersects(QRect(0, aboveh, width(), unreadbarh))) {
+			p.translate(0, aboveh);
+			bar->paint(p, context, 0, width(), delegate()->elementChatMode());
+			p.translate(0, -aboveh);
+		}
+		if (gestureShift + selectionTranslation) {
+			p.translate(-(gestureShift + selectionTranslation), 0);
+		}
+	}
+
+	if (const auto service = Get<ServicePreMessage>()) {
+		if (gestureShift + selectionTranslation) {
+			p.translate(gestureShift + selectionTranslation, 0);
+		}
+		service->paint(p, context, g, delegate()->elementChatMode());
+		if (gestureShift + selectionTranslation) {
+			p.translate(-(gestureShift + selectionTranslation), 0);
+		}
+	}
+
+	if (isHidden()) {
+		return;
+	}
+
+	const auto deletedOpacity = Xenongram::DeletedRenderOpacityForItem(item);
+	if (deletedOpacity >= 0.999) {
+		drawContent(p, context, g);
+		return;
+	}
+
+	const auto extraLeft = std::max(
+		16,
+		int(std::ceil(std::max(0., -gestureShift))) + 24);
+	const auto extraRight = std::max(
+		28,
+		int(std::ceil(selectionTranslation + std::max(0., gestureShift))) + 28);
+	const auto bounds = QRect(
+		-extraLeft,
+		-4,
+		width() + extraLeft + extraRight,
+		height() + 8)
+		.intersected(context.clip.adjusted(-extraLeft, -8, extraRight, 8));
+	if (bounds.isEmpty()) {
+		return;
+	}
+	Xenongram::PaintDeletedComposite(
+		p,
+		bounds,
+		deletedOpacity,
+		[&](Painter &gp, const QRect &clipRect) {
+			auto subCtx = context;
+			subCtx.clip = clipRect;
+			drawContent(gp, subCtx, g);
+		});
+}
+
+void Message::drawContent(Painter &p, const PaintContext &context, QRect g) const {
+	const auto item = data();
 	const auto media = this->media();
 
 	const auto gestureShift = context.gestureHorizontal.visualTranslationFor(
@@ -1887,37 +1971,8 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 		p.translate(selectionTranslation, 0);
 	}
 
-	if (item->hasUnrequestedFactcheck()
-		&& (Message::context() != Context::MediaEditor)) {
-		item->history()->session().factchecks().requestFor(item);
-	}
-
 	const auto stm = context.messageStyle();
 	const auto bubble = drawBubble();
-
-	if (const auto bar = Get<UnreadBar>()) {
-		auto unreadbarh = bar->height();
-		auto aboveh = 0;
-		if (const auto date = Get<DateBadge>()) {
-			aboveh += date->height();
-		}
-		if (const auto bar = Get<ForumThreadBar>()) {
-			aboveh += bar->height();
-		}
-		if (context.clip.intersects(QRect(0, aboveh, width(), unreadbarh))) {
-			p.translate(0, aboveh);
-			bar->paint(p, context, 0, width(), delegate()->elementChatMode());
-			p.translate(0, -aboveh);
-		}
-	}
-
-	if (const auto service = Get<ServicePreMessage>()) {
-		service->paint(p, context, g, delegate()->elementChatMode());
-	}
-
-	if (isHidden()) {
-		return;
-	}
 
 	const auto entry = logEntryOriginal();
 	const auto check = factcheckBlock();
@@ -2045,6 +2100,9 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 			fromNameUpdated(g.width());
 		}
 		const auto xenFake = Xenongram::FindFakeEntry(item);
+		if (xenFake && xenFake->animated) {
+			Xenongram::NoteFakeItemPainted(item);
+		}
 		const auto useCustomFakeBubble = (xenFake != nullptr)
 			&& xenFake->meta.useCustomBubble;
 		auto customFakeContext = context;

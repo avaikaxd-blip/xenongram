@@ -83,6 +83,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_deleted_store.h"
+#include "xenongram/xenongram_emoji_studio.h"
 #include "xenongram/xenongram_profile_box.h"
 #include "xenongram/xenongram_theme.h"
 
@@ -811,6 +813,42 @@ void Main::setupContent() {
 					}
 				},
 				.keywords = { u"local"_q, u"xenon"_q, u"nft"_q, u"profile"_q },
+			});
+			b.addButton({
+				.id = u"main/xenon-emoji-creator"_q,
+				.title = rpl::single(QStringLiteral("Создавание эмодзи")),
+				.icon = { &st::menuIconEmoji },
+				.onClick = [weak = base::make_weak(controller)] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowEmojiCreatorBox(strong);
+					}
+				},
+				.keywords = {
+					u"emoji"_q,
+					u"lottie"_q,
+					u"creator"_q,
+					u"tgs"_q,
+					u"эмодзи"_q,
+					u"создавание"_q,
+				},
+			});
+			b.addButton({
+				.id = u"main/xenon-anti-delete"_q,
+				.title = rpl::single(QStringLiteral("Удалённые сообщения")),
+				.icon = { &st::menuIconDelete },
+				.onClick = [weak = base::make_weak(controller)] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowAntiDeleteSettingsBox(strong);
+					}
+				},
+				.keywords = {
+					u"antidelete"_q,
+					u"deleted"_q,
+					u"trash"_q,
+					u"корзина"_q,
+					u"удалённые"_q,
+					u"прозрачность"_q,
+				},
 			});
 		});
 

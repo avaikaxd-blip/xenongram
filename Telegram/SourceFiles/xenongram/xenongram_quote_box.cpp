@@ -34,6 +34,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_batch_panel.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_paint_box.h"
@@ -64,9 +65,9 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
-#include <QtWidgets/QColorDialog>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QFileDialog>
+#include "xenongram/xenongram_color_picker.h"
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -439,6 +440,13 @@ public:
 		}
 	}
 
+	void setDeletedPreview(bool deleted, qreal opacity, const QString &timeText = QStringLiteral("12:00")) {
+		_deletedPreview = deleted;
+		_deletedOpacity = std::clamp(opacity, 0.10, 1.0);
+		_previewTimeText = timeText.isEmpty() ? QStringLiteral("12:00") : timeText;
+		update();
+	}
+
 protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
@@ -476,7 +484,37 @@ protected:
 					avail.y() + (avail.height() - targetSize.height()) / 2,
 					targetSize.width(),
 					targetSize.height());
+				p.save();
+				if (_deletedPreview) {
+					p.setOpacity(_deletedOpacity);
+				}
 				p.drawImage(drawRect, _frame);
+				if (_deletedPreview) {
+					// Draw bottom-right trash icon + clock badge inside the faded bubble preview.
+					const int pillW = 68;
+					const int pillH = 18;
+					const QRect pillRect(
+						drawRect.right() - pillW - 8,
+						drawRect.bottom() - pillH - 6,
+						pillW,
+						pillH);
+					p.setPen(Qt::NoPen);
+					p.setBrush(QColor(12, 12, 18, 175));
+					p.drawRoundedRect(pillRect, 7.0, 7.0);
+					Xenongram::PaintDeletedTrashIcon(
+						p,
+						QRectF(pillRect.left() + 5, pillRect.top() + 3.5, 11.0, 11.0),
+						QColor(242, 108, 124));
+					QFont tf = font();
+					tf.setPixelSize(11);
+					p.setFont(tf);
+					p.setPen(QColor(232, 234, 242));
+					p.drawText(
+						pillRect.adjusted(18, 0, -5, 0),
+						Qt::AlignRight | Qt::AlignVCenter,
+						_previewTimeText);
+				}
+				p.restore();
 			}
 		} else if (!_placeholder.isEmpty()) {
 			p.setPen(kXenonSubText);
@@ -495,6 +533,9 @@ protected:
 private:
 	QImage _frame;
 	QString _placeholder = QStringLiteral("Генерация превью…");
+	bool _deletedPreview = false;
+	qreal _deletedOpacity = 0.25;
+	QString _previewTimeText = QStringLiteral("12:00");
 };
 
 class AvatarCircleWidget final : public QWidget {
@@ -1098,6 +1139,7 @@ private:
 	bool _localOutgoing = false;
 	bool _localMarkRead = true;
 	bool _localEdited = false;
+	bool _localDeleted = false;
 	bool _localShowSenderNameInPm = false;
 	bool _localCustomTime = false;
 	int _localHour = 12;
@@ -1161,6 +1203,7 @@ private:
 	QPushButton *_dirOutgoingBtn = nullptr;
 	QCheckBox *_localReadCheck = nullptr;
 	QCheckBox *_localEditedCheck = nullptr;
+	QCheckBox *_localDeletedCheck = nullptr;
 	QCheckBox *_localShowNameInPmCheck = nullptr;
 	QCheckBox *_localCustomTimeCheck = nullptr;
 	QSpinBox *_localHourSpin = nullptr;
@@ -1303,6 +1346,7 @@ void QuoteBox::initializeFakeSeed() {
 				_localShowSenderNameInPm = m.showSenderNameInPm;
 				_localMarkRead = m.markRead;
 				_localEdited = m.edited;
+				_localDeleted = m.deleted;
 				_fakePeerId = PeerId(m.authorPeerId);
 				_seedAuthorName = m.authorName;
 				_fakeFallbackColor = m.fallbackColor.isValid()
@@ -1857,6 +1901,15 @@ void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	});
 	flagsRow->addWidget(_localEditedCheck);
 
+	_localDeletedCheck = new QCheckBox(QStringLiteral("Удалённое (корзина + 75%)"), card);
+	_localDeletedCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localDeletedCheck->setChecked(_localDeleted);
+	QObject::connect(_localDeletedCheck, &QCheckBox::toggled, this, [=](bool checked) {
+		_localDeleted = checked;
+		rebuildPreviewNow();
+	});
+	flagsRow->addWidget(_localDeletedCheck);
+
 	_localShowNameInPmCheck = new QCheckBox(QStringLiteral("Имя в ЛС"), card);
 	_localShowNameInPmCheck->setObjectName(QStringLiteral("XenonCheck"));
 	_localShowNameInPmCheck->setChecked(_localShowSenderNameInPm);
@@ -1907,7 +1960,30 @@ void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
 		if (_localMinuteSpin) {
 			_localMinuteSpin->setEnabled(checked);
 		}
+		if (_studioMode == StudioMode::LocalFake) {
+			rebuildPreviewNow();
+		}
 	});
+	QObject::connect(
+		_localHourSpin,
+		QOverload<int>::of(&QSpinBox::valueChanged),
+		this,
+		[=](int val) {
+			_localHour = val;
+			if (_studioMode == StudioMode::LocalFake) {
+				rebuildPreviewNow();
+			}
+		});
+	QObject::connect(
+		_localMinuteSpin,
+		QOverload<int>::of(&QSpinBox::valueChanged),
+		this,
+		[=](int val) {
+			_localMinute = val;
+			if (_studioMode == StudioMode::LocalFake) {
+				rebuildPreviewNow();
+			}
+		});
 	layout->addLayout(timeRow);
 
 	parentLayout->addWidget(card);
@@ -1931,7 +2007,7 @@ void QuoteBox::buildStyleSection(not_null<QVBoxLayout*> parentLayout) {
 	_stylesGrid->setVerticalSpacing(6);
 	layout->addWidget(_stylesGridWidget);
 
-	auto *editBgBtn = new QPushButton(QStringLiteral("🎨 Редактировать фон (Paint)"), card);
+	auto *editBgBtn = new QPushButton(QStringLiteral("Редактировать фон (Paint)"), card);
 	editBgBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 	editBgBtn->setCursor(Qt::PointingHandCursor);
 	QObject::connect(editBgBtn, &QPushButton::clicked, this, [=] {
@@ -2032,7 +2108,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		_solidHexEdit));
 
 	QObject::connect(_solidSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
-		const QColor picked = QColorDialog::getColor(
+		const QColor picked = Xenongram::PickObsidianColor(
 			_nameEffect.solidColor,
 			window(),
 			QStringLiteral("Цвет ника"));
@@ -2085,7 +2161,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		schedulePreviewRebuild();
 	});
 	QObject::connect(_glowSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
-		const QColor picked = QColorDialog::getColor(
+		const QColor picked = Xenongram::PickObsidianColor(
 			_nameEffect.glowColor,
 			window(),
 			QStringLiteral("Цвет свечения"));
@@ -2160,7 +2236,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		if (int(_nameEffect.multiColors.size()) >= kMaxMultiColors) {
 			return;
 		}
-		const QColor picked = QColorDialog::getColor(
+		const QColor picked = Xenongram::PickObsidianColor(
 			kXenonCrimsonHover,
 			window(),
 			QStringLiteral("Добавить цвет"));
@@ -2604,7 +2680,7 @@ void QuoteBox::rebuildMultiColorChips() {
 			if (i >= int(_nameEffect.multiColors.size())) {
 				return;
 			}
-			const QColor picked = QColorDialog::getColor(
+			const QColor picked = Xenongram::PickObsidianColor(
 				_nameEffect.multiColors[i],
 				window(),
 				QStringLiteral("Цвет текста"));
@@ -2970,6 +3046,19 @@ void QuoteBox::rebuildPreviewNow() {
 	_frameIndex = 0;
 
 	if (_previewCanvas) {
+		if (_studioMode == StudioMode::LocalFake) {
+			const QString tStr = (_localCustomTimeCheck && _localCustomTimeCheck->isChecked())
+				? QStringLiteral("%1:%2")
+					.arg(_localHourSpin ? _localHourSpin->value() : _localHour, 2, 10, QLatin1Char('0'))
+					.arg(_localMinuteSpin ? _localMinuteSpin->value() : _localMinute, 2, 10, QLatin1Char('0'))
+				: QTime::currentTime().toString(QStringLiteral("hh:mm"));
+			_previewCanvas->setDeletedPreview(
+				_localDeleted,
+				Xenongram::DeletedOpacityForPercent(Xenongram::DeletedTransparencyPercent()),
+				tStr);
+		} else {
+			_previewCanvas->setDeletedPreview(false, 1.0);
+		}
 		if (!_previewQuote.previewFrames.empty()) {
 			_previewCanvas->setFrame(_previewQuote.previewFrames.front());
 		} else {
@@ -3316,6 +3405,7 @@ void QuoteBox::submitLocalFakeSingle() {
 	meta.showSenderNameInPm = _localShowNameInPmCheck && _localShowNameInPmCheck->isChecked();
 	meta.markRead = !_localReadCheck || _localReadCheck->isChecked();
 	meta.edited = _localEditedCheck && _localEditedCheck->isChecked();
+	meta.deleted = _localDeletedCheck && _localDeletedCheck->isChecked();
 	meta.authorPeerId = _fakePeerId.value;
 	meta.authorName = _fakeAuthorEdit ? _fakeAuthorEdit->text().trimmed() : QString();
 	if (meta.authorName.isEmpty()) {
@@ -3529,6 +3619,18 @@ void FillChatContextMenuActions(
 				if (const auto strongSession = weakSession.get()) {
 					if (const auto item = strongSession->data().message(fakeId)) {
 						RemoveLocalFakeMessage(item);
+					}
+				}
+			},
+			&st::menuIconDelete);
+	} else if (targetItem && targetItem->isXenongramDeleted()) {
+		const FullMsgId delId = targetItem->fullId();
+		menu->addAction(
+			QStringLiteral("Удалить навсегда (из корзины)"),
+			[weakSession, delId]() {
+				if (const auto strongSession = weakSession.get()) {
+					if (const auto item = strongSession->data().message(delId)) {
+						PermanentlyEraseDeletedItem(item);
 					}
 				}
 			},

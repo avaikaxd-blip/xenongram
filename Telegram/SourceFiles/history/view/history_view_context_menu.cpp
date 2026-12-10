@@ -1124,7 +1124,7 @@ bool AddDeleteMessageAction(
 	const auto item = request.item;
 	if (!request.selectedItems.empty()) {
 		return false;
-	} else if (!item || !item->canDelete()) {
+	} else if (!item || item->isXenongramDeleted() || !item->canDelete()) {
 		return false;
 	}
 	const auto owner = &item->history()->owner();

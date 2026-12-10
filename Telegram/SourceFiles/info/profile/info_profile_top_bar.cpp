@@ -3218,11 +3218,14 @@ void TopBar::paintEvent(QPaintEvent *e) {
 				-1.2,
 				1.2,
 				1.2);
+			const auto pal = Xenongram::Theme::CurrentAccentPalette();
 			auto halo = QLinearGradient(
 				haloRect.topLeft(),
 				haloRect.bottomLeft());
 			halo.setColorAt(0.0, QColor(255, 255, 255, 84));
-			halo.setColorAt(0.55, QColor(240, 75, 102, 104));
+			auto accentMid = pal.bright;
+			accentMid.setAlpha(104);
+			halo.setColorAt(0.55, accentMid);
 			halo.setColorAt(1.0, QColor(255, 255, 255, 32));
 			p.setBrush(Qt::NoBrush);
 			p.setPen(QPen(QBrush(halo), 1.6));

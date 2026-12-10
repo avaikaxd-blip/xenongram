@@ -3,6 +3,97 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::simd_blur;
 
+static CACHED_MEM_TOTAL_KB: AtomicU64 = AtomicU64::new(0);
+
+fn read_total_ram_kb() -> u64 {
+    let cached = CACHED_MEM_TOTAL_KB.load(Ordering::Relaxed);
+    if cached != 0 {
+        return cached;
+    }
+    let detected = fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find_map(|line| line.strip_prefix("MemTotal:"))
+                .and_then(|rest| rest.split_whitespace().next())
+                .and_then(|n| n.parse::<u64>().ok())
+        })
+        .unwrap_or(3_200 * 1024);
+    let _ = CACHED_MEM_TOTAL_KB.compare_exchange(
+        0,
+        detected.max(512 * 1024),
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+    );
+    CACHED_MEM_TOTAL_KB.load(Ordering::Relaxed)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TierThresholds {
+    trim_anon_kb: u64,
+    trim_rss_kb: u64,
+    unload_anon_kb: u64,
+    unload_rss_kb: u64,
+    heavy_anon_kb: u64,
+    heavy_rss_kb: u64,
+    deep_anon_kb: u64,
+    deep_rss_kb: u64,
+}
+
+fn compute_tier_thresholds(total_ram_kb: u64, window_minimized: bool) -> TierThresholds {
+    // Scale gently between constrained (<= 4 GiB) and roomy (>= 8 GiB) machines
+    // while keeping active thresholds well above normal idle Qt + Telegram RSS (~220-340 MB),
+    // preventing continuous cache thrashing and chat unloads during normal usage.
+    let low_ram = total_ram_kb <= 4_500 * 1024;
+    if window_minimized {
+        if low_ram {
+            TierThresholds {
+                trim_anon_kb: 160 * 1024,
+                trim_rss_kb: 280 * 1024,
+                unload_anon_kb: 220 * 1024,
+                unload_rss_kb: 360 * 1024,
+                heavy_anon_kb: 250 * 1024,
+                heavy_rss_kb: 400 * 1024,
+                deep_anon_kb: 300 * 1024,
+                deep_rss_kb: 460 * 1024,
+            }
+        } else {
+            TierThresholds {
+                trim_anon_kb: 240 * 1024,
+                trim_rss_kb: 420 * 1024,
+                unload_anon_kb: 340 * 1024,
+                unload_rss_kb: 560 * 1024,
+                heavy_anon_kb: 380 * 1024,
+                heavy_rss_kb: 620 * 1024,
+                deep_anon_kb: 440 * 1024,
+                deep_rss_kb: 700 * 1024,
+            }
+        }
+    } else if low_ram {
+        TierThresholds {
+            trim_anon_kb: 360 * 1024,
+            trim_rss_kb: 540 * 1024,
+            unload_anon_kb: 480 * 1024,
+            unload_rss_kb: 700 * 1024,
+            heavy_anon_kb: 540 * 1024,
+            heavy_rss_kb: 780 * 1024,
+            deep_anon_kb: 620 * 1024,
+            deep_rss_kb: 880 * 1024,
+        }
+    } else {
+        TierThresholds {
+            trim_anon_kb: 600 * 1024,
+            trim_rss_kb: 900 * 1024,
+            unload_anon_kb: 820 * 1024,
+            unload_rss_kb: 1_200 * 1024,
+            heavy_anon_kb: 960 * 1024,
+            heavy_rss_kb: 1_400 * 1024,
+            deep_anon_kb: 1_150 * 1024,
+            deep_rss_kb: 1_650 * 1024,
+        }
+    }
+}
+
 #[no_mangle]
 pub extern "C" fn xg_process_rss_kb() -> u64 {
     let Ok(statm) = fs::read_to_string("/proc/self/statm") else {
@@ -53,6 +144,74 @@ fn cooldown_elapsed(now_ms: u64, last_ms: u64, cooldown_ms: u64) -> bool {
     last_ms == u64::MAX || now_ms.saturating_sub(last_ms) >= cooldown_ms
 }
 
+fn evaluate_governor_actions(
+    now_ms: u64,
+    anon_kb: u64,
+    rss_kb: u64,
+    total_ram_kb: u64,
+    window_minimized: bool,
+    force_check: bool,
+) -> u32 {
+    let t = compute_tier_thresholds(total_ram_kb, window_minimized);
+
+    let trim_hit = anon_kb >= t.trim_anon_kb || rss_kb >= t.trim_rss_kb;
+    let unload_hit = anon_kb >= t.unload_anon_kb || rss_kb >= t.unload_rss_kb;
+    let heavy_hit = anon_kb >= t.heavy_anon_kb || rss_kb >= t.heavy_rss_kb;
+    let deep_hit = anon_kb >= t.deep_anon_kb || rss_kb >= t.deep_rss_kb;
+
+    let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
+    let last_unload = LAST_UNLOAD_MS.load(Ordering::Relaxed);
+    let last_deep = LAST_DEEP_MS.load(Ordering::Relaxed);
+    let last_heavy = LAST_HEAVY_MS.load(Ordering::Relaxed);
+
+    let mut actions = 0u32;
+    if force_check
+        || (trim_hit
+            && cooldown_elapsed(
+                now_ms,
+                last_trim,
+                if window_minimized { 8_000 } else { 20_000 },
+            ))
+    {
+        LAST_TRIM_MS.store(now_ms, Ordering::Relaxed);
+        actions |= 1;
+    }
+    if (force_check && window_minimized)
+        || (unload_hit
+            && cooldown_elapsed(
+                now_ms,
+                last_unload,
+                if window_minimized { 15_000 } else { 35_000 },
+            ))
+    {
+        LAST_UNLOAD_MS.store(now_ms, Ordering::Relaxed);
+        actions |= 2;
+    }
+    if (force_check && window_minimized)
+        || (deep_hit
+            && cooldown_elapsed(
+                now_ms,
+                last_deep,
+                if window_minimized { 25_000 } else { 45_000 },
+            ))
+    {
+        LAST_DEEP_MS.store(now_ms, Ordering::Relaxed);
+        actions |= 4;
+    }
+    if (force_check && window_minimized)
+        || (heavy_hit
+            && cooldown_elapsed(
+                now_ms,
+                last_heavy,
+                if window_minimized { 15_000 } else { 30_000 },
+            ))
+    {
+        LAST_HEAVY_MS.store(now_ms, Ordering::Relaxed);
+        actions |= 8;
+    }
+    actions
+}
+
 /// Multi-tier Linux RAM governor.
 /// Bitmask return:
 ///   bit 0 (1): trim pixmap cache, release Rust thread scratch, `malloc_trim(0)`
@@ -67,78 +226,55 @@ pub extern "C" fn xg_ram_governor_tick(
 ) -> u32 {
     let anon_kb = xg_process_anon_kb();
     let rss_kb = xg_process_rss_kb();
+    let total_ram_kb = read_total_ram_kb();
+    evaluate_governor_actions(
+        now_ms,
+        anon_kb,
+        rss_kb,
+        total_ram_kb,
+        window_minimized,
+        force_check,
+    )
+}
 
-    // Dual metric: trigger if private heap (`anon_kb`) OR total RSS crosses tight low-RAM budgets.
-    let trim_hit = if window_minimized {
-        anon_kb >= 48 * 1024 || rss_kb >= 120 * 1024
-    } else {
-        anon_kb >= 85 * 1024 || rss_kb >= 180 * 1024
-    };
-    let unload_hit = if window_minimized {
-        anon_kb >= 64 * 1024 || rss_kb >= 145 * 1024
-    } else {
-        anon_kb >= 115 * 1024 || rss_kb >= 220 * 1024
-    };
-    let deep_hit = if window_minimized {
-        anon_kb >= 80 * 1024 || rss_kb >= 170 * 1024
-    } else {
-        anon_kb >= 145 * 1024 || rss_kb >= 260 * 1024
-    };
-    let heavy_hit = if window_minimized {
-        anon_kb >= 56 * 1024 || rss_kb >= 135 * 1024
-    } else {
-        anon_kb >= 130 * 1024 || rss_kb >= 240 * 1024
-    };
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let last_trim = LAST_TRIM_MS.load(Ordering::Relaxed);
-    let last_unload = LAST_UNLOAD_MS.load(Ordering::Relaxed);
-    let last_deep = LAST_DEEP_MS.load(Ordering::Relaxed);
-    let last_heavy = LAST_HEAVY_MS.load(Ordering::Relaxed);
+    fn reset_timers() {
+        LAST_TRIM_MS.store(u64::MAX, Ordering::Relaxed);
+        LAST_UNLOAD_MS.store(u64::MAX, Ordering::Relaxed);
+        LAST_DEEP_MS.store(u64::MAX, Ordering::Relaxed);
+        LAST_HEAVY_MS.store(u64::MAX, Ordering::Relaxed);
+    }
 
-    let mut actions = 0u32;
-    if force_check
-        || (trim_hit
-            && cooldown_elapsed(
-                now_ms,
-                last_trim,
-                if window_minimized { 4_500 } else { 6_500 },
-            ))
-    {
-        LAST_TRIM_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 1;
+    #[test]
+    fn normal_active_usage_does_not_thrash_caches() {
+        reset_timers();
+        // Typical Qt + Xenongram idle desktop usage (~180 MB anon / 310 MB RSS) on 3.2 GiB RAM.
+        let actions = evaluate_governor_actions(10_000, 180 * 1024, 310 * 1024, 3_200 * 1024, false, false);
+        assert_eq!(actions, 0);
     }
-    if (force_check && window_minimized)
-        || (unload_hit
-            && cooldown_elapsed(
-                now_ms,
-                last_unload,
-                if window_minimized { 9_000 } else { 14_000 },
-            ))
-    {
-        LAST_UNLOAD_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 2;
+
+    #[test]
+    fn pressure_triggers_and_respects_cooldowns() {
+        reset_timers();
+        let a1 = evaluate_governor_actions(10_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        assert_eq!(a1, 1 | 2 | 4 | 8);
+
+        // Immediately afterwards, cooldown blocks repeated thrashing.
+        let a2 = evaluate_governor_actions(15_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        assert_eq!(a2, 0);
+
+        // After 25s (>20s trim cooldown, <35s unload), only trim triggers.
+        let a3 = evaluate_governor_actions(35_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        assert_eq!(a3, 1);
     }
-    if (force_check && window_minimized)
-        || (deep_hit
-            && cooldown_elapsed(
-                now_ms,
-                last_deep,
-                if window_minimized { 15_000 } else { 22_000 },
-            ))
-    {
-        LAST_DEEP_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 4;
+
+    #[test]
+    fn minimized_uses_tighter_thresholds() {
+        reset_timers();
+        let actions = evaluate_governor_actions(10_000, 320 * 1024, 480 * 1024, 3_200 * 1024, true, false);
+        assert_eq!(actions, 1 | 2 | 4 | 8);
     }
-    if (force_check && window_minimized)
-        || (heavy_hit
-            && cooldown_elapsed(
-                now_ms,
-                last_heavy,
-                if window_minimized { 12_000 } else { 20_000 },
-            ))
-    {
-        LAST_HEAVY_MS.store(now_ms, Ordering::Relaxed);
-        actions |= 8;
-    }
-    actions
 }

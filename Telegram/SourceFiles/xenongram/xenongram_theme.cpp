@@ -23,6 +23,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QMetaObject>
 #include <QtCore/QObject>
 #include <QtCore/QPointer>
+#include <QtCore/QTimer>
+#include <QtGui/QHideEvent>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainterPath>
@@ -31,8 +33,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QWidget>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <deque>
+#include <limits>
 #include <unordered_map>
 
 namespace Xenongram::Theme {
@@ -41,7 +45,39 @@ namespace {
 constexpr auto kBlurSampleSize = 192;
 constexpr auto kBlurRadius = 26;
 constexpr auto kLiveCaptureScale = 0.20;
-constexpr auto kMaxBackdropCacheEntries = 10;
+constexpr auto kMaxBubbleRimCache = 36;
+
+std::atomic<uint64_t> gThemeEpoch{1};
+
+struct BubbleRimCacheKey {
+	QSize size;
+	int dprScaled = 100;
+	int tl = 0;
+	int tr = 0;
+	int br = 0;
+	int bl = 0;
+	bool leftTail = false;
+	bool rightTail = false;
+	bool outbg = false;
+	bool selected = false;
+	QRgb accentRgb = 0;
+	uint64_t epoch = 0;
+
+	bool operator==(const BubbleRimCacheKey &other) const = default;
+};
+
+struct BubbleRimCacheEntry {
+	BubbleRimCacheKey key;
+	QPoint localOrigin;
+	QImage image;
+};
+
+[[nodiscard]] std::deque<BubbleRimCacheEntry> &BubbleRimCacheStorage() {
+	static std::deque<BubbleRimCacheEntry> cache;
+	return cache;
+}
+constexpr auto kMaxBackdropCacheEntries = 24;
+constexpr auto kMaxBackdropSlotsPerWidget = 4;
 constexpr auto kMaxAvatarHeroCacheEntries = 3;
 
 constexpr auto kDefaultTransparencyPct = 66;
@@ -234,6 +270,7 @@ struct BackdropCacheEntry {
 	QPointer<QObject> guard;
 	QImage blurred;
 	double luma = 0.08;
+	QRect glassLocalRect;
 	QRect srcRect;
 	QSize targetSize;
 	uint64 dirtySeq = 0;
@@ -249,6 +286,7 @@ struct BackdropCacheEntry {
 struct BackdropDirtyState {
 	uint64 seq = 1;
 	QPointer<QWidget> overlay;
+	QPointer<QTimer> trailingTimer;
 	crl::time lastTriggerMs = 0;
 	bool awaitingEchoPaint = false;
 };
@@ -260,8 +298,20 @@ public:
 		QWidget *glassOverlay)
 	: QObject(sourceInner) {
 		_state.overlay = glassOverlay;
+		_state.trailingTimer = new QTimer(this);
+		_state.trailingTimer->setSingleShot(true);
+		QObject::connect(_state.trailingTimer, &QTimer::timeout, this, [this] {
+			if (_state.overlay && _state.overlay->isVisible()) {
+				_state.lastTriggerMs = crl::now();
+				_state.awaitingEchoPaint = true;
+				_state.overlay->update();
+			}
+		});
 		if (glassOverlay) {
 			QObject::connect(glassOverlay, &QObject::destroyed, this, [this] {
+				if (_state.trailingTimer) {
+					_state.trailingTimer->stop();
+				}
 				deleteLater();
 			});
 		}
@@ -276,6 +326,16 @@ public:
 	}
 
 protected:
+	void scheduleTrailingCapture(crl::time waitMs) {
+		if (!_state.trailingTimer) {
+			return;
+		}
+		const int ms = std::clamp(int(waitMs), 18, 220);
+		if (!_state.trailingTimer->isActive() || _state.trailingTimer->remainingTime() > ms) {
+			_state.trailingTimer->start(ms);
+		}
+	}
+
 	bool eventFilter(QObject *watched, QEvent *event) override {
 		if (!InBackdropCapture()) {
 			const auto type = event->type();
@@ -286,10 +346,17 @@ protected:
 				_state.awaitingEchoPaint = false;
 				if (_state.overlay && _state.overlay->isVisible()) {
 					const auto interval = crl::time(xg_anim_backdrop_interval_ms(true));
-					if (now - _state.lastTriggerMs >= interval) {
+					const auto elapsed = now - _state.lastTriggerMs;
+					if (elapsed >= interval) {
+						if (_state.trailingTimer) {
+							_state.trailingTimer->stop();
+						}
 						_state.lastTriggerMs = now;
 						_state.awaitingEchoPaint = true;
 						_state.overlay->update();
+					} else {
+						// Guarantee one trailing capture right after scrolling/moving stops (> 130ms window).
+						scheduleTrailingCapture(std::max<crl::time>(145, interval - elapsed + 16));
 					}
 				}
 			} else if (type == QEvent::Paint) {
@@ -318,10 +385,16 @@ protected:
 						_state.awaitingEchoPaint = false;
 						++_state.seq;
 						const auto interval = crl::time(xg_anim_backdrop_interval_ms(false));
-						if ((now - _state.lastTriggerMs) >= interval) {
+						const auto elapsed = now - _state.lastTriggerMs;
+						if (elapsed >= interval) {
+							if (_state.trailingTimer) {
+								_state.trailingTimer->stop();
+							}
 							_state.lastTriggerMs = now;
 							_state.awaitingEchoPaint = true;
 							_state.overlay->update();
+						} else {
+							scheduleTrailingCapture(interval - elapsed + 18);
 						}
 					}
 				}
@@ -334,8 +407,8 @@ private:
 	BackdropDirtyState _state;
 };
 
-std::unordered_map<const QWidget*, BackdropCacheEntry> &BackdropCache() {
-	static std::unordered_map<const QWidget*, BackdropCacheEntry> cache;
+std::unordered_map<const QWidget*, std::vector<BackdropCacheEntry>> &BackdropCache() {
+	static std::unordered_map<const QWidget*, std::vector<BackdropCacheEntry>> cache;
 	return cache;
 }
 
@@ -366,33 +439,93 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	}
 
 	auto &cache = BackdropCache();
-	if (cache.size() >= kMaxBackdropCacheEntries) {
-		for (auto it = cache.begin(); it != cache.end();) {
-			if (!it->second.guard) {
-				it = cache.erase(it);
-			} else {
-				++it;
-			}
+	auto totalCachedSlots = size_t(0);
+	for (auto it = cache.begin(); it != cache.end();) {
+		auto &slots = it->second;
+		slots.erase(
+			std::remove_if(slots.begin(), slots.end(), [](const BackdropCacheEntry &e) {
+				return !e.guard;
+			}),
+			slots.end());
+		if (slots.empty()) {
+			it = cache.erase(it);
+		} else {
+			totalCachedSlots += slots.size();
+			++it;
 		}
-		while (cache.size() >= kMaxBackdropCacheEntries) {
-			auto victim = cache.begin();
-			for (auto it = std::next(cache.begin()); it != cache.end(); ++it) {
-				if (it->second.lastUsedTick < victim->second.lastUsedTick) {
-					victim = it;
+	}
+	while (totalCachedSlots >= kMaxBackdropCacheEntries && !cache.empty()) {
+		auto victimMapIt = cache.begin();
+		size_t victimIdx = 0;
+		uint64 oldestTick = std::numeric_limits<uint64>::max();
+		for (auto it = cache.begin(); it != cache.end(); ++it) {
+			for (size_t i = 0; i < it->second.size(); ++i) {
+				if (it->second[i].lastUsedTick < oldestTick) {
+					oldestTick = it->second[i].lastUsedTick;
+					victimMapIt = it;
+					victimIdx = i;
 				}
 			}
-			cache.erase(victim);
+		}
+		victimMapIt->second.erase(victimMapIt->second.begin() + victimIdx);
+		--totalCachedSlots;
+		if (victimMapIt->second.empty()) {
+			cache.erase(victimMapIt);
 		}
 	}
 
-	auto &entry = cache[glassWidget];
+	const auto localAligned = glassRect.toAlignedRect();
+	const auto isOrbLike = (std::abs(localAligned.width() - localAligned.height()) <= 8)
+		&& (localAligned.width() <= 68);
+	auto &slots = cache[glassWidget];
+	const bool firstForWidget = slots.empty();
+	BackdropCacheEntry *entryPtr = nullptr;
+	for (auto &slot : slots) {
+		if (slot.glassLocalRect == localAligned) {
+			entryPtr = &slot;
+			break;
+		}
+	}
+	if (!entryPtr) {
+		for (auto &slot : slots) {
+			const auto sOrb = (std::abs(slot.glassLocalRect.width() - slot.glassLocalRect.height()) <= 8)
+				&& (slot.glassLocalRect.width() <= 68);
+			if (sOrb == isOrbLike
+				&& std::abs(slot.glassLocalRect.x() - localAligned.x()) <= 24
+				&& std::abs(slot.glassLocalRect.width() - localAligned.width()) <= 36
+				&& std::abs(slot.glassLocalRect.y() - localAligned.y()) <= 6
+				&& std::abs(slot.glassLocalRect.height() - localAligned.height()) <= 10) {
+				entryPtr = &slot;
+				break;
+			}
+		}
+	}
+	if (!entryPtr) {
+		if (slots.size() < kMaxBackdropSlotsPerWidget) {
+			slots.emplace_back();
+			entryPtr = &slots.back();
+		} else {
+			auto oldest = std::min_element(
+				slots.begin(),
+				slots.end(),
+				[](const BackdropCacheEntry &a, const BackdropCacheEntry &b) {
+					return a.lastUsedTick < b.lastUsedTick;
+				});
+			entryPtr = &(*oldest);
+		}
+	}
+
+	auto &entry = *entryPtr;
+	entry.glassLocalRect = localAligned;
 	entry.lastUsedTick = NextBackdropTick();
 	if (!entry.guard) {
 		auto *nonConst = const_cast<QWidget*>(glassWidget);
 		entry.guard = nonConst;
-		QObject::connect(nonConst, &QObject::destroyed, [glassWidget] {
-			BackdropCache().erase(glassWidget);
-		});
+		if (firstForWidget) {
+			QObject::connect(nonConst, &QObject::destroyed, [glassWidget] {
+				BackdropCache().erase(glassWidget);
+			});
+		}
 	}
 
 	const auto glassInWin = glassWidget->mapTo(
@@ -426,7 +559,13 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		&& !moved
 		&& entry.dirtySeq == seq;
 	const auto minInterval = crl::time(xg_anim_backdrop_interval_ms(moved));
-	if (unchanged || (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < minInterval)) {
+	const bool activeScrollBurst = moved
+		&& !entry.blurred.isNull()
+		&& xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)))
+		&& (now - entry.lastCaptureMs) < 220;
+	if (unchanged
+		|| activeScrollBurst
+		|| (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < minInterval)) {
 		return &entry;
 	}
 
@@ -780,6 +919,7 @@ void SetGlassTransparencyPercent(int percent, bool persist) {
 	if (persist) {
 		SaveThemePreferences();
 	}
+	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
 	RepaintAllWindows();
 }
 
@@ -797,6 +937,8 @@ void SetGlassGlowPercent(int percent, bool persist) {
 	if (persist) {
 		SaveThemePreferences();
 	}
+	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
+	BubbleRimCacheStorage().clear();
 	RepaintAllWindows();
 }
 
@@ -845,15 +987,23 @@ void InstallBackdropDirtyTracker(QWidget *sourceInner, QWidget *glassOverlay) {
 void TrimCachedBackdrops(bool aggressive) {
 	auto &cache = BackdropCache();
 	for (auto it = cache.begin(); it != cache.end();) {
-		auto *w = qobject_cast<QWidget*>(it->second.guard.data());
-		if (aggressive || !w || !w->isVisible()) {
+		auto &slots = it->second;
+		slots.erase(
+			std::remove_if(slots.begin(), slots.end(), [&](const BackdropCacheEntry &e) {
+				auto *w = qobject_cast<QWidget*>(e.guard.data());
+				return aggressive || !w || !w->isVisible();
+			}),
+			slots.end());
+		if (slots.empty()) {
 			it = cache.erase(it);
 		} else {
 			++it;
 		}
 	}
 	if (aggressive) {
+		gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
 		AvatarHeroCacheStorage().clear();
+		BubbleRimCacheStorage().clear();
 		WallpaperCacheStorage() = {};
 	} else {
 		auto &heroes = AvatarHeroCacheStorage();
@@ -919,9 +1069,10 @@ void PaintLiquidGlassSurface(
 		p.drawImage(inner, entry->blurred, zoomSrc);
 	} else {
 		p.fillPath(path, QColor(10, 10, 18, ScaleGlassAlpha(68, 28, 128)));
-		p.setOpacity(0.94);
+		const qreal prevOp = p.opacity();
+		p.setOpacity(prevOp * 0.94);
 		DrawBlurredWallpaperMapped(p, glassWidget, rect);
-		p.setOpacity(1.0);
+		p.setOpacity(prevOp);
 	}
 
 	// Layer 3: Luminance-adaptive translucent Hyper-Crystal Prism veil.
@@ -1026,9 +1177,10 @@ void PaintLiquidGlassOrb(
 		p.drawImage(inner, entry->blurred, QRectF(entry->blurred.rect()));
 	} else {
 		p.fillPath(path, QColor(12, 12, 20, ScaleGlassAlpha(64, 24, 120)));
-		p.setOpacity(0.92);
+		const qreal prevOp = p.opacity();
+		p.setOpacity(prevOp * 0.92);
 		DrawBlurredWallpaperMapped(p, glassWidget, rect);
-		p.setOpacity(1.0);
+		p.setOpacity(prevOp);
 	}
 
 	const auto adapt = std::clamp(luma / 0.65, 0., 1.);
@@ -1124,9 +1276,10 @@ void PaintAvatarAmbientBackdrop(
 		const auto srcH = rect.height() / scale;
 		const auto srcX = std::max(0., (blurred.width() - srcW) * 0.5);
 		const auto srcY = std::max(0., (blurred.height() - srcH) * 0.35);
-		p.setOpacity(std::clamp(0.92 - scrollProgress * 0.45, 0.25, 0.92));
+		const qreal prevOp = p.opacity();
+		p.setOpacity(prevOp * std::clamp(0.92 - scrollProgress * 0.45, 0.25, 0.92));
 		p.drawImage(QRectF(rect), blurred, QRectF(srcX, srcY, srcW, srcH));
-		p.setOpacity(1.0);
+		p.setOpacity(prevOp);
 	}
 
 	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
@@ -1262,6 +1415,11 @@ void InstallGlassCardDecoration(
 		}
 
 	protected:
+		void hideEvent(QHideEvent *e) override {
+			_cache = QImage();
+			QWidget::hideEvent(e);
+		}
+
 		void paintEvent(QPaintEvent *e) override {
 			Q_UNUSED(e);
 			if (width() < 6 || height() < 6) {
@@ -1271,6 +1429,35 @@ void InstallGlassCardDecoration(
 			const auto outer = _canvasColor
 				? _canvasColor()
 				: QColor(6, 6, 9);
+			const qreal dpr = std::clamp(devicePixelRatioF(), 1.0, 3.0);
+			const auto epoch = gThemeEpoch.load(std::memory_order_relaxed);
+			if (width() <= 920 && height() <= 920) {
+				if (_cache.isNull()
+					|| _cacheSize != size()
+					|| _cacheOuter != outer.rgba()
+					|| _cacheEpoch != epoch
+					|| std::abs(_cacheDpr - dpr) > 0.01) {
+					const int pw = std::max(1, int(std::ceil(width() * dpr)));
+					const int ph = std::max(1, int(std::ceil(height() * dpr)));
+					_cache = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
+					_cache.setDevicePixelRatio(dpr);
+					_cache.fill(Qt::transparent);
+					QPainter cp(&_cache);
+					PaintRoundedCardCornerMask(
+						cp,
+						rect(),
+						_radius,
+						outer,
+						true,
+						_crimsonRim);
+					_cacheSize = size();
+					_cacheOuter = outer.rgba();
+					_cacheEpoch = epoch;
+					_cacheDpr = dpr;
+				}
+				p.drawImage(0, 0, _cache);
+				return;
+			}
 			PaintRoundedCardCornerMask(
 				p,
 				rect(),
@@ -1284,6 +1471,11 @@ void InstallGlassCardDecoration(
 		qreal _radius = 16.;
 		std::function<QColor()> _canvasColor;
 		bool _crimsonRim = false;
+		QImage _cache;
+		QSize _cacheSize;
+		QRgb _cacheOuter = 0;
+		uint64_t _cacheEpoch = 0;
+		qreal _cacheDpr = 1.0;
 	};
 
 	class CardRaiseFilter final : public QObject {
@@ -1432,9 +1624,10 @@ void PaintFrostedBar(
 	p.save();
 	p.setClipRect(rect);
 
-	p.setOpacity(0.72);
+	const qreal prevOp = p.opacity();
+	p.setOpacity(prevOp * 0.72);
 	DrawBlurredWallpaperMapped(p, widget, QRectF(rect));
-	p.setOpacity(1.0);
+	p.setOpacity(prevOp);
 
 	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	veil.setColorAt(0.0, QColor(18, 18, 28, alpha));
@@ -1612,75 +1805,144 @@ void PaintGlassBubbleRim(
 		radiusLarge);
 	const auto tailW = qreal(style::ConvertScale(6));
 	const auto tailH = qreal(style::ConvertScale(10));
-	const auto r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
-	const auto path = BuildBubbleOutlinePath(
-		r,
-		tl,
-		tr,
-		br,
-		bl,
-		hasLeftTail,
-		hasRightTail,
-		tailW,
-		tailH);
-	const auto bounds = (hasLeftTail || hasRightTail)
-		? path.boundingRect()
-		: r;
 
-	p.save();
-	auto hq = PainterHighQualityEnabler(p);
+	const auto paintRim = [&](QPainter &target, const QRect &targetRect) {
+		const auto r = QRectF(targetRect).adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto path = BuildBubbleOutlinePath(
+			r,
+			tl,
+			tr,
+			br,
+			bl,
+			hasLeftTail,
+			hasRightTail,
+			tailW,
+			tailH);
+		const auto bounds = (hasLeftTail || hasRightTail)
+			? path.boundingRect()
+			: r;
 
-	// Hyper-Crystal internal optical caustic sheen + lower jewel refraction across BOTH bubble & tail.
-	// Skip top white sheen when top corners are flat (Corner::None, e.g. photo/caption seam or split piece).
-	const auto hasTopRounded = (tl > 0. || tr > 0.);
-	p.save();
-	p.setClipPath(path);
-	if (hasTopRounded) {
-		auto sheen = QLinearGradient(
-			bounds.topLeft(),
-			QPointF(bounds.left(), bounds.top() + std::min(34., bounds.height() * 0.28)));
-		sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 30 : 18));
-		sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 10 : 5));
-		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-		p.fillRect(bounds, sheen);
+		target.save();
+		auto hq = PainterHighQualityEnabler(target);
+
+		const auto hasTopRounded = (tl > 0. || tr > 0.);
+		target.save();
+		target.setClipPath(path);
+		if (hasTopRounded) {
+			auto sheen = QLinearGradient(
+				bounds.topLeft(),
+				QPointF(bounds.left(), bounds.top() + std::min(34., bounds.height() * 0.28)));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, outbg ? 30 : 18));
+			sheen.setColorAt(0.5, QColor(255, 255, 255, outbg ? 10 : 5));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			target.fillRect(bounds, sheen);
+		}
+
+		if (outbg) {
+			auto jewelBounce = QLinearGradient(
+				QPointF(bounds.left(), bounds.bottom() - std::min(28., bounds.height() * 0.34)),
+				bounds.bottomRight());
+			jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
+			jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(34)));
+			target.fillRect(bounds, jewelBounce);
+		} else {
+			auto softBounce = QLinearGradient(
+				QPointF(bounds.left(), bounds.bottom() - std::min(22., bounds.height() * 0.28)),
+				bounds.bottomLeft());
+			softBounce.setColorAt(0.0, WithAlpha(pal.bright, 0));
+			softBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(16)));
+			target.fillRect(bounds, softBounce);
+		}
+		target.restore();
+
+		const auto tallFactor = (bounds.height() > 260.) ? 0.72 : 1.0;
+		auto penGrad = QLinearGradient(bounds.topLeft(), bounds.bottomRight());
+		if (selected) {
+			penGrad.setColorAt(0.0, WithAlpha(pal.bright, 206));
+			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
+		} else if (outbg) {
+			penGrad.setColorAt(0.0, QColor(255, 255, 255, int(124 * tallFactor)));
+			penGrad.setColorAt(0.38, WithAlpha(pal.bright, ScaleGlowAlpha(86)));
+			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(66)));
+		} else {
+			penGrad.setColorAt(0.0, QColor(255, 255, 255, int(74 * tallFactor)));
+			penGrad.setColorAt(0.42, QColor(255, 255, 255, 24));
+			penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
+		}
+		target.setBrush(Qt::NoBrush);
+		target.setPen(QPen(QBrush(penGrad), 1.0));
+		target.drawPath(path);
+		target.restore();
+	};
+
+	if (rect.width() > 720 || rect.height() > 540) {
+		paintRim(p, rect);
+		return;
 	}
 
-	if (outbg) {
-		auto jewelBounce = QLinearGradient(
-			QPointF(bounds.left(), bounds.bottom() - std::min(28., bounds.height() * 0.34)),
-			bounds.bottomRight());
-		jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
-		jewelBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(34)));
-		p.fillRect(bounds, jewelBounce);
-	} else {
-		auto softBounce = QLinearGradient(
-			QPointF(bounds.left(), bounds.bottom() - std::min(22., bounds.height() * 0.28)),
-			bounds.bottomLeft());
-		softBounce.setColorAt(0.0, WithAlpha(pal.bright, 0));
-		softBounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(16)));
-		p.fillRect(bounds, softBounce);
-	}
-	p.restore();
+	const qreal dpr = p.device()
+		? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
+		: 1.0;
+	const auto epoch = gThemeEpoch.load(std::memory_order_relaxed);
+	const BubbleRimCacheKey key{
+		.size = rect.size(),
+		.dprScaled = int(std::lround(dpr * 100.0)),
+		.tl = int(std::lround(tl * 10.0)),
+		.tr = int(std::lround(tr * 10.0)),
+		.br = int(std::lround(br * 10.0)),
+		.bl = int(std::lround(bl * 10.0)),
+		.leftTail = hasLeftTail,
+		.rightTail = hasRightTail,
+		.outbg = outbg,
+		.selected = selected,
+		.accentRgb = pal.primary.rgba(),
+		.epoch = epoch,
+	};
 
-	// Keep diagonal Fresnel rim balanced even on very tall long-description bubbles (no stark white cutoff).
-	const auto tallFactor = (bounds.height() > 260.) ? 0.72 : 1.0;
-	auto penGrad = QLinearGradient(bounds.topLeft(), bounds.bottomRight());
-	if (selected) {
-		penGrad.setColorAt(0.0, WithAlpha(pal.bright, 206));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
-	} else if (outbg) {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(124 * tallFactor)));
-		penGrad.setColorAt(0.38, WithAlpha(pal.bright, ScaleGlowAlpha(86)));
-		penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(66)));
-	} else {
-		penGrad.setColorAt(0.0, QColor(255, 255, 255, int(74 * tallFactor)));
-		penGrad.setColorAt(0.42, QColor(255, 255, 255, 24));
-		penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
+	auto &cache = BubbleRimCacheStorage();
+	for (auto it = cache.begin(); it != cache.end(); ++it) {
+		if (it->key == key) {
+			p.drawImage(rect.topLeft() + it->localOrigin, it->image);
+			if (it != cache.begin()) {
+				auto found = std::move(*it);
+				cache.erase(it);
+				cache.push_front(std::move(found));
+			}
+			return;
+		}
 	}
-	p.setBrush(Qt::NoBrush);
-	p.setPen(QPen(QBrush(penGrad), 1.0));
-	p.drawPath(path);
-	p.restore();
+
+	const auto localRect = QRect(QPoint(0, 0), rect.size());
+	const auto localR = QRectF(localRect).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto localBounds = (hasLeftTail || hasRightTail)
+		? BuildBubbleOutlinePath(localR, tl, tr, br, bl, hasLeftTail, hasRightTail, tailW, tailH).boundingRect()
+		: localR;
+	const QPoint localOrigin(
+		int(std::floor(localBounds.left())) - 1,
+		int(std::floor(localBounds.top())) - 1);
+	const int cw = std::max(1, int(std::ceil(localBounds.right())) - localOrigin.x() + 2);
+	const int ch = std::max(1, int(std::ceil(localBounds.bottom())) - localOrigin.y() + 2);
+	const int pw = std::max(1, int(std::ceil(cw * dpr)));
+	const int ph = std::max(1, int(std::ceil(ch * dpr)));
+
+	QImage cachedImg(pw, ph, QImage::Format_ARGB32_Premultiplied);
+	cachedImg.setDevicePixelRatio(dpr);
+	cachedImg.fill(Qt::transparent);
+	{
+		QPainter cp(&cachedImg);
+		cp.translate(-QPointF(localOrigin));
+		paintRim(cp, localRect);
+	}
+	p.drawImage(rect.topLeft() + localOrigin, cachedImg);
+
+	cache.push_front(BubbleRimCacheEntry{
+		.key = key,
+		.localOrigin = localOrigin,
+		.image = std::move(cachedImg),
+	});
+	while (cache.size() > kMaxBubbleRimCache) {
+		cache.pop_back();
+	}
 }
 
 void PaintGlassServicePillRim(

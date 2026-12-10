@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/effects/path_shift_gradient.h"
 #include "ui/image/image_location_factory.h"
 #include "ui/painter.h"
+#include "xenongram/xenongram_emoji_overrides.h"
 
 #include <xxhash.h>
 
@@ -80,12 +81,17 @@ auto LottieFromDocument(
 		uint8 keyShift,
 		QSize box) {
 	const auto document = media->owner();
+	const auto overrideBytes = Xenongram::GetEmojiOverrideTgs(document->id);
 	const auto data = media->bytes();
 	const auto filepath = document->filepath();
-	if (box.width() * box.height() > kDontCacheLottieAfterArea) {
-		// Don't use frame caching for large stickers.
+	const auto content = overrideBytes.isEmpty()
+		? Lottie::ReadContent(data, filepath)
+		: overrideBytes;
+	if (!overrideBytes.isEmpty()
+		|| box.width() * box.height() > kDontCacheLottieAfterArea) {
+		// Don't use frame caching for overridden emoji or large stickers.
 		return method(
-			Lottie::ReadContent(data, filepath),
+			content,
 			Lottie::FrameRequest{ box });
 	}
 	if (const auto baseKey = document->bigFileBaseCacheKey()) {
@@ -94,11 +100,11 @@ auto LottieFromDocument(
 			baseKey,
 			keyShift,
 			&document->session(),
-			Lottie::ReadContent(data, filepath),
+			content,
 			box);
 	}
 	return method(
-		Lottie::ReadContent(data, filepath),
+		content,
 		Lottie::FrameRequest{ box });
 }
 
@@ -188,7 +194,10 @@ std::unique_ptr<Lottie::SinglePlayer> LottieThumbnail(
 	}
 	const auto content = thumb
 		? thumb->content()
-		: Lottie::ReadContent(media->bytes(), media->owner()->filepath());
+		: Xenongram::ResolveEmojiLottieBytes(
+			media->owner()->id,
+			media->bytes(),
+			media->owner()->filepath());
 	if (content.isEmpty()) {
 		return nullptr;
 	}

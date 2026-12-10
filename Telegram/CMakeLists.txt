@@ -2865,10 +2865,20 @@ PRIVATE
     window/themes/window_themes_generate_name.cpp
     window/themes/window_themes_generate_name.h
     xenongram/rust_core/xenongram_rust.h
+    xenongram/xenongram_color_picker.cpp
+    xenongram/xenongram_color_picker.h
+    xenongram/xenongram_deleted_store.cpp
+    xenongram/xenongram_deleted_store.h
+    xenongram/xenongram_emoji_overrides.cpp
+    xenongram/xenongram_emoji_overrides.h
+    xenongram/xenongram_emoji_studio.cpp
+    xenongram/xenongram_emoji_studio.h
     xenongram/xenongram_fake_batch_panel.cpp
     xenongram/xenongram_fake_batch_panel.h
     xenongram/xenongram_fake_store.cpp
     xenongram/xenongram_fake_store.h
+    xenongram/xenongram_lottie_editor.cpp
+    xenongram/xenongram_lottie_editor.h
     xenongram/xenongram_paint_box.cpp
     xenongram/xenongram_paint_box.h
     xenongram/xenongram_profile_box.cpp
@@ -3438,6 +3448,11 @@ add_custom_command(
     DEPENDS
         "${xenongram_rust_manifest}"
         "${src_loc}/xenongram/rust_core/src/lib.rs"
+        "${src_loc}/xenongram/rust_core/src/animation_governor.rs"
+        "${src_loc}/xenongram/rust_core/src/pixel_ops.rs"
+        "${src_loc}/xenongram/rust_core/src/ram_governor.rs"
+        "${src_loc}/xenongram/rust_core/src/simd_blur.rs"
+        "${src_loc}/xenongram/rust_core/src/ton.rs"
         "${src_loc}/xenongram/rust_core/xenongram_rust.h"
     COMMENT "Building Xenongram native Rust core (xenongram_core)"
     VERBATIM

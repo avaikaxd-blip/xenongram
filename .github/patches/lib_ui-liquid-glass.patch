@@ -408,7 +408,7 @@ index 491d8cd..e8817b2 100644
  	}
  }
 diff --git a/ui/text/custom_emoji_instance.cpp b/ui/text/custom_emoji_instance.cpp
-index 256b889..1cf4680 100644
+index 256b889..e08ca66 100644
 --- a/ui/text/custom_emoji_instance.cpp
 +++ b/ui/text/custom_emoji_instance.cpp
 @@ -42,11 +42,14 @@ void PaintScaledImage(
@@ -439,19 +439,91 @@ index 256b889..1cf4680 100644
  }
  
  PaintFrameResult Cache::paintCurrentFrame(
+@@ -790,6 +795,25 @@ void Instance::repaint() {
+ 	}
+ }
+ 
++void Instance::reloadFromLoader() {
++	v::match(_state, [](Loading &state) {
++		state.cancel();
++	}, [&](Caching &state) {
++		_state = Loading{
++			state.renderer->cancel(),
++			Preview(),
++		};
++	}, [&](Cached &state) {
++		_state = state.unload();
++	});
++	if (auto *loading = std::get_if<Loading>(&_state)) {
++		if (!_usage.empty()) {
++			load(*loading);
++		}
++	}
++	repaint();
++}
++
+ void Instance::incrementUsage(not_null<Object*> object) {
+ 	_usage.emplace(object);
+ }
+diff --git a/ui/text/custom_emoji_instance.h b/ui/text/custom_emoji_instance.h
+index 6b6e97d..9411549 100644
+--- a/ui/text/custom_emoji_instance.h
++++ b/ui/text/custom_emoji_instance.h
+@@ -246,6 +246,7 @@ public:
+ 	void decrementUsage(not_null<Object*> object);
+ 
+ 	void repaint();
++	void reloadFromLoader();
+ 
+ private:
+ 	void load(Loading &state);
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..83e611c 100644
+index bac6449..db24661 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
-@@ -16,6 +16,7 @@
+@@ -16,12 +16,41 @@
  #include "ui/rect.h"
  #include "ui/qt_object_factory.h"
  #include "ui/round_rect.h"
 +#include "styles/palette.h"
  
++#include <QtGui/QImage>
  #include <QtGui/QtEvents>
  
-@@ -529,6 +530,44 @@ void RoundButton::paintEvent(QPaintEvent *e) {
++#include <algorithm>
++#include <cmath>
++#include <deque>
++
+ namespace Ui {
+ namespace {
+ 
++struct ButtonRimCacheKey {
++	QSize size;
++	int dprScaled = 100;
++	QRgb accentRgb = 0;
++	bool active = false;
++	bool fullRadius = false;
++	bool hasCornerRadii = false;
++	std::array<int, 4> cornerRadii = {};
++	int radius = 0;
++
++	bool operator==(const ButtonRimCacheKey &other) const = default;
++};
++
++struct ButtonRimCacheEntry {
++	ButtonRimCacheKey key;
++	QImage image;
++};
++
++[[nodiscard]] std::deque<ButtonRimCacheEntry> &ButtonRimCache() {
++	static std::deque<ButtonRimCacheEntry> cache;
++	return cache;
++}
++
+ class SimpleRippleButton : public RippleButton {
+ public:
+ 	using RippleButton::RippleButton;
+@@ -529,6 +558,97 @@ void RoundButton::paintEvent(QPaintEvent *e) {
  			rounded.topLeft(),
  			_rippleOverride ? &*_rippleOverride : nullptr);
  	}
@@ -465,32 +537,85 @@ index bac6449..83e611c 100644
 +		&& (_brushOverride || bgCol.alpha() > 0)
 +		&& !rounded.isEmpty()) {
 +		const auto fill = myrtlrect(rounded);
-+		const auto fillF = QRectF(fill).adjusted(0.5, 0.5, -0.5, -0.5);
-+		PainterHighQualityEnabler hq(p);
++		const auto activeRim = over || down;
 +		const auto acc = st::windowBgActive->c;
-+		auto rim = QLinearGradient(fillF.topLeft(), fillF.bottomLeft());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, (over || down) ? 76 : 52));
-+		rim.setColorAt(0.5, QColor(255, 255, 255, 14));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), (over || down) ? 68 : 36));
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		if (_fullRadius) {
-+			const auto radius = rounded.height() / 2.;
-+			p.drawRoundedRect(fillF, radius, radius);
-+		} else if (_cornerRadii) {
-+			const auto complexPath = ComplexRoundedRectPath(
-+				fill,
-+				(*_cornerRadii)[0],
-+				(*_cornerRadii)[1],
-+				(*_cornerRadii)[2],
-+				(*_cornerRadii)[3]);
-+			p.save();
-+			p.setClipPath(complexPath, Qt::IntersectClip);
-+			p.drawPath(complexPath);
-+			p.restore();
++		const auto radius = _st.radius ? _st.radius : st::buttonRadius;
++
++		const auto paintRimInto = [&](QPainter &target, const QRect &targetRect) {
++			const auto fillF = QRectF(targetRect).adjusted(0.5, 0.5, -0.5, -0.5);
++			PainterHighQualityEnabler hq(target);
++			auto rim = QLinearGradient(fillF.topLeft(), fillF.bottomLeft());
++			rim.setColorAt(0.0, QColor(255, 255, 255, activeRim ? 76 : 52));
++			rim.setColorAt(0.5, QColor(255, 255, 255, 14));
++			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), activeRim ? 68 : 36));
++			target.setBrush(Qt::NoBrush);
++			target.setPen(QPen(QBrush(rim), 1.0));
++			if (_fullRadius) {
++				const auto r = targetRect.height() / 2.;
++				target.drawRoundedRect(fillF, r, r);
++			} else if (_cornerRadii) {
++				const auto complexPath = ComplexRoundedRectPath(
++					targetRect,
++					(*_cornerRadii)[0],
++					(*_cornerRadii)[1],
++					(*_cornerRadii)[2],
++					(*_cornerRadii)[3]);
++				target.save();
++				target.setClipPath(complexPath, Qt::IntersectClip);
++				target.drawPath(complexPath);
++				target.restore();
++			} else {
++				target.drawRoundedRect(fillF, radius, radius);
++			}
++		};
++
++		if (fill.width() > 0 && fill.height() > 0 && fill.width() <= 640 && fill.height() <= 160) {
++			const qreal dpr = p.device()
++				? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
++				: 1.0;
++			ButtonRimCacheKey key;
++			key.size = fill.size();
++			key.dprScaled = int(std::lround(dpr * 100.0));
++			key.accentRgb = acc.rgba();
++			key.active = activeRim;
++			key.fullRadius = _fullRadius;
++			key.hasCornerRadii = _cornerRadii.has_value();
++			if (_cornerRadii) {
++				key.cornerRadii = *_cornerRadii;
++			}
++			key.radius = radius;
++
++			auto &cache = ButtonRimCache();
++			QImage cachedImg;
++			for (auto it = cache.begin(); it != cache.end(); ++it) {
++				if (it->key == key) {
++					cachedImg = it->image;
++					if (it != cache.begin()) {
++						auto found = std::move(*it);
++						cache.erase(it);
++						cache.push_front(std::move(found));
++					}
++					break;
++				}
++			}
++			if (cachedImg.isNull()) {
++				const int pw = std::max(1, int(std::ceil(fill.width() * dpr)));
++				const int ph = std::max(1, int(std::ceil(fill.height() * dpr)));
++				cachedImg = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
++				cachedImg.setDevicePixelRatio(dpr);
++				cachedImg.fill(Qt::transparent);
++				{
++					QPainter cp(&cachedImg);
++					paintRimInto(cp, QRect(QPoint(0, 0), fill.size()));
++				}
++				cache.push_front(ButtonRimCacheEntry{ key, cachedImg });
++				while (cache.size() > 28) {
++					cache.pop_back();
++				}
++			}
++			p.drawImage(fill.topLeft(), cachedImg);
 +		} else {
-+			const auto radius = _st.radius ? _st.radius : st::buttonRadius;
-+			p.drawRoundedRect(fillF, radius, radius);
++			paintRimInto(p, fill);
 +		}
 +	}
  
@@ -566,20 +691,53 @@ index 6a41ea2..d537cbf 100644
  		}
  	}, _roundingOverlay->lifetime());
 diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
-index 141fe0e..87d1d05 100644
+index 141fe0e..7f6cc48 100644
 --- a/ui/widgets/side_bar_button.cpp
 +++ b/ui/widgets/side_bar_button.cpp
-@@ -9,7 +9,9 @@
+@@ -9,16 +9,42 @@
  #include "ui/effects/ripple_animation.h"
  #include "ui/painter.h"
  #include "styles/style_widgets.h"
 +#include "styles/palette.h"
  
++#include <QtGui/QImage>
 +#include <QtGui/QPainterPath>
  #include <QtGui/QtEvents>
  #include <QAccessible>
  
-@@ -174,10 +176,64 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
++#include <algorithm>
++#include <cmath>
++#include <deque>
++
+ namespace Ui {
+ namespace {
+ 
+ constexpr auto kMaxLabelLines = 3;
+ constexpr auto kPremiumLockedOpacity = 0.6;
+ 
++struct SideBarPillCacheKey {
++	QSize size;
++	int dprScaled = 100;
++	QRgb accentRgb = 0;
++	bool active = false;
++
++	bool operator==(const SideBarPillCacheKey &other) const = default;
++};
++
++struct SideBarPillCacheEntry {
++	SideBarPillCacheKey key;
++	QImage image;
++};
++
++[[nodiscard]] std::deque<SideBarPillCacheEntry> &SideBarPillCache() {
++	static std::deque<SideBarPillCacheEntry> cache;
++	return cache;
++}
++
+ } // namespace
+ 
+ SideBarButton::SideBarButton(
+@@ -174,10 +200,101 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
  	auto p = Painter(this);
  	const auto clip = e->rect();
  
@@ -592,45 +750,82 @@ index 141fe0e..87d1d05 100644
 +	const auto r = 12.;
 +
 +	if ((_active || isOver() || isDown()) && hasPill) {
-+		PainterHighQualityEnabler hq(p);
 +		const auto acc = st::windowBgActive->c;
-+		auto grad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+		if (_active) {
-+			grad.setColorAt(0.0, QColor(
-+				(acc.red() * 68) / 100,
-+				(acc.green() * 68) / 100,
-+				(acc.blue() * 68) / 100,
-+				148));
-+			grad.setColorAt(1.0, QColor(
-+				(acc.red() * 34) / 100,
-+				(acc.green() * 34) / 100,
-+				(acc.blue() * 34) / 100,
-+				172));
-+		} else {
-+			grad.setColorAt(0.0, QColor(34, 34, 52, 98));
-+			grad.setColorAt(1.0, QColor(14, 14, 24, 118));
++		const qreal dpr = p.device()
++			? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
++			: 1.0;
++		const SideBarPillCacheKey key{
++			.size = size(),
++			.dprScaled = int(std::lround(dpr * 100.0)),
++			.accentRgb = acc.rgba(),
++			.active = _active,
++		};
++
++		auto &cache = SideBarPillCache();
++		QImage cachedImg;
++		for (auto it = cache.begin(); it != cache.end(); ++it) {
++			if (it->key == key) {
++				cachedImg = it->image;
++				if (it != cache.begin()) {
++					auto found = std::move(*it);
++					cache.erase(it);
++					cache.push_front(std::move(found));
++				}
++				break;
++			}
 +		}
-+		p.setPen(Qt::NoPen);
-+		p.setBrush(grad);
-+		p.drawRoundedRect(pill, r, r);
++		if (cachedImg.isNull()) {
++			const int pw = std::max(1, int(std::ceil(width() * dpr)));
++			const int ph = std::max(1, int(std::ceil(height() * dpr)));
++			cachedImg = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
++			cachedImg.setDevicePixelRatio(dpr);
++			cachedImg.fill(Qt::transparent);
 +
-+		// Top glass caustic highlight.
-+		auto caustic = QLinearGradient(
-+			pill.topLeft(),
-+			QPointF(pill.left(), pill.top() + pill.height() * 0.48));
-+		caustic.setColorAt(0.0, QColor(255, 255, 255, _active ? 76 : 44));
-+		caustic.setColorAt(0.5, QColor(255, 255, 255, _active ? 20 : 10));
-+		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
-+		p.setBrush(caustic);
-+		p.drawRoundedRect(pill, r, r);
++			QPainter cp(&cachedImg);
++			PainterHighQualityEnabler hq(cp);
++			auto grad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
++			if (_active) {
++				grad.setColorAt(0.0, QColor(
++					(acc.red() * 68) / 100,
++					(acc.green() * 68) / 100,
++					(acc.blue() * 68) / 100,
++					148));
++				grad.setColorAt(1.0, QColor(
++					(acc.red() * 34) / 100,
++					(acc.green() * 34) / 100,
++					(acc.blue() * 34) / 100,
++					172));
++			} else {
++				grad.setColorAt(0.0, QColor(34, 34, 52, 98));
++				grad.setColorAt(1.0, QColor(14, 14, 24, 118));
++			}
++			cp.setPen(Qt::NoPen);
++			cp.setBrush(grad);
++			cp.drawRoundedRect(pill, r, r);
 +
-+		auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 142 : 76));
-+		rim.setColorAt(0.42, QColor(255, 255, 255, 28));
-+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), _active ? 152 : 68));
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
++			auto caustic = QLinearGradient(
++				pill.topLeft(),
++				QPointF(pill.left(), pill.top() + pill.height() * 0.48));
++			caustic.setColorAt(0.0, QColor(255, 255, 255, _active ? 76 : 44));
++			caustic.setColorAt(0.5, QColor(255, 255, 255, _active ? 20 : 10));
++			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
++			cp.setBrush(caustic);
++			cp.drawRoundedRect(pill, r, r);
++
++			auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
++			rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 142 : 76));
++			rim.setColorAt(0.42, QColor(255, 255, 255, 28));
++			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), _active ? 152 : 68));
++			cp.setBrush(Qt::NoBrush);
++			cp.setPen(QPen(QBrush(rim), 1.0));
++			cp.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
++
++			cache.push_front(SideBarPillCacheEntry{ key, cachedImg });
++			while (cache.size() > 14) {
++				cache.pop_back();
++			}
++		}
++		p.drawImage(0, 0, cachedImg);
 +	}
  
 -	RippleButton::paintRipple(p, 0, 0);
@@ -647,7 +842,7 @@ index 141fe0e..87d1d05 100644
  
  	if (_lock.locked) {
  		p.setOpacity(kPremiumLockedOpacity);
-@@ -242,8 +298,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
+@@ -242,8 +359,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
  			p.translate(
  				(width() - lineWidths.front()) / 2.,
  				_st.textTop + (_st.style.font->height - size.height()) / 2.);

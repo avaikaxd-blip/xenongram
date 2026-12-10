@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
@@ -3791,6 +3792,13 @@ void ListWidget::paintUserpics(
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
 			const auto item = view->data();
+			const auto deletedOpacity = Xenongram::DeletedRenderOpacityForItem(item);
+			const auto opacityGuard = (deletedOpacity < 0.999)
+				? std::optional<ScopedPainterOpacity>(
+					std::in_place,
+					p,
+					p.opacity() * deletedOpacity)
+				: std::nullopt;
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
 			if (shift) {

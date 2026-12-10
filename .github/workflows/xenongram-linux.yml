@@ -78,6 +78,11 @@ jobs:
                 xenongram_rust_core \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_styles.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_ram_optimizer.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_color_picker.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_deleted_store.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_emoji_overrides.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_lottie_editor.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_emoji_studio.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_fake_store.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_fake_batch_panel.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_quote_renderer.cpp.o \
@@ -88,8 +93,13 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_profile_box.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_peer.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_user.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_session.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/stickers/data_custom_emoji.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/sections/settings_main.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/window_peer_menu.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_inner_widget.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_item.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_bottom_info.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_message.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_context_menu.cpp.o
               cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) Telegram
@@ -115,7 +125,7 @@ jobs:
           fi
           mkdir -p out/Release/artifact
           cp "$BIN_PATH" out/Release/artifact/Xenongram
-          strip --strip-debug out/Release/artifact/Xenongram || true
+          strip --strip-unneeded out/Release/artifact/Xenongram || true
           chmod +x out/Release/artifact/Xenongram
           cp Telegram/Resources/art/icon512.png out/Release/artifact/xenongram.png
           ls -lh out/Release/artifact/

@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
@@ -650,6 +651,30 @@ void Service::draw(Painter &p, const PaintContext &context) const {
 	if (isHidden()) {
 		return;
 	}
+
+	const auto deletedOpacity = Xenongram::DeletedRenderOpacityForItem(data());
+	if (deletedOpacity >= 0.999) {
+		drawContent(p, context, g);
+		return;
+	}
+	const auto bounds = QRect(-16, -4, width() + 32, height() + 8)
+		.intersected(context.clip.adjusted(-16, -8, 16, 8));
+	if (bounds.isEmpty()) {
+		return;
+	}
+	Xenongram::PaintDeletedComposite(
+		p,
+		bounds,
+		deletedOpacity,
+		[&](Painter &gp, const QRect &clipRect) {
+			auto subCtx = context;
+			subCtx.clip = clipRect;
+			drawContent(gp, subCtx, g);
+		});
+}
+
+void Service::drawContent(Painter &p, const PaintContext &context, QRect g) const {
+	const auto st = context.st;
 
 	paintHighlight(p, context, g.height());
 

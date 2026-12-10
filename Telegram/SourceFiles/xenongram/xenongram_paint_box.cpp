@@ -2,7 +2,9 @@
 This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_paint_box.h"
+#include "xenongram/xenongram_color_picker.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QPointer>
 #include <QtCore/QTimer>
@@ -28,7 +30,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
-#include <QtWidgets/QColorDialog>
 #include <QtWidgets/QComboBox>
 #include <QtWidgets/QDialog>
 #include <QtWidgets/QFileDialog>
@@ -37,7 +38,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
-#include <QtWidgets/QMessageBox>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QRadioButton>
 #include <QtWidgets/QScrollArea>
@@ -56,6 +56,62 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <vector>
 
 namespace {
+
+void ShowObsidianNotice(
+		QWidget *parent,
+		const QString &title,
+		const QString &text,
+		bool isError) {
+	const auto pal = Xenongram::Theme::CurrentAccentPalette();
+	auto *dlg = new QDialog(parent);
+	dlg->setAttribute(Qt::WA_DeleteOnClose);
+	dlg->setWindowTitle(title);
+	dlg->setMinimumWidth(340);
+	const QString borderCol = isError
+		? QStringLiteral("rgba(235, 84, 108, 120)")
+		: QStringLiteral("rgba(%1, %2, %3, 120)")
+			.arg(pal.bright.red())
+			.arg(pal.bright.green())
+			.arg(pal.bright.blue());
+	const QString btnBg = isError
+		? QStringLiteral("#C9324E")
+		: pal.primary.name(QColor::HexRgb);
+	const QString btnHover = isError
+		? QStringLiteral("#E24664")
+		: pal.bright.name(QColor::HexRgb);
+
+	dlg->setStyleSheet(QStringLiteral(
+		"QDialog { background: #0B0C12; color: #F2F4F8; border: 1px solid %1; border-radius: 14px; }"
+		"QLabel#NoticeTitle { color: #FFFFFF; font-size: 14px; font-weight: 700; }"
+		"QLabel#NoticeBody { color: #B4BCCE; font-size: 12px; }"
+		"QPushButton { background: %2; color: #FFFFFF; border: 1px solid rgba(255,255,255,36);"
+		"  border-radius: 9px; padding: 7px 18px; font-size: 12px; font-weight: 600; }"
+		"QPushButton:hover { background: %3; }")
+		.arg(borderCol, btnBg, btnHover));
+
+	auto *lay = new QVBoxLayout(dlg);
+	lay->setContentsMargins(18, 16, 18, 16);
+	lay->setSpacing(10);
+
+	auto *ttl = new QLabel(title, dlg);
+	ttl->setObjectName(QStringLiteral("NoticeTitle"));
+	lay->addWidget(ttl);
+
+	auto *msg = new QLabel(text, dlg);
+	msg->setObjectName(QStringLiteral("NoticeBody"));
+	msg->setWordWrap(true);
+	lay->addWidget(msg);
+
+	auto *btnRow = new QHBoxLayout();
+	btnRow->addStretch(1);
+	auto *okBtn = new QPushButton(QStringLiteral("Понятно"), dlg);
+	okBtn->setCursor(Qt::PointingHandCursor);
+	QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
+	btnRow->addWidget(okBtn);
+	lay->addLayout(btnRow);
+
+	dlg->exec();
+}
 
 enum class PaintTool {
 	Pencil,
@@ -139,11 +195,11 @@ constexpr std::array<QRgb, 28> kClassicMsPaintColors = {
 [[nodiscard]] QPixmap CreateCheckerPixmap(int cellSize = 8) {
 	const int tile = cellSize * 2;
 	QPixmap pix(tile, tile);
-	pix.fill(QColor(255, 255, 255));
+	pix.fill(QColor(19, 20, 29));
 	QPainter p(&pix);
-	const QColor darkCell(214, 218, 224);
-	p.fillRect(0, cellSize, cellSize, cellSize, darkCell);
-	p.fillRect(cellSize, 0, cellSize, cellSize, darkCell);
+	const QColor altCell(28, 30, 42);
+	p.fillRect(0, cellSize, cellSize, cellSize, altCell);
+	p.fillRect(cellSize, 0, cellSize, cellSize, altCell);
 	return pix;
 }
 
@@ -161,37 +217,18 @@ void DrawCheckeredColor(
 	}
 }
 
-void DrawWinBevel(QPainter &p, const QRect &rect, bool sunken) {
-	const QColor light(255, 255, 255);
-	const QColor midLight(223, 223, 223);
-	const QColor midDark(128, 128, 128);
-	const QColor dark(64, 64, 64);
-
-	const QColor &tlOuter = sunken ? dark : light;
-	const QColor &brOuter = sunken ? light : dark;
-	const QColor &tlInner = sunken ? midDark : midLight;
-	const QColor &brInner = sunken ? midLight : midDark;
-
-	const int l = rect.left();
-	const int t = rect.top();
-	const int r = rect.right();
-	const int b = rect.bottom();
-
-	p.setPen(tlOuter);
-	p.drawLine(l, t, r, t);
-	p.drawLine(l, t, l, b);
-	p.setPen(brOuter);
-	p.drawLine(l, b, r, b);
-	p.drawLine(r, t, r, b);
-
-	if (rect.width() > 3 && rect.height() > 3) {
-		p.setPen(tlInner);
-		p.drawLine(l + 1, t + 1, r - 1, t + 1);
-		p.drawLine(l + 1, t + 1, l + 1, b - 1);
-		p.setPen(brInner);
-		p.drawLine(l + 1, b - 1, r - 1, b - 1);
-		p.drawLine(r - 1, t + 1, r - 1, b - 1);
-	}
+void DrawGlassBevel(QPainter &p, const QRect &rect, bool sunken) {
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	const QColor topCol = sunken ? QColor(0, 0, 0, 140) : QColor(255, 255, 255, 58);
+	const QColor botCol = sunken ? QColor(255, 255, 255, 28) : QColor(0, 0, 0, 110);
+	QLinearGradient g(rect.topLeft(), rect.bottomLeft());
+	g.setColorAt(0.0, topCol);
+	g.setColorAt(1.0, botCol);
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QBrush(g), 1.0));
+	p.drawRoundedRect(QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+	p.restore();
 }
 
 [[nodiscard]] QString FormatColorShort(const QColor &color) {
@@ -210,7 +247,7 @@ void DrawWinBevel(QPainter &p, const QRect &rect, bool sunken) {
 	QPainter p(&pix);
 	p.setRenderHint(QPainter::Antialiasing, true);
 
-	const QColor ink(22, 24, 28);
+	const QColor ink(236, 239, 248);
 
 	switch (tool) {
 	case PaintTool::Pencil: {
@@ -577,680 +614,6 @@ bool FloodFillImage(QImage &image, QPoint seed, const QColor &replacement, int t
 	return changed;
 }
 
-class SvSquareWidget final : public QWidget {
-public:
-	explicit SvSquareWidget(
-			std::function<void(int, int)> onChanged,
-			QWidget *parent = nullptr)
-		: QWidget(parent)
-		, m_onChanged(std::move(onChanged)) {
-		setFixedSize(220, 220);
-		setCursor(Qt::CrossCursor);
-		rebuildImage();
-	}
-
-	void setHsv(int h, int s, int v) {
-		const int clampedH = std::clamp(h, 0, 359);
-		const int clampedS = std::clamp(s, 0, 255);
-		const int clampedV = std::clamp(v, 0, 255);
-		const bool hueChanged = (clampedH != m_hue);
-		m_hue = clampedH;
-		m_sat = clampedS;
-		m_val = clampedV;
-		if (hueChanged) {
-			rebuildImage();
-		}
-		update();
-	}
-
-protected:
-	void paintEvent(QPaintEvent *) override {
-		QPainter p(this);
-		p.drawImage(rect(), m_cache);
-		p.setPen(QColor(50, 54, 62));
-		p.drawRect(rect().adjusted(0, 0, -1, -1));
-
-		const qreal px = (m_sat / 255.0) * (width() - 1);
-		const qreal py = ((255 - m_val) / 255.0) * (height() - 1);
-		p.setRenderHint(QPainter::Antialiasing, true);
-		p.setPen(QPen(Qt::black, 2.0));
-		p.setBrush(Qt::NoBrush);
-		p.drawEllipse(QPointF(px, py), 6.0, 6.0);
-		p.setPen(QPen(Qt::white, 1.5));
-		p.drawEllipse(QPointF(px, py), 5.0, 5.0);
-	}
-
-	void mousePressEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = true;
-			pickAt(event->position());
-		}
-	}
-
-	void mouseMoveEvent(QMouseEvent *event) override {
-		if (m_dragging && (event->buttons() & Qt::LeftButton)) {
-			pickAt(event->position());
-		}
-	}
-
-	void mouseReleaseEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = false;
-		}
-	}
-
-private:
-	void rebuildImage() {
-		m_cache = QImage(width(), height(), QImage::Format_RGB32);
-		const int w = m_cache.width();
-		const int h = m_cache.height();
-		for (int y = 0; y < h; ++y) {
-			const int val = std::clamp(qRound(((h - 1 - y) * 255.0) / std::max(1, h - 1)), 0, 255);
-			QRgb *line = reinterpret_cast<QRgb *>(m_cache.scanLine(y));
-			for (int x = 0; x < w; ++x) {
-				const int sat = std::clamp(qRound((x * 255.0) / std::max(1, w - 1)), 0, 255);
-				line[x] = QColor::fromHsv(m_hue, sat, val).rgb();
-			}
-		}
-	}
-
-	void pickAt(QPointF pos) {
-		const int x = std::clamp(qRound(pos.x()), 0, width() - 1);
-		const int y = std::clamp(qRound(pos.y()), 0, height() - 1);
-		m_sat = std::clamp(qRound((x * 255.0) / std::max(1, width() - 1)), 0, 255);
-		m_val = std::clamp(qRound(((height() - 1 - y) * 255.0) / std::max(1, height() - 1)), 0, 255);
-		update();
-		if (m_onChanged) {
-			m_onChanged(m_sat, m_val);
-		}
-	}
-
-	int m_hue = 0;
-	int m_sat = 255;
-	int m_val = 255;
-	bool m_dragging = false;
-	QImage m_cache;
-	std::function<void(int, int)> m_onChanged;
-};
-
-class HueBarWidget final : public QWidget {
-public:
-	explicit HueBarWidget(
-			std::function<void(int)> onChanged,
-			QWidget *parent = nullptr)
-		: QWidget(parent)
-		, m_onChanged(std::move(onChanged)) {
-		setFixedSize(26, 220);
-		setCursor(Qt::SizeVerCursor);
-		m_cache = QImage(width(), height(), QImage::Format_RGB32);
-		const int h = m_cache.height();
-		for (int y = 0; y < h; ++y) {
-			const int hue = std::clamp(qRound((y * 359.0) / std::max(1, h - 1)), 0, 359);
-			const QRgb rgb = QColor::fromHsv(hue, 255, 255).rgb();
-			QRgb *line = reinterpret_cast<QRgb *>(m_cache.scanLine(y));
-			std::fill(line, line + m_cache.width(), rgb);
-		}
-	}
-
-	void setHue(int hue) {
-		const int clamped = std::clamp(hue, 0, 359);
-		if (clamped != m_hue) {
-			m_hue = clamped;
-			update();
-		}
-	}
-
-protected:
-	void paintEvent(QPaintEvent *) override {
-		QPainter p(this);
-		p.drawImage(rect(), m_cache);
-		p.setPen(QColor(50, 54, 62));
-		p.drawRect(rect().adjusted(0, 0, -1, -1));
-
-		const int y = std::clamp(qRound((m_hue / 359.0) * (height() - 1)), 1, height() - 2);
-		p.setPen(QPen(Qt::black, 2.0));
-		p.drawLine(0, y, width() - 1, y);
-		p.setPen(QPen(Qt::white, 1.0));
-		p.drawLine(1, y, width() - 2, y);
-	}
-
-	void mousePressEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = true;
-			pickAt(event->position());
-		}
-	}
-
-	void mouseMoveEvent(QMouseEvent *event) override {
-		if (m_dragging && (event->buttons() & Qt::LeftButton)) {
-			pickAt(event->position());
-		}
-	}
-
-	void mouseReleaseEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = false;
-		}
-	}
-
-private:
-	void pickAt(QPointF pos) {
-		const int y = std::clamp(qRound(pos.y()), 0, height() - 1);
-		m_hue = std::clamp(qRound((y * 359.0) / std::max(1, height() - 1)), 0, 359);
-		update();
-		if (m_onChanged) {
-			m_onChanged(m_hue);
-		}
-	}
-
-	int m_hue = 0;
-	bool m_dragging = false;
-	QImage m_cache;
-	std::function<void(int)> m_onChanged;
-};
-
-class AlphaBarWidget final : public QWidget {
-public:
-	explicit AlphaBarWidget(
-			std::function<void(int)> onChanged,
-			QWidget *parent = nullptr)
-		: QWidget(parent)
-		, m_checker(CreateCheckerPixmap(6))
-		, m_onChanged(std::move(onChanged)) {
-		setFixedSize(26, 220);
-		setCursor(Qt::SizeVerCursor);
-	}
-
-	void setColorAndAlpha(const QColor &baseColor, int alpha) {
-		m_baseColor = QColor(baseColor.red(), baseColor.green(), baseColor.blue(), 255);
-		m_alpha = std::clamp(alpha, 0, 255);
-		update();
-	}
-
-protected:
-	void paintEvent(QPaintEvent *) override {
-		QPainter p(this);
-		const QRect inner = rect().adjusted(1, 1, -1, -1);
-		p.drawTiledPixmap(inner, m_checker);
-
-		QLinearGradient grad(inner.topLeft(), inner.bottomLeft());
-		QColor topColor = m_baseColor;
-		topColor.setAlpha(255);
-		QColor bottomColor = m_baseColor;
-		bottomColor.setAlpha(0);
-		grad.setColorAt(0.0, topColor);
-		grad.setColorAt(1.0, bottomColor);
-		p.fillRect(inner, grad);
-
-		p.setPen(QColor(50, 54, 62));
-		p.drawRect(rect().adjusted(0, 0, -1, -1));
-
-		const int y = std::clamp(
-			qRound(((255 - m_alpha) / 255.0) * (height() - 1)),
-			1,
-			height() - 2);
-		p.setPen(QPen(Qt::black, 2.0));
-		p.drawLine(0, y, width() - 1, y);
-		p.setPen(QPen(Qt::white, 1.0));
-		p.drawLine(1, y, width() - 2, y);
-	}
-
-	void mousePressEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = true;
-			pickAt(event->position());
-		}
-	}
-
-	void mouseMoveEvent(QMouseEvent *event) override {
-		if (m_dragging && (event->buttons() & Qt::LeftButton)) {
-			pickAt(event->position());
-		}
-	}
-
-	void mouseReleaseEvent(QMouseEvent *event) override {
-		if (event->button() == Qt::LeftButton) {
-			m_dragging = false;
-		}
-	}
-
-private:
-	void pickAt(QPointF pos) {
-		const int y = std::clamp(qRound(pos.y()), 0, height() - 1);
-		m_alpha = std::clamp(
-			qRound(((height() - 1 - y) * 255.0) / std::max(1, height() - 1)),
-			0,
-			255);
-		update();
-		if (m_onChanged) {
-			m_onChanged(m_alpha);
-		}
-	}
-
-	QPixmap m_checker;
-	QColor m_baseColor = Qt::black;
-	int m_alpha = 255;
-	bool m_dragging = false;
-	std::function<void(int)> m_onChanged;
-};
-
-class ColorCompareWidget final : public QWidget {
-public:
-	explicit ColorCompareWidget(QWidget *parent = nullptr)
-		: QWidget(parent)
-		, m_checker(CreateCheckerPixmap(6)) {
-		setFixedSize(96, 44);
-	}
-
-	void setColors(const QColor &oldColor, const QColor &newColor) {
-		m_oldColor = oldColor;
-		m_newColor = newColor;
-		update();
-	}
-
-protected:
-	void paintEvent(QPaintEvent *) override {
-		QPainter p(this);
-		const int half = width() / 2;
-		const QRect leftRect(1, 1, half - 1, height() - 2);
-		const QRect rightRect(half, 1, width() - half - 1, height() - 2);
-		DrawCheckeredColor(p, leftRect, m_oldColor, m_checker);
-		DrawCheckeredColor(p, rightRect, m_newColor, m_checker);
-		DrawWinBevel(p, rect().adjusted(0, 0, -1, -1), true);
-	}
-
-private:
-	QPixmap m_checker;
-	QColor m_oldColor = Qt::black;
-	QColor m_newColor = Qt::black;
-};
-
-class ColorPickerDialog final : public QDialog {
-public:
-	ColorPickerDialog(
-			const QColor &color1,
-			const QColor &color2,
-			bool startWithSecondary,
-			QWidget *parent = nullptr)
-		: QDialog(parent)
-		, m_color1(color1)
-		, m_color2(color2)
-		, m_origColor1(color1)
-		, m_origColor2(color2)
-		, m_editingSecondary(startWithSecondary) {
-		setWindowTitle(QStringLiteral("Изменение цвета — RGB / HSV / Альфа"));
-		setModal(true);
-		setStyleSheet(QStringLiteral(
-			"QDialog { background: #22262E; color: #F0F2F5; }"
-			"QLabel { color: #E2E6ED; font-size: 12px; }"
-			"QRadioButton { color: #F0F2F5; font-size: 12px; spacing: 6px; }"
-			"QSpinBox, QLineEdit { background: #161920; color: #F5F7FA; border: 1px solid #3D4554; "
-			"border-radius: 3px; padding: 3px 6px; font-size: 12px; }"
-			"QPushButton { background: #333A46; color: #F0F2F5; border: 1px solid #4A5364; "
-			"border-radius: 4px; padding: 6px 12px; font-size: 12px; }"
-			"QPushButton:hover { background: #3F4756; }"
-			"QPushButton:pressed { background: #282E38; }"));
-
-		auto *root = new QVBoxLayout(this);
-		root->setContentsMargins(14, 14, 14, 14);
-		root->setSpacing(12);
-
-		// Target slot switcher
-		auto *slotRow = new QHBoxLayout();
-		slotRow->setSpacing(12);
-		auto *slotLabel = new QLabel(QStringLiteral("Редактировать:"), this);
-		m_radioColor1 = new QRadioButton(QStringLiteral("Цвет 1 (ЛКМ)"), this);
-		m_radioColor2 = new QRadioButton(QStringLiteral("Цвет 2 (ПКМ)"), this);
-		m_radioColor1->setChecked(!m_editingSecondary);
-		m_radioColor2->setChecked(m_editingSecondary);
-		slotRow->addWidget(slotLabel);
-		slotRow->addWidget(m_radioColor1);
-		slotRow->addWidget(m_radioColor2);
-		slotRow->addStretch();
-		root->addLayout(slotRow);
-
-		// Spectrum + Hue + Alpha + Numeric controls
-		auto *centerRow = new QHBoxLayout();
-		centerRow->setSpacing(12);
-
-		m_svSquare = new SvSquareWidget([this](int s, int v) {
-			if (m_updating) {
-				return;
-			}
-			m_sat = s;
-			m_val = v;
-			syncFromHsv();
-		}, this);
-		centerRow->addWidget(m_svSquare);
-
-		auto *hueCol = new QVBoxLayout();
-		hueCol->setSpacing(4);
-		m_hueBar = new HueBarWidget([this](int h) {
-			if (m_updating) {
-				return;
-			}
-			m_hue = h;
-			syncFromHsv();
-		}, this);
-		auto *hueLbl = new QLabel(QStringLiteral("H"), this);
-		hueLbl->setAlignment(Qt::AlignCenter);
-		hueCol->addWidget(m_hueBar);
-		hueCol->addWidget(hueLbl);
-		centerRow->addLayout(hueCol);
-
-		auto *alphaCol = new QVBoxLayout();
-		alphaCol->setSpacing(4);
-		m_alphaBar = new AlphaBarWidget([this](int a) {
-			if (m_updating) {
-				return;
-			}
-			m_alpha = a;
-			syncFromHsv();
-		}, this);
-		auto *alphaLbl = new QLabel(QStringLiteral("A"), this);
-		alphaLbl->setAlignment(Qt::AlignCenter);
-		alphaCol->addWidget(m_alphaBar);
-		alphaCol->addWidget(alphaLbl);
-		centerRow->addLayout(alphaCol);
-
-		// Right side: preview + RGB + HSV + HEX
-		auto *controlsCol = new QVBoxLayout();
-		controlsCol->setSpacing(8);
-
-		auto *previewRow = new QHBoxLayout();
-		previewRow->setSpacing(10);
-		m_compareWidget = new ColorCompareWidget(this);
-		auto *previewTextCol = new QVBoxLayout();
-		previewTextCol->setSpacing(2);
-		previewTextCol->addWidget(new QLabel(QStringLiteral("Было  |  Стало"), this));
-		m_alphaPctLabel = new QLabel(this);
-		previewTextCol->addWidget(m_alphaPctLabel);
-		previewRow->addWidget(m_compareWidget);
-		previewRow->addLayout(previewTextCol);
-		previewRow->addStretch();
-		controlsCol->addLayout(previewRow);
-
-		auto *grid = new QGridLayout();
-		grid->setHorizontalSpacing(8);
-		grid->setVerticalSpacing(6);
-
-		auto makeSpin = [this](int minVal, int maxVal) {
-			auto *sp = new QSpinBox(this);
-			sp->setRange(minVal, maxVal);
-			sp->setFixedWidth(72);
-			return sp;
-		};
-
-		m_spinR = makeSpin(0, 255);
-		m_spinG = makeSpin(0, 255);
-		m_spinB = makeSpin(0, 255);
-		m_spinA = makeSpin(0, 255);
-
-		m_spinH = makeSpin(0, 359);
-		m_spinS = makeSpin(0, 255);
-		m_spinV = makeSpin(0, 255);
-
-		grid->addWidget(new QLabel(QStringLiteral("R (Красный):"), this), 0, 0);
-		grid->addWidget(m_spinR, 0, 1);
-		grid->addWidget(new QLabel(QStringLiteral("H (Оттенок):"), this), 0, 2);
-		grid->addWidget(m_spinH, 0, 3);
-
-		grid->addWidget(new QLabel(QStringLiteral("G (Зелёный):"), this), 1, 0);
-		grid->addWidget(m_spinG, 1, 1);
-		grid->addWidget(new QLabel(QStringLiteral("S (Насыщ.):"), this), 1, 2);
-		grid->addWidget(m_spinS, 1, 3);
-
-		grid->addWidget(new QLabel(QStringLiteral("B (Синий):"), this), 2, 0);
-		grid->addWidget(m_spinB, 2, 1);
-		grid->addWidget(new QLabel(QStringLiteral("V (Яркость):"), this), 2, 2);
-		grid->addWidget(m_spinV, 2, 3);
-
-		grid->addWidget(new QLabel(QStringLiteral("A (Прозрач.):"), this), 3, 0);
-		grid->addWidget(m_spinA, 3, 1);
-		grid->addWidget(new QLabel(QStringLiteral("#HEX:"), this), 3, 2);
-		m_hexEdit = new QLineEdit(this);
-		m_hexEdit->setFixedWidth(92);
-		m_hexEdit->setPlaceholderText(QStringLiteral("#RRGGBB"));
-		grid->addWidget(m_hexEdit, 3, 3);
-
-		controlsCol->addLayout(grid);
-
-		m_systemPickerBtn = new QPushButton(QStringLiteral("Системная палитра (QColorDialog)..."), this);
-		m_systemPickerBtn->setAutoDefault(false);
-		m_systemPickerBtn->setDefault(false);
-		controlsCol->addWidget(m_systemPickerBtn);
-		controlsCol->addStretch();
-
-		centerRow->addLayout(controlsCol);
-		root->addLayout(centerRow);
-
-		// Bottom buttons
-		auto *bottomRow = new QHBoxLayout();
-		bottomRow->setSpacing(8);
-		bottomRow->addStretch();
-
-		auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), this);
-		cancelBtn->setAutoDefault(false);
-		cancelBtn->setDefault(false);
-
-		auto *okBtn = new QPushButton(QStringLiteral("Применить цвет"), this);
-		okBtn->setAutoDefault(false);
-		okBtn->setDefault(false);
-		okBtn->setStyleSheet(QStringLiteral(
-			"QPushButton { background: #2D6CDF; color: #FFFFFF; border: 1px solid #4A87F5; "
-			"border-radius: 4px; padding: 6px 16px; font-weight: bold; }"
-			"QPushButton:hover { background: #3A79EC; }"
-			"QPushButton:pressed { background: #2359BE; }"));
-
-		bottomRow->addWidget(cancelBtn);
-		bottomRow->addWidget(okBtn);
-		root->addLayout(bottomRow);
-
-		connect(m_radioColor1, &QRadioButton::toggled, this, [this](bool checked) {
-			if (checked && m_editingSecondary) {
-				m_editingSecondary = false;
-				loadActiveSlot();
-			}
-		});
-		connect(m_radioColor2, &QRadioButton::toggled, this, [this](bool checked) {
-			if (checked && !m_editingSecondary) {
-				m_editingSecondary = true;
-				loadActiveSlot();
-			}
-		});
-
-		const auto onRgbSpin = [this](int) {
-			if (m_updating) {
-				return;
-			}
-			const QColor c(m_spinR->value(), m_spinG->value(), m_spinB->value(), m_spinA->value());
-			applyExternalColor(c);
-		};
-		connect(m_spinR, qOverload<int>(&QSpinBox::valueChanged), this, onRgbSpin);
-		connect(m_spinG, qOverload<int>(&QSpinBox::valueChanged), this, onRgbSpin);
-		connect(m_spinB, qOverload<int>(&QSpinBox::valueChanged), this, onRgbSpin);
-		connect(m_spinA, qOverload<int>(&QSpinBox::valueChanged), this, [this](int a) {
-			if (m_updating) {
-				return;
-			}
-			m_alpha = a;
-			syncFromHsv();
-		});
-
-		const auto onHsvSpin = [this](int) {
-			if (m_updating) {
-				return;
-			}
-			m_hue = m_spinH->value();
-			m_sat = m_spinS->value();
-			m_val = m_spinV->value();
-			syncFromHsv();
-		};
-		connect(m_spinH, qOverload<int>(&QSpinBox::valueChanged), this, onHsvSpin);
-		connect(m_spinS, qOverload<int>(&QSpinBox::valueChanged), this, onHsvSpin);
-		connect(m_spinV, qOverload<int>(&QSpinBox::valueChanged), this, onHsvSpin);
-
-		connect(m_hexEdit, &QLineEdit::textChanged, this, [this](const QString &text) {
-			if (m_updating) {
-				return;
-			}
-			QString clean = text.trimmed();
-			if (!clean.startsWith(QLatin1Char('#'))) {
-				clean.prepend(QLatin1Char('#'));
-			}
-			if (clean.size() != 7 && clean.size() != 9) {
-				return;
-			}
-			const QColor parsed(clean);
-			if (parsed.isValid()) {
-				QColor c = parsed;
-				if (clean.size() == 7) {
-					c.setAlpha(m_alpha);
-				}
-				applyExternalColor(c, false);
-			}
-		});
-		connect(m_hexEdit, &QLineEdit::editingFinished, this, [this]() {
-			if (!m_updating) {
-				syncWidgetsFromState();
-			}
-		});
-
-		connect(m_systemPickerBtn, &QPushButton::clicked, this, [this]() {
-			const QColor current = activeColor();
-			QPointer<ColorPickerDialog> self(this);
-			const QColor chosen = QColorDialog::getColor(
-				current,
-				this,
-				QStringLiteral("Системная палитра"),
-				QColorDialog::ShowAlphaChannel);
-			if (!self || !chosen.isValid()) {
-				return;
-			}
-			applyExternalColor(chosen);
-		});
-
-		connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
-		connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
-
-		loadActiveSlot();
-		adjustSize();
-		setFixedSize(sizeHint());
-	}
-
-	[[nodiscard]] QColor color1() const {
-		return m_color1;
-	}
-
-	[[nodiscard]] QColor color2() const {
-		return m_color2;
-	}
-
-	[[nodiscard]] bool editedSecondary() const {
-		return m_editingSecondary;
-	}
-
-private:
-	[[nodiscard]] QColor activeColor() const {
-		return m_editingSecondary ? m_color2 : m_color1;
-	}
-
-	[[nodiscard]] QColor originalSlotColor() const {
-		return m_editingSecondary ? m_origColor2 : m_origColor1;
-	}
-
-	void setActiveColor(const QColor &c) {
-		if (m_editingSecondary) {
-			m_color2 = c;
-		} else {
-			m_color1 = c;
-		}
-	}
-
-	void loadActiveSlot() {
-		applyExternalColor(activeColor(), true);
-	}
-
-	void applyExternalColor(const QColor &c, bool updateHexField = true) {
-		int h = 0;
-		int s = 0;
-		int v = 0;
-		int a = 255;
-		c.getHsv(&h, &s, &v, &a);
-		if (h >= 0) {
-			m_hue = h;
-		}
-		m_sat = std::clamp(s, 0, 255);
-		m_val = std::clamp(v, 0, 255);
-		m_alpha = std::clamp(a, 0, 255);
-		setActiveColor(c);
-		syncWidgetsFromState(updateHexField);
-	}
-
-	void syncFromHsv() {
-		const QColor c = QColor::fromHsv(m_hue, m_sat, m_val, m_alpha);
-		setActiveColor(c);
-		syncWidgetsFromState(true);
-	}
-
-	void syncWidgetsFromState(bool updateHexField = true) {
-		m_updating = true;
-		const QColor c = activeColor();
-		m_svSquare->setHsv(m_hue, m_sat, m_val);
-		m_hueBar->setHue(m_hue);
-		m_alphaBar->setColorAndAlpha(c, m_alpha);
-		m_compareWidget->setColors(originalSlotColor(), c);
-
-		m_spinR->setValue(c.red());
-		m_spinG->setValue(c.green());
-		m_spinB->setValue(c.blue());
-		m_spinA->setValue(c.alpha());
-
-		m_spinH->setValue(m_hue);
-		m_spinS->setValue(m_sat);
-		m_spinV->setValue(m_val);
-
-		m_alphaPctLabel->setText(
-			QStringLiteral("Непрозр.: %1%").arg(qRound(c.alphaF() * 100.0)));
-
-		if (updateHexField) {
-			m_hexEdit->setText(
-				(c.alpha() < 255)
-					? c.name(QColor::HexArgb).toUpper()
-					: c.name(QColor::HexRgb).toUpper());
-		}
-		m_updating = false;
-	}
-
-	QColor m_color1;
-	QColor m_color2;
-	QColor m_origColor1;
-	QColor m_origColor2;
-	bool m_editingSecondary = false;
-	int m_hue = 0;
-	int m_sat = 255;
-	int m_val = 255;
-	int m_alpha = 255;
-	bool m_updating = false;
-
-	QRadioButton *m_radioColor1 = nullptr;
-	QRadioButton *m_radioColor2 = nullptr;
-	SvSquareWidget *m_svSquare = nullptr;
-	HueBarWidget *m_hueBar = nullptr;
-	AlphaBarWidget *m_alphaBar = nullptr;
-	ColorCompareWidget *m_compareWidget = nullptr;
-	QLabel *m_alphaPctLabel = nullptr;
-	QSpinBox *m_spinR = nullptr;
-	QSpinBox *m_spinG = nullptr;
-	QSpinBox *m_spinB = nullptr;
-	QSpinBox *m_spinA = nullptr;
-	QSpinBox *m_spinH = nullptr;
-	QSpinBox *m_spinS = nullptr;
-	QSpinBox *m_spinV = nullptr;
-	QLineEdit *m_hexEdit = nullptr;
-	QPushButton *m_systemPickerBtn = nullptr;
-};
-
 class ActiveColorsWidget final : public QWidget {
 public:
 	ActiveColorsWidget(
@@ -1275,17 +638,19 @@ public:
 protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
-		p.fillRect(rect(), QColor(192, 192, 192));
-		DrawWinBevel(p, rect().adjusted(0, 0, -1, -1), true);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setBrush(QColor(14, 15, 22));
+		p.setPen(QPen(QColor(255, 255, 255, 34), 1.0));
+		p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 7.0, 7.0);
 
 		const QRect secRect = secondaryRect();
 		const QRect priRect = primaryRect();
 
 		DrawCheckeredColor(p, secRect.adjusted(2, 2, -2, -2), m_secondary, m_checker);
-		DrawWinBevel(p, secRect, false);
+		DrawGlassBevel(p, secRect, false);
 
 		DrawCheckeredColor(p, priRect.adjusted(2, 2, -2, -2), m_primary, m_checker);
-		DrawWinBevel(p, priRect, false);
+		DrawGlassBevel(p, priRect, false);
 	}
 
 	void mousePressEvent(QMouseEvent *event) override {
@@ -1341,15 +706,17 @@ public:
 protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing, true);
 		if (!m_color.isValid()) {
-			p.fillRect(rect(), QColor(208, 210, 214));
-			DrawWinBevel(p, rect().adjusted(0, 0, -1, -1), true);
-			p.setPen(QPen(QColor(145, 150, 158), 1.0, Qt::DotLine));
+			p.setBrush(QColor(18, 20, 28));
+			p.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
+			p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
+			p.setPen(QPen(QColor(145, 150, 168, 120), 1.0, Qt::DotLine));
 			p.drawRect(rect().adjusted(4, 4, -5, -5));
 			return;
 		}
 		DrawCheckeredColor(p, rect().adjusted(2, 2, -2, -2), m_color, m_checker);
-		DrawWinBevel(p, rect().adjusted(0, 0, -1, -1), true);
+		DrawGlassBevel(p, rect().adjusted(0, 0, -1, -1), true);
 	}
 
 	void mousePressEvent(QMouseEvent *event) override {
@@ -1398,8 +765,10 @@ public:
 protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
-		p.fillRect(rect(), QColor(238, 240, 244));
-		DrawWinBevel(p, rect().adjusted(0, 0, -1, -1), true);
+		p.setRenderHint(QPainter::Antialiasing, true);
+		p.setBrush(QColor(14, 15, 22));
+		p.setPen(QPen(QColor(255, 255, 255, 32), 1.0));
+		p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 6.0, 6.0);
 
 		int displaySize = m_size;
 		if (m_tool == PaintTool::Pencil) {
@@ -1410,18 +779,17 @@ protected:
 		const qreal previewD = std::clamp(static_cast<qreal>(displaySize), 2.0, 24.0);
 		const QPointF center(width() * 0.5, height() * 0.5);
 
-		p.setRenderHint(QPainter::Antialiasing, true);
 		if (m_tool == PaintTool::Eraser) {
-			p.setPen(QPen(QColor(60, 64, 72), 1.0));
-			p.setBrush(Qt::white);
+			p.setPen(QPen(QColor(235, 238, 246, 200), 1.0));
+			p.setBrush(QColor(40, 44, 58));
 			p.drawRect(QRectF(center.x() - previewD * 0.5, center.y() - previewD * 0.5, previewD, previewD));
 		} else if (m_tool == PaintTool::Brush && m_shape == BrushShape::Square) {
 			p.setPen(Qt::NoPen);
-			p.setBrush((m_color.alpha() > 20) ? m_color : QColor(40, 44, 52));
+			p.setBrush((m_color.alpha() > 20) ? m_color : QColor(232, 235, 245));
 			p.drawRect(QRectF(center.x() - previewD * 0.5, center.y() - previewD * 0.5, previewD, previewD));
 		} else {
 			p.setPen(Qt::NoPen);
-			p.setBrush((m_color.alpha() > 20) ? m_color : QColor(40, 44, 52));
+			p.setBrush((m_color.alpha() > 20) ? m_color : QColor(232, 235, 245));
 			p.drawEllipse(center, previewD * 0.5, previewD * 0.5);
 		}
 	}
@@ -1728,8 +1096,8 @@ protected:
 		QPainter p(this);
 		const QRect sheet = canvasRect();
 
-		// Classic MS Paint workspace background & 1px frame + 8 resize handles
-		p.fillRect(rect(), QColor(112, 118, 128));
+		// Obsidian Glass workspace background & 1px frame + accent resize handles
+		p.fillRect(rect(), QColor(12, 13, 20));
 		p.drawTiledPixmap(sheet, m_checker);
 
 		if (m_drawing && IsShapeTool(m_tool)) {
@@ -1758,12 +1126,12 @@ protected:
 			drawQuoteOverlay(p, sheet);
 		}
 
-		// Classic Paint sheet border & 8 corner/edge handle squares
+		// Sheet crisp border & accent corner/edge handle squares
 		p.setRenderHint(QPainter::Antialiasing, false);
-		p.setPen(QColor(24, 28, 34));
+		p.setPen(QColor(255, 255, 255, 42));
 		p.drawRect(sheet.adjusted(-1, -1, 0, 0));
 
-		const QColor handleColor(0, 102, 204);
+		const QColor handleColor = Xenongram::Theme::CurrentAccentPalette().bright;
 		const int l = sheet.left() - 3;
 		const int r = sheet.right() + 1;
 		const int t = sheet.top() - 3;
@@ -2258,23 +1626,28 @@ private:
 		m_textInput->setPlaceholderText(QStringLiteral("Введите текст..."));
 		m_textInput->installEventFilter(this);
 
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const QString accHex = pal.primary.name(QColor::HexRgb);
+		const QString hovHex = pal.hover.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
+
 		auto *applyBtn = new QToolButton(m_textBar);
 		applyBtn->setText(QStringLiteral("✓"));
 		applyBtn->setToolTip(QStringLiteral("Вставить текст (Enter)"));
 		applyBtn->setFixedSize(26, 26);
 		applyBtn->setStyleSheet(QStringLiteral(
-			"QToolButton { background: #2D6CDF; color: #FFFFFF; border: 1px solid #4A87F5; "
-			"border-radius: 3px; font-weight: bold; }"
-			"QToolButton:hover { background: #3A79EC; }"));
+			"QToolButton { background: %1; color: %3; border: 1px solid %2; "
+			"border-radius: 6px; font-weight: bold; }"
+			"QToolButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 
 		auto *cancelBtn = new QToolButton(m_textBar);
 		cancelBtn->setText(QStringLiteral("✕"));
 		cancelBtn->setToolTip(QStringLiteral("Отменить ввод (Esc)"));
 		cancelBtn->setFixedSize(26, 26);
 		cancelBtn->setStyleSheet(QStringLiteral(
-			"QToolButton { background: #3B404C; color: #FFFFFF; border: 1px solid #555C6B; "
-			"border-radius: 3px; }"
-			"QToolButton:hover { background: #4C5261; }"));
+			"QToolButton { background: #1D1F2B; color: #EBEBF4; border: 1px solid rgba(255,255,255,0.14); "
+			"border-radius: 6px; }"
+			"QToolButton:hover { background: #292C3C; }"));
 
 		row->addWidget(m_textInput);
 		row->addWidget(applyBtn);
@@ -2398,20 +1771,31 @@ public:
 		resize(960, 640);
 		setMinimumSize(780, 560);
 
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const QString accHex = pal.primary.name(QColor::HexRgb);
+		const QString hovHex = pal.hover.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
+
 		setStyleSheet(QStringLiteral(
-			"QDialog { background: #1D2129; color: #EEF1F6; }"
-			"QLabel { color: #D8DEE8; font-size: 12px; }"
-			"QCheckBox { color: #20242C; font-size: 11px; spacing: 5px; }"
-			"QComboBox, QSpinBox { background: #FFFFFF; color: #1E222A; border: 1px solid #8A919E; "
-			"border-radius: 2px; padding: 2px 4px; font-size: 11px; }"));
+			"QDialog { background: #09090E; color: #F0F2FA; }"
+			"QLabel { color: #C9CDE0; font-size: 12px; }"
+			"QCheckBox { color: #E2E4F0; font-size: 11px; spacing: 6px; }"
+			"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #4C5066; background: #0D0E15; }"
+			"QCheckBox::indicator:checked { border-color: %1; background: %1; }"
+			"QSlider::groove:horizontal { height: 5px; background: #232534; border-radius: 2px; }"
+			"QSlider::sub-page:horizontal { background: %1; border-radius: 2px; }"
+			"QSlider::handle:horizontal { background: #F5F6FA; border: 2px solid %1; width: 13px; height: 13px; margin: -4px 0; border-radius: 7px; }"
+			"QComboBox, QSpinBox { background: #0D0E16; color: #F4F5FA; border: 1px solid rgba(255,255,255,0.14); "
+			"border-radius: 6px; padding: 3px 6px; font-size: 11px; }"
+			"QComboBox:focus, QSpinBox:focus { border-color: %1; }").arg(accHex));
 
 		auto *mainLayout = new QVBoxLayout(this);
-		mainLayout->setContentsMargins(8, 8, 8, 8);
-		mainLayout->setSpacing(6);
+		mainLayout->setContentsMargins(10, 10, 10, 10);
+		mainLayout->setSpacing(8);
 
 		mainLayout->addWidget(buildTopBar());
 
-		// Middle workspace: left classic MS Paint toolbar + center canvas scroll area
+		// Middle workspace: left Obsidian Glass toolbar + center canvas scroll area
 		auto *workspaceRow = new QHBoxLayout();
 		workspaceRow->setSpacing(8);
 
@@ -2421,7 +1805,7 @@ public:
 		scrollArea->setWidgetResizable(false);
 		scrollArea->setAlignment(Qt::AlignCenter);
 		scrollArea->setStyleSheet(QStringLiteral(
-			"QScrollArea { background: #6B7280; border: 2px inset #4E545F; }"));
+			"QScrollArea { background: #0C0D14; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; }"));
 
 		PaintCanvas::Callbacks callbacks;
 		callbacks.onHistoryChanged = [this]() {
@@ -2552,17 +1936,22 @@ protected:
 
 private:
 	QWidget *buildTopBar() {
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const QString accHex = pal.primary.name(QColor::HexRgb);
+		const QString hovHex = pal.hover.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
+
 		auto *bar = new QFrame(this);
 		bar->setStyleSheet(QStringLiteral(
-			"QFrame { background: #262B35; border: 1px solid #384050; border-radius: 4px; }"
-			"QPushButton { background: #333A46; color: #F0F2F5; border: 1px solid #4A5364; "
-			"border-radius: 3px; padding: 5px 10px; font-size: 12px; }"
-			"QPushButton:hover { background: #414959; }"
-			"QPushButton:pressed { background: #292F3A; }"
-			"QPushButton:disabled { background: #232730; color: #6E7788; border-color: #323844; }"));
+			"QFrame { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"
+			"QPushButton { background: #1A1C28; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.12); "
+			"border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 600; }"
+			"QPushButton:hover { background: #232636; border-color: rgba(255,255,255,0.22); }"
+			"QPushButton:pressed { background: #151722; }"
+			"QPushButton:disabled { background: #12131C; color: #5C6276; border-color: rgba(255,255,255,0.05); }"));
 
 		auto *row = new QHBoxLayout(bar);
-		row->setContentsMargins(8, 6, 8, 6);
+		row->setContentsMargins(10, 7, 10, 7);
 		row->setSpacing(6);
 
 		auto makeActionBtn = [bar](const QString &text, const QString &tooltip) {
@@ -2580,16 +1969,16 @@ private:
 		auto *whiteBtn = makeActionBtn(QStringLiteral("Белый холст"), QStringLiteral("Заполнить холст непрозрачным белым цветом"));
 		auto *loadImgBtn = makeActionBtn(QStringLiteral("Картинка с диска..."), QStringLiteral("Загрузить PNG/JPG/WEBP на холст"));
 		loadImgBtn->setStyleSheet(QStringLiteral(
-			"QPushButton { background: #2D5A9E; color: #FFFFFF; border: 1px solid #4577C2; "
-			"border-radius: 3px; padding: 5px 10px; font-size: 12px; }"
-			"QPushButton:hover { background: #376AB8; }"));
+			"QPushButton { background: %1; color: %3; border: 1px solid %2; "
+			"border-radius: 7px; padding: 5px 12px; font-size: 12px; font-weight: 600; }"
+			"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 
 		auto *sep1 = new QFrame(bar);
 		sep1->setFrameShape(QFrame::VLine);
-		sep1->setStyleSheet(QStringLiteral("color: #444C5C;"));
+		sep1->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.14);"));
 		auto *sep2 = new QFrame(bar);
 		sep2->setFrameShape(QFrame::VLine);
-		sep2->setStyleSheet(QStringLiteral("color: #444C5C;"));
+		sep2->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.14);"));
 
 		row->addWidget(m_undoBtn);
 		row->addWidget(m_redoBtn);
@@ -2624,41 +2013,40 @@ private:
 	}
 
 	QWidget *buildLeftToolbox() {
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const QString accHex = pal.primary.name(QColor::HexRgb);
+		const QString hovHex = pal.hover.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
+		const QString accRgba = QStringLiteral("%1, %2, %3").arg(pal.primary.red()).arg(pal.primary.green()).arg(pal.primary.blue());
+
 		auto *panel = new QFrame(this);
-		panel->setFixedWidth(164);
+		panel->setFixedWidth(170);
 		panel->setStyleSheet(QStringLiteral(
-			"QFrame#paintToolbox { background: #C8CCD2; border-top: 2px solid #FFFFFF; "
-			"border-left: 2px solid #FFFFFF; border-right: 2px solid #727780; "
-			"border-bottom: 2px solid #727780; }"));
+			"QFrame#paintToolbox { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"));
 		panel->setObjectName(QStringLiteral("paintToolbox"));
 
 		auto *col = new QVBoxLayout(panel);
-		col->setContentsMargins(6, 6, 6, 6);
-		col->setSpacing(5);
+		col->setContentsMargins(8, 8, 8, 8);
+		col->setSpacing(6);
 
 		auto *title = new QLabel(QStringLiteral("Инструменты"), panel);
-		title->setStyleSheet(QStringLiteral("color: #1D2129; font-weight: bold; font-size: 11px;"));
+		title->setStyleSheet(QStringLiteral("color: #E8EAF4; font-weight: 700; font-size: 11px;"));
 		title->setAlignment(Qt::AlignCenter);
 		col->addWidget(title);
 
-		// 2-column classic beveled tool grid
+		// 2-column Obsidian Liquid Glass tool grid
 		auto *toolGrid = new QGridLayout();
 		toolGrid->setHorizontalSpacing(4);
-		toolGrid->setVerticalSpacing(3);
+		toolGrid->setVerticalSpacing(4);
 
 		m_toolGroup = new QButtonGroup(this);
 		m_toolGroup->setExclusive(true);
 
 		const QString toolBtnStyle = QStringLiteral(
-			"QToolButton { background: #D8DCE2; color: #181B20; "
-			"border-top: 2px solid #FFFFFF; border-left: 2px solid #FFFFFF; "
-			"border-right: 2px solid #747A84; border-bottom: 2px solid #747A84; "
-			"border-radius: 1px; padding: 2px; }"
-			"QToolButton:hover { background: #E4E8EE; }"
-			"QToolButton:checked { background: #F5F7FA; "
-			"border-top: 2px solid #68707B; border-left: 2px solid #68707B; "
-			"border-right: 2px solid #FFFFFF; border-bottom: 2px solid #FFFFFF; "
-			"outline: 1px solid #2D6CDF; }");
+			"QToolButton { background: #191B26; color: #E2E5F2; border: 1px solid rgba(255,255,255,0.10); "
+			"border-radius: 7px; padding: 2px; }"
+			"QToolButton:hover { background: #222534; border-color: rgba(255,255,255,0.20); }"
+			"QToolButton:checked { background: rgba(%1, 0.24); border: 1px solid %2; }").arg(accRgba, accHex);
 
 		for (size_t i = 0; i < kToolDescriptors.size(); ++i) {
 			const auto &desc = kToolDescriptors[i];
@@ -2666,7 +2054,7 @@ private:
 			btn->setCheckable(true);
 			btn->setIcon(CreateToolIcon(desc.tool));
 			btn->setIconSize(QSize(18, 18));
-			btn->setFixedSize(68, 25);
+			btn->setFixedSize(70, 26);
 			btn->setToolTip(QString::fromUtf8(desc.tooltipUtf8));
 			btn->setStyleSheet(toolBtnStyle);
 
@@ -2683,17 +2071,15 @@ private:
 		// Size slider + live size dot preview
 		auto *sizeBox = new QFrame(panel);
 		sizeBox->setStyleSheet(QStringLiteral(
-			"QFrame#sizeBox { background: #D2D6DC; border-top: 1px solid #787E88; "
-			"border-left: 1px solid #787E88; border-right: 1px solid #FFFFFF; "
-			"border-bottom: 1px solid #FFFFFF; }"));
+			"QFrame#sizeBox { background: #161823; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"));
 		sizeBox->setObjectName(QStringLiteral("sizeBox"));
 		auto *sizeLayout = new QVBoxLayout(sizeBox);
-		sizeLayout->setContentsMargins(6, 6, 6, 6);
+		sizeLayout->setContentsMargins(7, 7, 7, 7);
 		sizeLayout->setSpacing(4);
 
 		auto *sizeHeaderRow = new QHBoxLayout();
 		m_sizeLabel = new QLabel(QStringLiteral("Толщина: 6 px"), sizeBox);
-		m_sizeLabel->setStyleSheet(QStringLiteral("color: #1D2129; font-weight: bold; font-size: 11px;"));
+		m_sizeLabel->setStyleSheet(QStringLiteral("color: #E2E5F2; font-weight: 600; font-size: 11px;"));
 		m_brushPreview = new BrushSizePreview(sizeBox);
 		sizeHeaderRow->addWidget(m_sizeLabel, 1);
 		sizeHeaderRow->addWidget(m_brushPreview);
@@ -2709,36 +2095,35 @@ private:
 		});
 		col->addWidget(sizeBox);
 
-		// Classic MS Paint Options Well (Shape mode / Brush shape / Eraser / Tolerance / Text)
+		// Options Well (Shape mode / Brush shape / Eraser / Tolerance / Text)
 		auto *optBox = new QFrame(panel);
 		optBox->setStyleSheet(QStringLiteral(
-			"QFrame#optBox { background: #D2D6DC; border-top: 1px solid #787E88; "
-			"border-left: 1px solid #787E88; border-right: 1px solid #FFFFFF; "
-			"border-bottom: 1px solid #FFFFFF; }"));
+			"QFrame#optBox { background: #161823; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"));
 		optBox->setObjectName(QStringLiteral("optBox"));
 		auto *optLayout = new QVBoxLayout(optBox);
-		optLayout->setContentsMargins(6, 6, 6, 6);
+		optLayout->setContentsMargins(7, 7, 7, 7);
 		optLayout->setSpacing(5);
 
 		auto *optTitle = new QLabel(QStringLiteral("Параметры"), optBox);
-		optTitle->setStyleSheet(QStringLiteral("color: #1D2129; font-weight: bold; font-size: 11px;"));
+		optTitle->setStyleSheet(QStringLiteral("color: #E8EAF4; font-weight: 700; font-size: 11px;"));
 		optLayout->addWidget(optTitle);
 
-		// Shape fill mode buttons (always visible for quick choice, highlighted when shapes selected)
+		// Shape fill mode buttons
 		m_shapeModeGroupWidget = new QWidget(optBox);
 		auto *shapeModeLayout = new QVBoxLayout(m_shapeModeGroupWidget);
 		shapeModeLayout->setContentsMargins(0, 0, 0, 0);
 		shapeModeLayout->setSpacing(3);
 		auto *shapeLbl = new QLabel(QStringLiteral("Заливка фигур:"), m_shapeModeGroupWidget);
-		shapeLbl->setStyleSheet(QStringLiteral("color: #2B303A; font-size: 10px;"));
+		shapeLbl->setStyleSheet(QStringLiteral("color: #9FA5BC; font-size: 10px;"));
 		shapeModeLayout->addWidget(shapeLbl);
 
 		m_shapeFillGroup = new QButtonGroup(this);
 		m_shapeFillGroup->setExclusive(true);
 		const QString modeBtnStyle = QStringLiteral(
-			"QToolButton { background: #DCE0E6; color: #1B1E24; border: 1px solid #868D99; "
-			"border-radius: 2px; padding: 3px 6px; font-size: 11px; text-align: left; }"
-			"QToolButton:checked { background: #2D6CDF; color: #FFFFFF; border-color: #1C4FA8; font-weight: bold; }");
+			"QToolButton { background: #1D1F2D; color: #DCDFE8; border: 1px solid rgba(255,255,255,0.10); "
+			"border-radius: 6px; padding: 4px 7px; font-size: 11px; text-align: left; }"
+			"QToolButton:hover { background: #26293A; }"
+			"QToolButton:checked { background: %1; color: %3; border-color: %2; font-weight: 600; }").arg(accHex, hovHex, fgHex);
 
 		struct ModeEntry {
 			ShapeFillMode mode;
@@ -2810,7 +2195,7 @@ private:
 		fillOptLayout->setContentsMargins(0, 0, 0, 0);
 		fillOptLayout->setSpacing(2);
 		m_toleranceLabel = new QLabel(QStringLiteral("Допуск заливки: 12"), m_fillOptionsWidget);
-		m_toleranceLabel->setStyleSheet(QStringLiteral("color: #20242C; font-size: 11px;"));
+		m_toleranceLabel->setStyleSheet(QStringLiteral("color: #D4D7E6; font-size: 11px;"));
 		auto *tolSlider = new QSlider(Qt::Horizontal, m_fillOptionsWidget);
 		tolSlider->setRange(0, 100);
 		tolSlider->setValue(12);
@@ -2863,7 +2248,7 @@ private:
 
 		m_toolHintLabel = new QLabel(optBox);
 		m_toolHintLabel->setWordWrap(true);
-		m_toolHintLabel->setStyleSheet(QStringLiteral("color: #2B303A; font-size: 10px;"));
+		m_toolHintLabel->setStyleSheet(QStringLiteral("color: #8F95AD; font-size: 10px;"));
 		optLayout->addWidget(m_toolHintLabel);
 
 		col->addWidget(optBox);
@@ -2884,13 +2269,11 @@ private:
 	QWidget *buildPaletteBar() {
 		auto *bar = new QFrame(this);
 		bar->setStyleSheet(QStringLiteral(
-			"QFrame#paintPaletteBar { background: #C8CCD2; border-top: 2px solid #FFFFFF; "
-			"border-left: 2px solid #FFFFFF; border-right: 2px solid #727780; "
-			"border-bottom: 2px solid #727780; }"));
+			"QFrame#paintPaletteBar { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"));
 		bar->setObjectName(QStringLiteral("paintPaletteBar"));
 
 		auto *row = new QHBoxLayout(bar);
-		row->setContentsMargins(8, 6, 8, 6);
+		row->setContentsMargins(10, 7, 10, 7);
 		row->setSpacing(10);
 
 		// Active overlapping Color 1 / Color 2 + Swap + Color readout
@@ -2908,9 +2291,9 @@ private:
 		swapBtn->setToolTip(QStringLiteral("Поменять местами Цвет 1 и Цвет 2 (X)"));
 		swapBtn->setFixedSize(26, 26);
 		swapBtn->setStyleSheet(QStringLiteral(
-			"QToolButton { background: #DCE0E6; color: #181B20; border: 1px solid #747A84; "
-			"border-radius: 2px; font-weight: bold; font-size: 13px; }"
-			"QToolButton:hover { background: #EAECEF; }"));
+			"QToolButton { background: #1B1D29; color: #E4E7F4; border: 1px solid rgba(255,255,255,0.14); "
+			"border-radius: 6px; font-weight: bold; font-size: 13px; }"
+			"QToolButton:hover { background: #262938; }"));
 		connect(swapBtn, &QToolButton::clicked, this, [this]() {
 			swapColors();
 		});
@@ -2920,7 +2303,7 @@ private:
 		activeCol->addLayout(activeTop);
 
 		m_colorSummaryLabel = new QLabel(bar);
-		m_colorSummaryLabel->setStyleSheet(QStringLiteral("color: #20242C; font-size: 10px;"));
+		m_colorSummaryLabel->setStyleSheet(QStringLiteral("color: #9FA5BC; font-size: 10px;"));
 		activeCol->addWidget(m_colorSummaryLabel);
 		row->addLayout(activeCol);
 
@@ -2955,18 +2338,17 @@ private:
 
 		auto *editColorsBtn = new QPushButton(
 			CreatePaletteWheelIcon(),
-			QStringLiteral("Изменить цвета\n(любой RGB/HSV)..."),
+			QStringLiteral("Изменить цвета\n(RGB / HSV)..."),
 			bar);
 		editColorsBtn->setIconSize(QSize(18, 18));
 		editColorsBtn->setAutoDefault(false);
 		editColorsBtn->setDefault(false);
 		editColorsBtn->setMinimumHeight(48);
 		editColorsBtn->setStyleSheet(QStringLiteral(
-			"QPushButton { background: #E4E8EE; color: #161920; border-top: 2px solid #FFFFFF; "
-			"border-left: 2px solid #FFFFFF; border-right: 2px solid #6E747E; "
-			"border-bottom: 2px solid #6E747E; padding: 6px 12px; font-size: 12px; font-weight: bold; }"
-			"QPushButton:hover { background: #F2F5FA; }"
-			"QPushButton:pressed { background: #CFD4DC; }"));
+			"QPushButton { background: #1A1C28; color: #F0F2FA; border: 1px solid rgba(255,255,255,0.14); "
+			"border-radius: 9px; padding: 6px 14px; font-size: 12px; font-weight: 600; }"
+			"QPushButton:hover { background: #232636; border-color: rgba(255,255,255,0.25); }"
+			"QPushButton:pressed { background: #151722; }"));
 		connect(editColorsBtn, &QPushButton::clicked, this, [this]() {
 			openCustomColorPicker(false);
 		});
@@ -2978,11 +2360,11 @@ private:
 	QWidget *buildStatusBar() {
 		auto *bar = new QFrame(this);
 		bar->setStyleSheet(QStringLiteral(
-			"QFrame { background: #262B35; border: 1px solid #353D4C; border-radius: 3px; }"
-			"QLabel { color: #B8C1D1; font-size: 11px; }"
-			"QToolButton { background: #333A46; color: #EAEFF6; border: 1px solid #4A5364; "
-			"border-radius: 2px; padding: 1px 6px; font-size: 11px; }"
-			"QToolButton:hover { background: #414959; }"));
+			"QFrame { background: #11121B; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"
+			"QLabel { color: #9DA3BA; font-size: 11px; }"
+			"QToolButton { background: #1B1D29; color: #EAEFF6; border: 1px solid rgba(255,255,255,0.12); "
+			"border-radius: 5px; padding: 2px 7px; font-size: 11px; }"
+			"QToolButton:hover { background: #262938; }"));
 		auto *row = new QHBoxLayout(bar);
 		row->setContentsMargins(8, 4, 8, 4);
 		row->setSpacing(10);
@@ -3027,14 +2409,19 @@ private:
 	}
 
 	QWidget *buildBottomSaveBar() {
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const QString accHex = pal.primary.name(QColor::HexRgb);
+		const QString hovHex = pal.hover.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
+
 		auto *bar = new QFrame(this);
 		bar->setStyleSheet(QStringLiteral(
-			"QFrame { background: #22262E; }"
-			"QPushButton { background: #333A46; color: #F0F2F5; border: 1px solid #4B5568; "
-			"border-radius: 4px; padding: 7px 14px; font-size: 12px; }"
-			"QPushButton:hover { background: #414959; }"));
+			"QFrame { background: transparent; }"
+			"QPushButton { background: #1A1C28; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.14); "
+			"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; }"
+			"QPushButton:hover { background: #242738; border-color: rgba(255,255,255,0.24); }"));
 		auto *row = new QHBoxLayout(bar);
-		row->setContentsMargins(4, 4, 4, 2);
+		row->setContentsMargins(2, 4, 2, 2);
 		row->setSpacing(8);
 
 		auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), bar);
@@ -3046,10 +2433,9 @@ private:
 		saveOnceBtn->setAutoDefault(false);
 		saveOnceBtn->setDefault(false);
 		saveOnceBtn->setStyleSheet(QStringLiteral(
-			"QPushButton { background: #2D6CDF; color: #FFFFFF; border: 1px solid #4A87F5; "
-			"border-radius: 4px; padding: 7px 16px; font-size: 12px; font-weight: bold; }"
-			"QPushButton:hover { background: #3A79EC; }"
-			"QPushButton:pressed { background: #2359BE; }"));
+			"QPushButton { background: %1; color: %3; border: 1px solid %2; "
+			"border-radius: 8px; padding: 7px 16px; font-size: 12px; font-weight: 700; }"
+			"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 		connect(saveOnceBtn, &QPushButton::clicked, this, [this]() {
 			const QImage result = m_canvas->finalizeResultImage();
 			auto cb = m_onSaveOnce;
@@ -3267,13 +2653,18 @@ private:
 	}
 
 	void openCustomColorPicker(bool startWithSecondary) {
-		ColorPickerDialog picker(m_primaryColor, m_secondaryColor, startWithSecondary, this);
 		QPointer<PaintDialog> self(this);
-		if (picker.exec() != QDialog::Accepted || !self) {
+		const auto picked = Xenongram::PickObsidianDualColors(
+			m_primaryColor,
+			m_secondaryColor,
+			startWithSecondary,
+			this,
+			QStringLiteral("Палитра цветов Paint"));
+		if (!picked || !self) {
 			return;
 		}
-		const QColor picked1 = picker.color1();
-		const QColor picked2 = picker.color2();
+		const QColor picked1 = picked->color1;
+		const QColor picked2 = picked->color2;
 		const bool changed1 = (picked1 != m_primaryColor);
 		const bool changed2 = (picked2 != m_secondaryColor);
 
@@ -3287,7 +2678,7 @@ private:
 			addCustomSwatch(picked2);
 		}
 		if (!changed1 && !changed2) {
-			addCustomSwatch(picker.editedSecondary() ? picked2 : picked1);
+			addCustomSwatch(picked->editedSecondary ? picked2 : picked1);
 		}
 	}
 
@@ -3327,10 +2718,11 @@ private:
 		}
 		const QImage loaded(path);
 		if (loaded.isNull()) {
-			QMessageBox::warning(
+			ShowObsidianNotice(
 				this,
 				QStringLiteral("Ошибка загрузки"),
-				QStringLiteral("Не удалось прочитать выбранное изображение."));
+				QStringLiteral("Не удалось прочитать выбранное изображение."),
+				true);
 			return;
 		}
 		m_canvas->loadImageFitted(loaded);
@@ -3365,10 +2757,11 @@ private:
 				"QLineEdit { background: #15181F; color: #FFFFFF; border: 1px solid #E55353; "
 				"border-radius: 4px; padding: 6px 10px; font-size: 12px; }"));
 			m_styleNameEdit->setFocus();
-			QMessageBox::information(
+			ShowObsidianNotice(
 				this,
 				QStringLiteral("Название стиля"),
-				QStringLiteral("Введите название для сохранения стиля навсегда."));
+				QStringLiteral("Введите название для сохранения стиля навсегда."),
+				false);
 			return;
 		}
 		const QImage result = m_canvas->finalizeResultImage();

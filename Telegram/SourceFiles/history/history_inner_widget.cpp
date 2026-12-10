@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat_participant_status.h"
 #include "data/data_document.h"
 #include "data/data_file_click_handler.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_quote_box.h"
 #include "data/data_forum_topic.h"
@@ -1774,6 +1775,13 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		// paint the userpic if it intersects the painted rect
 		if (userpicTop + st::msgPhotoSize > clip.top()) {
 			const auto item = view->data();
+			const auto deletedOpacity = Xenongram::DeletedRenderOpacityForItem(item);
+			const auto opacityGuard = (deletedOpacity < 0.999)
+				? std::optional<ScopedPainterOpacity>(
+					std::in_place,
+					p,
+					p.opacity() * deletedOpacity)
+				: std::nullopt;
 			const auto shift = context.gestureHorizontal.visualTranslationFor(
 				item->id.bare);
 			if (shift) {

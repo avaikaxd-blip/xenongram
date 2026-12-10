@@ -187,7 +187,8 @@ void PrepareEntryCache(FakeEntry &entry) {
 HistoryItem *InstantiateLocalItem(
 		not_null<History*> history,
 		FakeEntry entry,
-		bool appendToSessionArchive) {
+		bool appendToSessionArchive,
+		MsgId overrideMsgId = MsgId(0)) {
 	auto &session = history->session();
 	auto &bucket = BucketFor(&session);
 	auto &meta = entry.meta;
@@ -204,7 +205,7 @@ HistoryItem *InstantiateLocalItem(
 	PrepareEntryCache(entry);
 
 	const auto fromId = ResolveSenderPeerId(history, meta);
-	const auto msgId = session.data().nextLocalMessageId();
+	const auto msgId = overrideMsgId ? overrideMsgId : session.data().nextLocalMessageId();
 	HistoryItemCommonFields fields;
 	fields.id = msgId;
 	fields.flags = MessageFlag::Local
@@ -224,6 +225,7 @@ HistoryItem *InstantiateLocalItem(
 		std::move(fields),
 		TextWithEntities{ .text = meta.text },
 		MTP_messageMediaEmpty());
+	rawCreated->setXenongramDeleted(meta.deleted);
 
 	const TimeId fakeEditDate = meta.edited ? TimeId(meta.date) : TimeId(0);
 	const QString extReplyAuthor = (meta.replyToMsgId == 0)
@@ -239,6 +241,7 @@ HistoryItem *InstantiateLocalItem(
 			extReplyText);
 	}
 
+	entry.lastPaintedMs = crl::now();
 	bucket.activeByItem.emplace(rawCreated, entry);
 	if (appendToSessionArchive) {
 		auto &arch = bucket.sessionArchive[history->peer->id];
@@ -409,6 +412,7 @@ void CreateLocalFakeBatch(
 		meta.text = src.text;
 		meta.markRead = src.markRead;
 		meta.edited = src.edited;
+		meta.deleted = src.deleted;
 		meta.useCustomBubble = src.useCustomBubble && !src.styleId.isEmpty();
 		meta.styleId = src.styleId.isEmpty()
 			? QStringLiteral("xenon")
@@ -496,8 +500,30 @@ HistoryItem *UpdateLocalFakeMessage(
 		|| (oldMeta.replyText != updated.replyText);
 
 	if (needsRecreate) {
+		const auto preservedMsgId = item->id;
 		RemoveLocalFakeMessage(item);
-		return CreateLocalFakeMessage(history, std::move(updated));
+		FakeEntry rebuiltEntry;
+		rebuiltEntry.meta = std::move(updated);
+		const auto created = InstantiateLocalItem(
+			history,
+			std::move(rebuiltEntry),
+			true,
+			preservedMsgId);
+		if (created) {
+			for (const auto &block : history->blocks) {
+				for (const auto &view : block->messages) {
+					const auto other = view->data();
+					if (const auto rep = other->Get<HistoryMessageReply>()) {
+						if (rep->fields().messageId == preservedMsgId) {
+							rep->updateData(other, true);
+							history->owner().requestItemResize(other);
+						}
+					}
+				}
+			}
+			history->owner().sendHistoryChangeNotifications();
+		}
+		return created;
 	}
 
 	it->second.meta = std::move(updated);
@@ -510,9 +536,22 @@ HistoryItem *UpdateLocalFakeMessage(
 		}
 	}
 
+	item->setXenongramDeleted(it->second.meta.deleted);
+	history->owner().notifyItemDataChange(item);
 	if (oldMeta.text != it->second.meta.text) {
 		item->setText(TextWithEntities{ .text = it->second.meta.text });
 		history->owner().requestItemTextRefresh(item);
+	}
+	for (const auto &block : history->blocks) {
+		for (const auto &view : block->messages) {
+			const auto other = view->data();
+			if (const auto rep = other->Get<HistoryMessageReply>()) {
+				if (rep->fields().messageId == item->id) {
+					rep->updateData(other, true);
+					history->owner().requestItemResize(other);
+				}
+			}
+		}
 	}
 	if (it->second.animated) {
 		TouchFakeAnimation(item);
@@ -637,6 +676,7 @@ void TouchFakeAnimation(not_null<const HistoryItem*> item) {
 					return;
 				}
 				auto &bucket = *bIt->second;
+				const auto now = crl::now();
 				bool anyPainted = false;
 				std::vector<not_null<const HistoryItem*>> items;
 				items.reserve(bucket.animatedItems.size());
@@ -645,7 +685,11 @@ void TouchFakeAnimation(not_null<const HistoryItem*> item) {
 				}
 				for (const auto &itemPtr : items) {
 					const auto nonConst = const_cast<HistoryItem*>(itemPtr.get());
-					if (nonConst->mainView()) {
+					const auto eIt = bucket.activeByItem.find(itemPtr);
+					const bool recentlyVisible = (eIt != bucket.activeByItem.end())
+						&& (eIt->second.lastPaintedMs == 0
+							|| (now - eIt->second.lastPaintedMs) <= 350);
+					if (nonConst->mainView() && recentlyVisible) {
 						nonConst->history()->owner().requestItemRepaint(nonConst);
 						anyPainted = true;
 					}
@@ -656,6 +700,27 @@ void TouchFakeAnimation(not_null<const HistoryItem*> item) {
 			});
 	}
 	if (bucket.animTimer && !bucket.animTimer->isActive()) {
+		bucket.animTimer->start();
+	}
+}
+
+void NoteFakeItemPainted(not_null<const HistoryItem*> item) {
+	if (!item->isLocal()) {
+		return;
+	}
+	const auto session = &item->history()->session();
+	auto &map = Buckets();
+	const auto bIt = map.find(session);
+	if (bIt == map.end()) {
+		return;
+	}
+	auto &bucket = *bIt->second;
+	const auto it = bucket.activeByItem.find(item);
+	if (it == bucket.activeByItem.end()) {
+		return;
+	}
+	it->second.lastPaintedMs = crl::now();
+	if (it->second.animated && bucket.animTimer && !bucket.animTimer->isActive()) {
 		bucket.animTimer->start();
 	}
 }
@@ -736,6 +801,7 @@ std::vector<FakeTemplate> LoadFakeTemplates() {
 			msg.replyToTemplateIndex = mo.value(QStringLiteral("reply_idx")).toInt(-1);
 			msg.markRead = mo.value(QStringLiteral("mark_read")).toBool(true);
 			msg.edited = mo.value(QStringLiteral("edited")).toBool(false);
+			msg.deleted = mo.value(QStringLiteral("deleted")).toBool(false);
 			msg.useCustomBubble = mo.value(QStringLiteral("custom_bubble")).toBool(false);
 			msg.styleId = mo.value(QStringLiteral("style_id")).toString();
 			msg.showSenderNameInPm = mo.value(QStringLiteral("show_name_pm")).toBool(false);
@@ -773,6 +839,7 @@ FakeTemplate SaveFakeTemplate(
 		mo.insert(QStringLiteral("reply_idx"), msg.replyToTemplateIndex);
 		mo.insert(QStringLiteral("mark_read"), msg.markRead);
 		mo.insert(QStringLiteral("edited"), msg.edited);
+		mo.insert(QStringLiteral("deleted"), msg.deleted);
 		mo.insert(QStringLiteral("custom_bubble"), msg.useCustomBubble);
 		mo.insert(QStringLiteral("style_id"), msg.styleId);
 		mo.insert(QStringLiteral("show_name_pm"), msg.showSenderNameInPm);

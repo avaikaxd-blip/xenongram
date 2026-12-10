@@ -24,6 +24,7 @@ struct FakeEntry {
 	double bgLuminance = 0.0;
 	bool bgIsBright = false;
 	bool animated = false;
+	mutable crl::time lastPaintedMs = 0;
 	QImage circularAvatar;
 };
 
@@ -54,6 +55,7 @@ void EraseFakeSessionForHistory(not_null<History*> history);
 void EnsureFakeMessagesLoaded(not_null<History*> history);
 
 void TouchFakeAnimation(not_null<const HistoryItem*> item);
+void NoteFakeItemPainted(not_null<const HistoryItem*> item);
 [[nodiscard]] not_null<const Ui::ChatStyle*> ContrastChatStyle(bool lightBubble);
 
 // Persistent batch templates for Panel 2 (saved permanently on disk).

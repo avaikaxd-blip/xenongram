@@ -41,6 +41,7 @@ public:
 	int marginBottom() const override;
 	bool isHidden() const override;
 	void draw(Painter &p, const PaintContext &context) const override;
+	void drawContent(Painter &p, const PaintContext &context, QRect g) const;
 	PointState pointState(QPoint point) const override;
 	TextState textState(
 		QPoint point,

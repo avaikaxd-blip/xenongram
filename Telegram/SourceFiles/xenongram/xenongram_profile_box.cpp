@@ -993,7 +993,7 @@ void LocalProfileBox::refreshSummary() {
 	}
 	_overrideBadge->show();
 	if (ov->frozen.value_or(false)) {
-		_overrideBadge->setText(QStringLiteral("Заморожен ❄️"));
+		_overrideBadge->setText(QStringLiteral("Заморожен"));
 	} else if (ov->deleted.value_or(false)) {
 		_overrideBadge->setText(QStringLiteral("Удалён"));
 	} else {
@@ -1304,12 +1304,12 @@ void LocalProfileBox::buildUi() {
 		page0->widget(),
 		QStringLiteral("Состояние аккаунта и метки"),
 		_isSelf
-			? QStringLiteral("Заморозка включает системный баннер в чатах, блок отправки и вид Deleted + ❄️.")
+			? QStringLiteral("Заморозка включает системный баннер в чатах, блок отправки и вид Deleted со статусом.")
 			: QStringLiteral("Заморозка или удаление делают профиль идентичным реальному Telegram."));
 	auto *stateLayout = qobject_cast<QVBoxLayout*>(stateCard->layout());
 
 	auto *frozenCheck = new QCheckBox(
-		QStringLiteral("Заморозить аккаунт (Deleted Account + ❄️ снежинка)"),
+		QStringLiteral("Заморозить аккаунт (Deleted Account + снежинка)"),
 		stateCard);
 	frozenCheck->setObjectName(QStringLiteral("XenonCheck"));
 	frozenCheck->setChecked(currentOverride.frozen.value_or(false));
@@ -1370,7 +1370,7 @@ void LocalProfileBox::buildUi() {
 		appealDaysSpin->setRange(1, 90);
 		appealDaysSpin->setSuffix(QStringLiteral(" дн."));
 		appealDaysSpin->setValue(currentOverride.freezeAppealDays.value_or(30));
-		previewFreezeBoxBtn = new QPushButton(QStringLiteral("❄️ Окно заморозки"), stateCard);
+		previewFreezeBoxBtn = new QPushButton(QStringLiteral("Окно заморозки"), stateCard);
 		previewFreezeBoxBtn->setObjectName(QStringLiteral("XenonBtn"));
 		previewFreezeBoxBtn->setCursor(Qt::PointingHandCursor);
 		freezeOptsRow->addWidget(appealLbl);
@@ -2074,16 +2074,37 @@ void LocalProfileBox::buildUi() {
 	};
 	auto pendingThumbs = std::make_shared<std::vector<PendingEmojiThumb>>();
 	{
-		auto *snowBtn = new QPushButton(QStringLiteral("❄️"), emojiCard);
+		QPixmap snowIconPix(32, 32);
+		snowIconPix.fill(Qt::transparent);
+		snowIconPix.setDevicePixelRatio(2.0);
+		{
+			QPainter sp(&snowIconPix);
+			sp.setRenderHint(QPainter::Antialiasing, true);
+			sp.setPen(QPen(QColor(135, 215, 255), 1.35, Qt::SolidLine, Qt::RoundCap));
+			sp.translate(8.0, 8.0);
+			for (int k = 0; k < 3; ++k) {
+				sp.save();
+				sp.rotate(k * 60.0);
+				sp.drawLine(QPointF(0, -5.5), QPointF(0, 5.5));
+				sp.drawLine(QPointF(-2.0, -3.5), QPointF(0, -1.8));
+				sp.drawLine(QPointF(2.0, -3.5), QPointF(0, -1.8));
+				sp.drawLine(QPointF(-2.0, 3.5), QPointF(0, 1.8));
+				sp.drawLine(QPointF(2.0, 3.5), QPointF(0, 1.8));
+				sp.restore();
+			}
+		}
+		auto *snowBtn = new QPushButton(emojiCard);
+		snowBtn->setIcon(QIcon(snowIconPix));
+		snowBtn->setIconSize(QSize(18, 18));
 		snowBtn->setObjectName(QStringLiteral("XenonEmojiTile"));
 		snowBtn->setCursor(Qt::PointingHandCursor);
-		snowBtn->setToolTip(QStringLiteral("Оригинальная анимированная снежинка Telegram ❄️"));
+		snowBtn->setToolTip(QStringLiteral("Оригинальная анимированная снежинка Telegram"));
 		QObject::connect(snowBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 			const auto u = resolveUser();
 			if (!u) {
 				return;
 			}
-			showStatus(QStringLiteral("Загружаем оригинальную снежинку Telegram ❄️..."));
+			showStatus(QStringLiteral("Загружаем оригинальную снежинку Telegram..."));
 			FetchTelegramSnowflakeDocumentId(
 				&u->session(),
 				crl::guard(this, [=](DocumentId snowId) {
@@ -2103,7 +2124,7 @@ void LocalProfileBox::buildUi() {
 					SetEmojiStatusOverride(target, EmojiStatusId{
 						.documentId = snowId,
 					});
-					showStatus(QStringLiteral("Оригинальная снежинка Telegram ❄️ установлена в статус."));
+					showStatus(QStringLiteral("Оригинальная снежинка Telegram установлена в статус."));
 				}));
 		}));
 		emojiRow->addWidget(snowBtn);

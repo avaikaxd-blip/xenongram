@@ -33,12 +33,15 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_utilities.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_deleted_store.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_credits.h"
 
 namespace HistoryView {
 namespace {
+
+constexpr auto kDeletedTrashWidth = 14;
 
 [[nodiscard]] QString SchedulePeriodText(TimeId period) {
 	struct Entry {
@@ -175,10 +178,26 @@ TextState BottomInfo::textState(
 	if (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending)) {
 		withTicksWidth += st::historySendStateSpace;
 	}
+	const auto trashWidth = (_data.flags & Data::Flag::Deleted)
+		? kDeletedTrashWidth
+		: 0;
+	if (trashWidth > 0) {
+		const auto trashRect = QRect(
+			width() - withTicksWidth - trashWidth,
+			0,
+			trashWidth,
+			st::msgDateFont->height);
+		if (trashRect.contains(position)) {
+			result.customTooltip = true;
+			result.customTooltipText = QStringLiteral("Удалённое сообщение");
+			return result;
+		}
+	}
 	if (!_views.isEmpty()) {
 		const auto viewsWidth = _views.maxWidth();
 		const auto right = width()
 			- withTicksWidth
+			- trashWidth
 			- ((_data.flags & Data::Flag::Pinned) ? st::historyPinWidth : 0)
 			- st::historyViewsSpace
 			- st::historyViewsWidth
@@ -307,6 +326,19 @@ void BottomInfo::paint(
 		position.y(),
 		authorEditedWidth,
 		outerWidth);
+
+	if (_data.flags & Data::Flag::Deleted) {
+		right -= kDeletedTrashWidth;
+		const auto iconX = leftToRight
+			? (right + 1)
+			: (outerWidth - right - kDeletedTrashWidth + 1);
+		const auto iconY = position.y()
+			+ (st::msgDateFont->height - 11) / 2;
+		Xenongram::PaintDeletedTrashIcon(
+			p,
+			QRectF(iconX, iconY, 11.0, 11.0),
+			p.pen().color());
+	}
 
 	if (_data.flags & Data::Flag::Silent) {
 		const auto &icon = inverted
@@ -613,6 +645,9 @@ QSize BottomInfo::countOptimalSize() {
 	if (_data.flags & Data::Flag::Pinned) {
 		width += st::historyPinWidth;
 	}
+	if (_data.flags & Data::Flag::Deleted) {
+		width += kDeletedTrashWidth;
+	}
 	if (_data.flags & Data::Flag::Silent) {
 		width += st::historySilentWidth;
 	}
@@ -682,6 +717,9 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 	}
 	if (item->isPinned() && message->context() != Context::Pinned) {
 		result.flags |= Flag::Pinned;
+	}
+	if (item->isXenongramDeleted()) {
+		result.flags |= Flag::Deleted;
 	}
 	if (message->context() == Context::ShortcutMessages) {
 		result.flags |= Flag::Shortcut;

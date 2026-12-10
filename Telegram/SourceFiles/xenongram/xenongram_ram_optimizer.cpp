@@ -35,10 +35,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram {
 namespace {
 
-constexpr auto kDefaultPixmapCacheLimitKb = 2048; // 2 MB active cap.
-constexpr auto kMinimizedPixmapCacheLimitKb = 512; // 512 KB minimized cap.
-constexpr auto kGovernorPollIntervalMs = 4500;
-constexpr auto kChatSwitchTrimDelayMs = 6000;
+constexpr auto kDefaultPixmapCacheLimitKb = 24576; // 24 MB active cap avoids thumbnail/userpic thrashing.
+constexpr auto kMinimizedPixmapCacheLimitKb = 2048; // 2 MB minimized cap.
+constexpr auto kGovernorPollIntervalMs = 12000;
+constexpr auto kChatSwitchTrimDelayMs = 15000;
 
 base::weak_ptr<Main::Session> GlobalSession;
 base::weak_ptr<Window::SessionController> GlobalController;
@@ -62,7 +62,9 @@ void ExecuteMemoryActions(uint32_t actions) {
 	const auto minimized = IsWindowMinimizedOrInactive();
 	xg_anim_set_window_inactive(minimized);
 	if (actions & 1u) {
-		QPixmapCache::clear();
+		if (minimized) {
+			QPixmapCache::clear();
+		}
 		QPixmapCache::setCacheLimit(
 			minimized ? kMinimizedPixmapCacheLimitKb : kDefaultPixmapCacheLimitKb);
 		xg_release_thread_scratch();
@@ -171,22 +173,21 @@ QImage CompressedImage::toImage() const {
 
 void ConfigureLowRamStartup() {
 #ifdef __GLIBC__
-	// Keep glibc arena count at 1 to eliminate multi-arena heap retention.
-	mallopt(M_ARENA_MAX, 1);
-	// Direct >=16 KiB buffers (QImages, stickers, thumbnails, video frames) via mmap
-	// so munmap returns physical RAM pages immediately instead of pinning brk [heap].
-	mallopt(M_MMAP_THRESHOLD, 16 * 1024);
+	// Allow 2 arenas (fits dual-core CPU without cross-thread contention) while capping heap bloat.
+	mallopt(M_ARENA_MAX, 2);
+	// Only mmap >=256 KiB buffers directly so normal QImages/QStrings reuse glibc arena bins
+	// without triggering Linux kernel mmap/munmap page-fault storms during scrolling.
+	mallopt(M_MMAP_THRESHOLD, 256 * 1024);
 	mallopt(M_MMAP_MAX, 65536);
-	// Aggressively trim trailing heap pages back to OS.
-	mallopt(M_TRIM_THRESHOLD, 16 * 1024);
-	mallopt(M_TOP_PAD, 0);
+	mallopt(M_TRIM_THRESHOLD, 256 * 1024);
+	mallopt(M_TOP_PAD, 64 * 1024);
 #endif // __GLIBC__
 }
 
 void ConfigureQtCaches() {
 	QPixmapCache::setCacheLimit(kDefaultPixmapCacheLimitKb);
 #if QT_VERSION >= QT_VERSION_CHECK(6, 0, 0)
-	QImageReader::setAllocationLimit(32);
+	QImageReader::setAllocationLimit(128);
 #endif // Qt >= 6.0
 }
 
@@ -203,7 +204,8 @@ void InitRamGovernor(
 			GlobalChatSwitchTimer->setSingleShot(true);
 			GlobalChatSwitchTimer->setInterval(kChatSwitchTrimDelayMs);
 			QObject::connect(GlobalChatSwitchTimer, &QTimer::timeout, [] {
-				ExecuteMemoryActions(1u | 2u);
+				// Re-evaluate pressure rather than blindly wiping caches after every chat switch.
+				ScheduleMemoryTrim(false);
 			});
 		}
 		if (GlobalSubscribedController.get() != controller) {

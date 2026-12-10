@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_media_types.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "data/data_replies_list.h"
 #include "data/data_saved_messages.h"
@@ -744,6 +745,7 @@ void History::destroyMessage(not_null<HistoryItem*> item) {
 		return media ? media->document() : nullptr;
 	}();
 
+	Xenongram::ForgetDeletedItem(item);
 	owner().unregisterMessage(item);
 	if (CanHoldItemNotification(item)) {
 		Core::App().notifications().clearFromItem(item);
@@ -4294,6 +4296,7 @@ void History::checkLocalMessages() {
 		return (date >= firstDate && date < lastDate);
 	};
 	Xenongram::EnsureFakeMessagesLoaded(this);
+	Xenongram::EnsureDeletedMessagesLoaded(this, firstDate, lastDate);
 	for (const auto &item : _clientSideMessages) {
 		if (!item->mainView() && goodDate(item->date())) {
 			insertMessageToBlocks(item);
@@ -4479,6 +4482,7 @@ void History::clear(ClearType type, bool markEmpty) {
 		_loadedAtTop = _loadedAtBottom = markEmpty;
 	} else {
 		Xenongram::EraseFakeSessionForHistory(this);
+		Xenongram::EraseDeletedForHistory(this);
 		// Leave the 'sending' messages in local messages.
 		auto local = std::vector<not_null<HistoryItem*>>();
 		local.reserve(_clientSideMessages.size());

@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_thumbnails.h"
 #include "ui/ui_utility.h"
 #include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_emoji_overrides.h"
 
 #include "styles/style_chat.h"
 
@@ -254,6 +255,10 @@ void CustomEmojiLoader::load(Fn<void(LoadResult)> loaded) {
 				.media = load->document->createMediaView(),
 				.loaded = std::move(loaded),
 			});
+			if (Xenongram::HasEmojiOverride(load->document->id)) {
+				check();
+				return;
+			}
 			load->process->media->owner()->resetCancelled();
 			load->process->media->checkStickerLarge();
 			if (load->process->media->loaded()) {
@@ -310,6 +315,10 @@ void CustomEmojiLoader::startCacheLookup(
 		not_null<Lookup*> lookup,
 		Fn<void(LoadResult)> loaded) {
 	const auto document = lookup->document;
+	if (Xenongram::HasEmojiOverride(document->id)) {
+		loadNoCache(document, std::move(loaded));
+		return;
+	}
 	const auto key = cacheKey(document);
 	if (!key) {
 		loadNoCache(document, std::move(loaded));
@@ -367,8 +376,9 @@ void CustomEmojiLoader::check() {
 
 	const auto media = load->process->media.get();
 	const auto document = media->owner();
-	const auto data = media->bytes();
-	const auto filepath = document->filepath();
+	const auto overrideBytes = Xenongram::GetEmojiOverrideTgs(document->id);
+	const auto data = overrideBytes.isEmpty() ? media->bytes() : overrideBytes;
+	const auto filepath = overrideBytes.isEmpty() ? document->filepath() : QString();
 	if (data.isEmpty() && filepath.isEmpty()) {
 		return;
 	}
@@ -383,7 +393,11 @@ void CustomEmojiLoader::check() {
 			tag,
 			sizeOverride);
 	};
+	const bool isOverridden = !overrideBytes.isEmpty();
 	auto put = [=, key = cacheKey(document)](QByteArray value) {
+		if (isOverridden) {
+			return;
+		}
 		const auto size = value.size();
 		if (size <= Storage::kMaxFileInMemory) {
 			document->owner().cacheBigFile().put(key, std::move(value));
@@ -391,8 +405,10 @@ void CustomEmojiLoader::check() {
 			LOG(("Data Error: Cached emoji size too big: %1.").arg(size));
 		}
 	};
-	const auto type = document->sticker()->type;
-	auto generator = [=, bytes = Lottie::ReadContent(data, filepath)]()
+	const auto type = isOverridden
+		? StickerType::Tgs
+		: document->sticker()->type;
+	auto generator = [=, bytes = isOverridden ? overrideBytes : Lottie::ReadContent(data, filepath)]()
 	-> std::unique_ptr<Ui::FrameGenerator> {
 		switch (type) {
 		case StickerType::Tgs:
@@ -770,6 +786,17 @@ QString CustomEmojiManager::lookupSetName(uint64 setId) {
 	const auto &sets = _owner->stickers().sets();
 	const auto i = sets.find(setId);
 	return (i != end(sets)) ? i->second->title : QString();
+}
+
+void CustomEmojiManager::reloadOverriddenEmoji(DocumentId documentId) {
+	if (!documentId) {
+		return;
+	}
+	for (auto &instances : _instances) {
+		if (const auto it = instances.find(documentId); it != instances.end()) {
+			it->second->reloadFromLoader();
+		}
+	}
 }
 
 void CustomEmojiManager::request() {

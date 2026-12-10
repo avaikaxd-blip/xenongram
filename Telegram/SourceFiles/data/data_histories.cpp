@@ -35,6 +35,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "iv/iv_rich_page.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 
 namespace Data {
@@ -1034,13 +1035,30 @@ void Histories::deleteMessages(const MessageIdsList &ids, bool revoke) {
 			} else if (item->isEphemeral()) {
 				_owner->session().ephemeralMessages().deleteMessage(item);
 				continue;
-			}
-			remove.push_back(item);
-			if (item->isRegular()) {
-				history->rememberDeletedMessage(itemId.msg);
-				idsByPeer[history].push_back(MTP_int(itemId.msg));
 			} else if (Xenongram::IsLocalFakeMessage(item)) {
+				remove.push_back(item);
 				Xenongram::EraseFakeSessionItem(item);
+				continue;
+			} else if (item->isXenongramDeleted()) {
+				Xenongram::PermanentlyEraseDeletedItem(item);
+				continue;
+			}
+			const bool preserveSelf = Xenongram::AntiDeleteEnabled()
+				&& Xenongram::AntiDeleteSelfEnabled()
+				&& item->isRegular()
+				&& !item->isService()
+				&& !item->isSending()
+				&& !item->hasFailed();
+			if (item->isRegular()) {
+				if (!preserveSelf) {
+					history->rememberDeletedMessage(itemId.msg);
+				}
+				idsByPeer[history].push_back(MTP_int(itemId.msg));
+			}
+			if (preserveSelf) {
+				Xenongram::MarkItemDeletedByServer(item, true);
+			} else {
+				remove.push_back(item);
 			}
 		}
 	}

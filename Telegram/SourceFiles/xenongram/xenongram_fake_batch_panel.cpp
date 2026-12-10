@@ -640,6 +640,12 @@ void FakeBatchPanel::addRow(const FakeTemplateMessage &initial, bool focusText) 
 	w.editedCheck->setChecked(initial.edited);
 	flagsRow->addWidget(w.editedCheck);
 
+	w.deletedCheck = new QCheckBox(QStringLiteral("удал."), card);
+	w.deletedCheck->setObjectName(QStringLiteral("XenonCheck"));
+	w.deletedCheck->setToolTip(QStringLiteral("Удалённое фейковое смс (прозрачность 75% + корзина)"));
+	w.deletedCheck->setChecked(initial.deleted);
+	flagsRow->addWidget(w.deletedCheck);
+
 	w.showNameInPmCheck = new QCheckBox(QStringLiteral("Имя в ЛС"), card);
 	w.showNameInPmCheck->setObjectName(QStringLiteral("XenonCheck"));
 	w.showNameInPmCheck->setChecked(initial.showSenderNameInPm);
@@ -842,6 +848,7 @@ FakeTemplateMessage FakeBatchPanel::readRow(int index) const {
 	out.offsetSeconds = w.offsetSpin ? w.offsetSpin->value() : 0;
 	out.markRead = w.readCheck ? w.readCheck->isChecked() : true;
 	out.edited = w.editedCheck ? w.editedCheck->isChecked() : false;
+	out.deleted = w.deletedCheck ? w.deletedCheck->isChecked() : false;
 	out.showSenderNameInPm = w.showNameInPmCheck
 		? w.showNameInPmCheck->isChecked()
 		: false;

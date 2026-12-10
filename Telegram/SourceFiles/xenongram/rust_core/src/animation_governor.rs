@@ -28,6 +28,12 @@ pub extern "C" fn xg_anim_current_pressure() -> u32 {
 /// Returns 0 when full native 60fps should run unobstructed, or a smooth interval (33/42/50/250ms)
 /// under heavy simultaneous animations or inactive window state so UI scrolling stays locked at 0 lag.
 #[no_mangle]
+pub extern "C" fn xg_anim_is_scrolling(now_ms: u64) -> bool {
+    let last = LAST_SCROLL_MS.load(Ordering::Relaxed);
+    last != 0 && now_ms.saturating_sub(last) < 130
+}
+
+#[no_mangle]
 pub extern "C" fn xg_anim_lottie_pace_ms(active_count: u32, now_ms: u64) -> u32 {
     ACTIVE_LOTTIE_COUNT.store(active_count, Ordering::Relaxed);
 
@@ -99,20 +105,58 @@ pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 
     let pressure = xg_anim_current_pressure();
     if is_geometry_moving {
         if pressure >= 24 {
-            56
+            60
         } else if pressure >= 12 {
-            42
+            45
         } else {
             33
         }
     } else {
         // Stationary glass bar: animations behind the bar don't need 40fps full widget-tree re-renders!
         if pressure >= 24 {
-            240
+            280
         } else if pressure >= 8 {
-            160
+            200
         } else {
-            110
+            140
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pacing_scales_under_pressure_and_inactive_state() {
+        xg_anim_set_window_inactive(false);
+        xg_anim_notify_scroll(0);
+        assert_eq!(xg_anim_lottie_pace_ms(2, 10_000), 0);
+        assert!(xg_anim_lottie_pace_ms(16, 10_000) >= 42);
+        assert_eq!(xg_anim_backdrop_interval_ms(true), 60);
+        xg_anim_set_window_inactive(true);
+        assert_eq!(xg_anim_lottie_pace_ms(1, 10_000), 250);
+        assert_eq!(xg_anim_backdrop_interval_ms(false), 1000);
+        xg_anim_set_window_inactive(false);
+    }
+
+    #[test]
+    fn emoji_quantization_snaps_to_bucket() {
+        xg_anim_set_window_inactive(false);
+        xg_anim_lottie_pace_ms(0, 1_000);
+        let q = xg_anim_quantize_emoji_ms(1_000, 1_003, 2);
+        assert!(q >= 1_004);
+        assert_eq!(q % 16, 0);
+    }
+
+    #[test]
+    fn scroll_burst_window_expires_after_130ms() {
+        xg_anim_notify_scroll(0);
+        assert!(!xg_anim_is_scrolling(5_000));
+        xg_anim_notify_scroll(5_000);
+        assert!(xg_anim_is_scrolling(5_050));
+        assert!(xg_anim_is_scrolling(5_129));
+        assert!(!xg_anim_is_scrolling(5_130));
+        xg_anim_notify_scroll(0);
     }
 }

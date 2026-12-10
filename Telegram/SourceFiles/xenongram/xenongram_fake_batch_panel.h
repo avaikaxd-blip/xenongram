@@ -77,6 +77,7 @@ private:
 		QSpinBox *offsetSpin = nullptr;
 		QCheckBox *readCheck = nullptr;
 		QCheckBox *editedCheck = nullptr;
+		QCheckBox *deletedCheck = nullptr;
 		QCheckBox *showNameInPmCheck = nullptr;
 	};
 

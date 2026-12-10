@@ -76,6 +76,32 @@ std::map<PeerOverrideKey, LocalProfileOverride> &ProfileMap() {
 	return entries;
 }
 
+std::atomic<uint64_t> gOverridePeerBloom{0};
+
+[[nodiscard]] constexpr uint64_t BloomMaskForPeer(uint64_t rawId) noexcept {
+	const uint64_t h1 = (rawId * 11400714819323198485ULL) >> 58;
+	const uint64_t h2 = ((rawId ^ (rawId >> 17)) * 14029467366897019727ULL) >> 58;
+	return (uint64_t(1) << h1) | (uint64_t(1) << h2);
+}
+
+[[nodiscard]] inline bool PeerMaybeOverridden(PeerId peerId) noexcept {
+	const uint64_t bloom = gOverridePeerBloom.load(std::memory_order_acquire);
+	if (bloom == 0) {
+		return false;
+	}
+	const uint64_t mask = BloomMaskForPeer(peerId.value);
+	return (bloom & mask) == mask;
+}
+
+void RebuildOverrideBloomLocked() {
+	uint64_t bloom = 0;
+	for (const auto &[k, v] : ProfileMap()) {
+		(void)v;
+		bloom |= BloomMaskForPeer(k.peerId.value);
+	}
+	gOverridePeerBloom.store(bloom, std::memory_order_release);
+}
+
 thread_local int gApplyingDepth = 0;
 thread_local int gCapturingSnapshotDepth = 0;
 
@@ -497,6 +523,7 @@ void UpdateOverrideAndApply(
 		if (!entry.hasAnyOverride()) {
 			ProfileMap().erase(key);
 		}
+		RebuildOverrideBloomLocked();
 	}
 	ApplyEffectiveState(user, copy, changes);
 }
@@ -534,12 +561,18 @@ bool LocalProfileOverride::hasAnyOverride() const {
 }
 
 bool HasProfileOverride(not_null<const PeerData*> peer) {
+	if (!PeerMaybeOverridden(peer->id)) {
+		return false;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	return ProfileMap().contains({ &peer->session(), peer->id });
 }
 
 std::optional<LocalProfileOverride> GetProfileOverride(
 		not_null<const PeerData*> peer) {
+	if (!PeerMaybeOverridden(peer->id)) {
+		return std::nullopt;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	if (it == ProfileMap().end()) {
@@ -549,7 +582,7 @@ std::optional<LocalProfileOverride> GetProfileOverride(
 }
 
 bool IsPeerLocallyFrozen(not_null<const PeerData*> peer) {
-	if (gCapturingSnapshotDepth > 0) {
+	if (gCapturingSnapshotDepth > 0 || !PeerMaybeOverridden(peer->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -562,6 +595,9 @@ bool IsSelfLocallyFrozen(not_null<const Main::Session*> session) {
 }
 
 int SelfFreezeAppealDays(not_null<const Main::Session*> session) {
+	if (!PeerMaybeOverridden(session->user()->id)) {
+		return 30;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ session.get(), session->user()->id });
 	if (it != ProfileMap().end() && it->second.freezeAppealDays.has_value()) {
@@ -571,7 +607,7 @@ int SelfFreezeAppealDays(not_null<const Main::Session*> session) {
 }
 
 bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
-	if (gCapturingSnapshotDepth > 0) {
+	if (gCapturingSnapshotDepth > 0 || !PeerMaybeOverridden(peer->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -592,7 +628,7 @@ bool IsPeerLocallyDeleted(not_null<const PeerData*> peer) {
 }
 
 bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer) {
-	if (gCapturingSnapshotDepth > 0) {
+	if (gCapturingSnapshotDepth > 0 || !PeerMaybeOverridden(peer->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -606,6 +642,9 @@ bool IsPeerLocallyInaccessible(not_null<const PeerData*> peer) {
 std::shared_ptr<QImage> CustomAvatarImage(
 		not_null<const PeerData*> peer,
 		uint64 *revisionOut) {
+	if (!PeerMaybeOverridden(peer->id)) {
+		return nullptr;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	if (it == ProfileMap().end()
@@ -619,6 +658,9 @@ std::shared_ptr<QImage> CustomAvatarImage(
 }
 
 std::vector<Data::SavedStarGift> CustomGifts(not_null<const PeerData*> peer) {
+	if (!PeerMaybeOverridden(peer->id)) {
+		return {};
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	if (it == ProfileMap().end()
@@ -629,6 +671,9 @@ std::vector<Data::SavedStarGift> CustomGifts(not_null<const PeerData*> peer) {
 }
 
 int CustomGiftsCount(not_null<const PeerData*> peer) {
+	if (!PeerMaybeOverridden(peer->id)) {
+		return 0;
+	}
 	QMutexLocker lock(&ProfileMutex());
 	const auto it = ProfileMap().find({ &peer->session(), peer->id });
 	if (it == ProfileMap().end()
@@ -1245,6 +1290,7 @@ void ResetProfileOverride(not_null<UserData*> user) {
 		}
 		copy.original = it->second.original;
 		ProfileMap().erase(it);
+		RebuildOverrideBloomLocked();
 	}
 	if (copy.original.captured) {
 		ApplyEffectiveState(user, copy);
@@ -1557,7 +1603,7 @@ bool InterceptServerName(
 		const QString &newLastName,
 		const QString &newPhoneName,
 		const QString &newUsername) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1587,7 +1633,7 @@ bool InterceptServerName(
 bool InterceptServerPhone(
 		not_null<UserData*> user,
 		const QString &newPhone) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1604,7 +1650,7 @@ bool InterceptServerPhone(
 bool InterceptServerUsernames(
 		not_null<UserData*> user,
 		const Data::Usernames &newUsernames) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1621,7 +1667,7 @@ bool InterceptServerUsernames(
 UserDataFlags FilterServerFlags(
 		not_null<UserData*> user,
 		UserDataFlags which) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return which;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1688,7 +1734,7 @@ bool InterceptServerPersonalChannel(
 		not_null<UserData*> user,
 		ChannelId channelId,
 		MsgId messageId) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1706,7 +1752,7 @@ bool InterceptServerPersonalChannel(
 bool InterceptServerAbout(
 		not_null<PeerData*> peer,
 		const QString &newAbout) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(peer->id)) {
 		return false;
 	}
 	const auto user = peer->asUser();
@@ -1727,7 +1773,7 @@ bool InterceptServerAbout(
 bool InterceptServerEmojiStatus(
 		not_null<PeerData*> peer,
 		EmojiStatusId emojiStatusId) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(peer->id)) {
 		return false;
 	}
 	const auto user = peer->asUser();
@@ -1748,7 +1794,7 @@ bool InterceptServerEmojiStatus(
 bool InterceptServerBotVerifyDetails(
 		not_null<UserData*> user,
 		const Ui::BotVerifyDetails &details) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1769,7 +1815,7 @@ bool InterceptServerBotVerifyDetails(
 bool InterceptServerBotVerifyIcon(
 		not_null<UserData*> user,
 		DocumentId iconId) {
-	if (IsApplyingOverride()) {
+	if (IsApplyingOverride() || !PeerMaybeOverridden(user->id)) {
 		return false;
 	}
 	QMutexLocker lock(&ProfileMutex());
@@ -1799,6 +1845,7 @@ void UnregisterSession(not_null<Main::Session*> session) {
 			++it;
 		}
 	}
+	RebuildOverrideBloomLocked();
 	auto &vcache = VerifyIconCache();
 	for (auto it = vcache.begin(); it != vcache.end();) {
 		if (it->first.first == session) {
