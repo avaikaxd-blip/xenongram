@@ -1929,10 +1929,10 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 
 	const auto extraLeft = std::max(
 		16,
-		int(std::ceil(std::max(0., -gestureShift))) + 24);
+		int(std::ceil(std::max(0.0, double(-gestureShift)))) + 24);
 	const auto extraRight = std::max(
 		28,
-		int(std::ceil(selectionTranslation + std::max(0., gestureShift))) + 28);
+		int(std::ceil(double(selectionTranslation) + std::max(0.0, double(gestureShift)))) + 28);
 	const auto bounds = QRect(
 		-extraLeft,
 		-4,
