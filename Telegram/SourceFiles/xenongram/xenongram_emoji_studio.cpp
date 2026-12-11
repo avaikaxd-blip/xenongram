@@ -56,6 +56,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QImage>
 #include <QtGui/QKeySequence>
 #include <QtGui/QLinearGradient>
+#include <QtGui/QContextMenuEvent>
 #include <QtGui/QMouseEvent>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
@@ -76,6 +77,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QLineEdit>
 #include <QtWidgets/QListWidget>
+#include <QtWidgets/QMenu>
 #include <QtWidgets/QPushButton>
 #include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
@@ -102,7 +104,7 @@ namespace Xenongram {
 namespace {
 
 constexpr int kMaxUndoHistory = 40;
-constexpr int kPreviewRenderBox = 240;
+constexpr int kPreviewRenderBox = 384;
 constexpr int kHitProbeBox = 96;
 constexpr int kMaxBBoxCacheEntries = 256;
 
@@ -135,9 +137,22 @@ void EnsureStudioFontsRegistered() {
 		QStringLiteral("Roboto"),
 		QStringLiteral("Oswald"),
 		QStringLiteral("Bebas Neue"),
+		QStringLiteral("Poppins"),
+		QStringLiteral("Raleway"),
+		QStringLiteral("Comfortaa"),
+		QStringLiteral("Caveat"),
+		QStringLiteral("Lobster"),
+		QStringLiteral("Pacifico"),
+		QStringLiteral("Playfair Display"),
+		QStringLiteral("Merriweather"),
+		QStringLiteral("Press Start 2P"),
+		QStringLiteral("Source Sans 3"),
+		QStringLiteral("Source Serif 4"),
 		QStringLiteral("Noto Sans"),
 		QStringLiteral("Noto Serif"),
+		QStringLiteral("Noto Sans Mono"),
 		QStringLiteral("Ubuntu"),
+		QStringLiteral("Ubuntu Mono"),
 		QStringLiteral("DejaVu Sans"),
 		QStringLiteral("DejaVu Serif"),
 		QStringLiteral("DejaVu Sans Mono"),
@@ -146,12 +161,17 @@ void EnsureStudioFontsRegistered() {
 		QStringLiteral("Liberation Mono"),
 		QStringLiteral("JetBrains Mono"),
 		QStringLiteral("Fira Sans"),
+		QStringLiteral("Fira Code"),
+		QStringLiteral("Cascadia Code"),
 		QStringLiteral("PT Sans"),
 		QStringLiteral("PT Serif"),
+		QStringLiteral("PT Mono"),
 		QStringLiteral("Cantarell"),
 		QStringLiteral("Impact"),
 		QStringLiteral("Georgia"),
 		QStringLiteral("Arial"),
+		QStringLiteral("Times New Roman"),
+		QStringLiteral("Courier New"),
 	};
 	const QStringList allFamilies = QFontDatabase::families();
 	auto isUsable = [](const QString &fam) {
@@ -178,21 +198,22 @@ void EnsureStudioFontsRegistered() {
 			}
 		}
 	}
+	QStringList rest;
 	for (const QString &fam : allFamilies) {
 		if (out.contains(fam) || !isUsable(fam)) {
 			continue;
 		}
 		const auto systems = QFontDatabase::writingSystems(fam);
 		if (systems.contains(QFontDatabase::Cyrillic)
-			|| systems.contains(QFontDatabase::Latin)) {
-			out.push_back(fam);
-			if (out.size() >= 64) {
-				break;
-			}
+			|| systems.contains(QFontDatabase::Latin)
+			|| systems.contains(QFontDatabase::Any)) {
+			rest.push_back(fam);
 		}
 	}
+	rest.sort(Qt::CaseInsensitive);
+	out.append(rest);
 	if (out.isEmpty()) {
-		out = allFamilies.mid(0, 24);
+		out = allFamilies;
 	}
 	return out;
 }
@@ -268,14 +289,108 @@ void StyleDarkCombo(QComboBox *combo) {
 	return false;
 }
 
+class LayerRowWidget final : public QWidget {
+public:
+	LayerRowWidget(
+		QListWidget *list,
+		QListWidgetItem *item,
+		bool checked,
+		const QString &labelText,
+		const QString &tooltipText,
+		bool hasParent,
+		bool inSoloPreview,
+		std::function<void(bool)> onToggleVisible,
+		std::function<void()> onTogglePreview,
+		std::function<void(const QPoint &globalPos)> onContextMenu,
+		QWidget *parent = nullptr)
+	: QWidget(parent)
+	, _list(list)
+	, _item(item)
+	, _onContextMenu(std::move(onContextMenu)) {
+		setAutoFillBackground(false);
+		setToolTip(tooltipText);
+		auto *row = new QHBoxLayout(this);
+		row->setContentsMargins(6, 2, 6, 2);
+		row->setSpacing(6);
+
+		auto *chk = new QCheckBox(this);
+		chk->setChecked(checked);
+		chk->setToolTip(QStringLiteral("Показать / скрыть слой"));
+		QObject::connect(chk, &QCheckBox::toggled, this, std::move(onToggleVisible));
+		row->addWidget(chk, 0);
+
+		auto *lbl = new QLabel(labelText, this);
+		lbl->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+		lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+		lbl->setStyleSheet(hasParent
+			? QStringLiteral("color: #A8C7FA; background: transparent; font-size: 11.5px;")
+			: QStringLiteral("color: #EAEAF2; background: transparent; font-size: 11.5px;"));
+		row->addWidget(lbl, 1);
+
+		auto *pvBtn = new QPushButton(
+			inSoloPreview ? QStringLiteral("Выйти") : QStringLiteral("Превью"),
+			this);
+		pvBtn->setCursor(Qt::PointingHandCursor);
+		pvBtn->setFixedHeight(22);
+		pvBtn->setToolTip(inSoloPreview
+			? QStringLiteral("Вернуться к полному виду эмодзи")
+			: QStringLiteral("Открыть превью только этого слоя"));
+		pvBtn->setStyleSheet(inSoloPreview
+			? QStringLiteral("padding: 1px 8px; font-size: 10.5px; font-weight: 700; background: #E11D48; border: 1px solid #FB7185; color: #FFFFFF; border-radius: 5px;")
+			: QStringLiteral("padding: 1px 8px; font-size: 10.5px; background: #1D1E28; color: #D4D9EC; border: 1px solid #323446; border-radius: 5px;"));
+		QObject::connect(pvBtn, &QPushButton::clicked, this, [this, fn = std::move(onTogglePreview)] {
+			if (_list && _item) {
+				_list->setCurrentItem(_item);
+			}
+			fn();
+		});
+		row->addWidget(pvBtn, 0);
+	}
+
+protected:
+	void mousePressEvent(QMouseEvent *event) override {
+		if (_list && _item) {
+			_list->setCurrentItem(_item);
+		}
+		if (event->button() == Qt::RightButton) {
+			if (_onContextMenu) {
+				_onContextMenu(event->globalPosition().toPoint());
+			}
+			event->accept();
+			return;
+		}
+		if (event->button() == Qt::LeftButton) {
+			event->accept();
+			return;
+		}
+		QWidget::mousePressEvent(event);
+	}
+
+	void contextMenuEvent(QContextMenuEvent *event) override {
+		if (_list && _item) {
+			_list->setCurrentItem(_item);
+		}
+		if (_onContextMenu) {
+			_onContextMenu(event->globalPos());
+			event->accept();
+			return;
+		}
+		QWidget::contextMenuEvent(event);
+	}
+
+private:
+	QListWidget *_list = nullptr;
+	QListWidgetItem *_item = nullptr;
+	std::function<void(const QPoint &)> _onContextMenu;
+};
+
 class LottiePreviewCanvas final : public QWidget {
 public:
 	explicit LottiePreviewCanvas(QWidget *parent = nullptr)
 	: QWidget(parent)
 	, _renderer(Lottie::MakeFrameRenderer()) {
-		setMinimumSize(252, 240);
-		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-		setFixedHeight(252);
+		setMinimumSize(320, 320);
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 		setMouseTracking(true);
 	}
 
@@ -341,6 +456,12 @@ public:
 			_hudText.clear();
 			update();
 		}
+	}
+
+	void setSoloPreviewState(bool active, const QString &layerName) {
+		_soloPreviewActive = active;
+		_soloPreviewName = layerName;
+		update();
 	}
 
 	void setSelectedLayer(int scopeIdx, int arrayIndex, const QString &name) {
@@ -593,42 +714,70 @@ protected:
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QRectF r = rect().adjusted(1, 1, -1, -1);
 
-		// Obsidian backdrop + soft radial accent aura
-		QPainterPath clipPath;
-		clipPath.addRoundedRect(r, 12.0, 12.0);
-		p.setClipPath(clipPath);
+		// Matte studio desk around the square 512x512 composition artboard
+		QPainterPath outerClip;
+		outerClip.addRoundedRect(r, 12.0, 12.0);
+		p.setClipPath(outerClip);
+		p.fillRect(rect(), _darkChecker ? QColor(9, 10, 15) : QColor(214, 219, 230));
 
+		const int side = std::max(64, std::min(width() - 28, height() - 28));
+		const QRectF dst(
+			(width() - side) * 0.5,
+			(height() - side) * 0.5,
+			side,
+			side);
+
+		// Draw transparency checkerboard strictly inside the 512x512 composition bounds
+		// so outer padding never misleads the user into dragging layers off-artboard.
+		QPainterPath artClip;
+		artClip.addRoundedRect(dst, 8.0, 8.0);
+		p.save();
+		p.setClipPath(artClip, Qt::IntersectClip);
 		if (_darkChecker) {
 			const int tile = 14;
-			const QColor c1(14, 15, 22);
-			const QColor c2(21, 23, 33);
-			for (int y = 0; y < height(); y += tile) {
-				for (int x = 0; x < width(); x += tile) {
-					const bool odd = ((x / tile + y / tile) & 1) != 0;
+			const QColor c1(15, 16, 24);
+			const QColor c2(23, 25, 36);
+			const int x0 = int(std::floor(dst.left()));
+			const int y0 = int(std::floor(dst.top()));
+			const int x1 = int(std::ceil(dst.right()));
+			const int y1 = int(std::ceil(dst.bottom()));
+			for (int y = y0; y < y1; y += tile) {
+				for (int x = x0; x < x1; x += tile) {
+					const bool odd = (((x - x0) / tile + (y - y0) / tile) & 1) != 0;
 					p.fillRect(QRect(x, y, tile, tile), odd ? c2 : c1);
 				}
 			}
 		} else {
-			p.fillRect(rect(), QColor(235, 238, 245));
+			p.fillRect(dst, QColor(242, 244, 250));
 		}
-
-		QRadialGradient aura(r.center(), r.width() * 0.48);
-		aura.setColorAt(0.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), 46));
-		aura.setColorAt(0.65, QColor(pal.deep.red(), pal.deep.green(), pal.deep.blue(), 16));
+		QRadialGradient aura(dst.center(), dst.width() * 0.52);
+		aura.setColorAt(0.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), 40));
+		aura.setColorAt(0.7, QColor(pal.deep.red(), pal.deep.green(), pal.deep.blue(), 14));
 		aura.setColorAt(1.0, QColor(0, 0, 0, 0));
-		p.fillRect(r, aura);
+		p.fillRect(dst, aura);
+		p.restore();
 
 		p.setClipping(false);
 		p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
 		p.setBrush(Qt::NoBrush);
 		p.drawRoundedRect(r, 12.0, 12.0);
 
-		const int side = std::max(32, std::min(width() - 28, height() - 28));
-		const QRectF dst(
-			(width() - side) * 0.5,
-			(height() - side) * 0.5,
-			side,
-			side);
+		// Crisp artboard frame showing exact 512x512 Telegram canvas boundaries
+		QColor artBorder = _soloPreviewActive ? QColor(244, 63, 94, 190) : QColor(pal.bright.red(), pal.bright.green(), pal.bright.blue(), 110);
+		p.setPen(QPen(artBorder, 1.4));
+		p.drawRoundedRect(dst, 8.0, 8.0);
+
+		{
+			QFont tagFont = font();
+			tagFont.setPixelSize(9);
+			tagFont.setWeight(QFont::DemiBold);
+			p.setFont(tagFont);
+			p.setPen(QColor(156, 164, 186, 180));
+			p.drawText(
+				QRectF(dst.left() + 6.0, dst.top() - 13.0, 110.0, 13.0),
+				Qt::AlignLeft | Qt::AlignVCenter,
+				QStringLiteral("512×512"));
+		}
 
 		QImage frameImg;
 		if (_playing && _player && _player->ready()) {
@@ -916,8 +1065,44 @@ private:
 		const int frameIdx = std::clamp(_currentFrame, 0, std::max(0, _totalFrames - 1));
 		const QRectF norm = selectedLayerNormBBox(frameIdx);
 		if (norm.isEmpty()) {
-			_lastSelRect = QRectF();
+			// Layer was moved beyond the 512x512 render bounds or hidden: draw a clamped edge grab marker
+			// so the user can always drag it straight back onto the artboard.
+			const auto st = LottieEdit::ReadLayerTransform(_docJson, _selectedScopeIdx, _selectedArrayIdx);
+			const double compW = std::max(32.0, _docJson.value(QStringLiteral("w")).toDouble(512.0));
+			const double compH = std::max(32.0, _docJson.value(QStringLiteral("h")).toDouble(512.0));
+			const qreal px = std::clamp(
+				renderRect.left() + (st.x / compW) * renderRect.width(),
+				bounds.left() + 26.0,
+				bounds.right() - 26.0);
+			const qreal py = std::clamp(
+				renderRect.top() + (st.y / compH) * renderRect.height(),
+				bounds.top() + 26.0,
+				bounds.bottom() - 26.0);
+			const QRectF fallbackRect(px - 18.0, py - 18.0, 36.0, 36.0);
+			_lastSelRect = fallbackRect;
 			_lastRotateKnob = QPointF();
+
+			p.save();
+			p.setPen(QPen(QColor(251, 191, 36, 220), 1.6, Qt::DashLine));
+			p.setBrush(QColor(251, 191, 36, 36));
+			p.drawRoundedRect(fallbackRect, 7.0, 7.0);
+			QFont f = font();
+			f.setPixelSize(10);
+			f.setWeight(QFont::DemiBold);
+			p.setFont(f);
+			const QString tip = QStringLiteral("За краем 512×512 · тяни внутрь");
+			const qreal tw = QFontMetrics(f).horizontalAdvance(tip) + 14.0;
+			const QRectF tr(
+				std::clamp(px - tw * 0.5, bounds.left() + 6.0, std::max(bounds.left() + 6.0, bounds.right() - tw - 6.0)),
+				(py + 42.0 < bounds.bottom()) ? (py + 22.0) : (py - 42.0),
+				tw,
+				18.0);
+			p.setBrush(QColor(14, 15, 22, 232));
+			p.setPen(QPen(QColor(251, 191, 36, 200), 1.0));
+			p.drawRoundedRect(tr, 5.0, 5.0);
+			p.setPen(QColor(253, 230, 138));
+			p.drawText(tr, Qt::AlignCenter, tip);
+			p.restore();
 			return;
 		}
 
@@ -1133,6 +1318,8 @@ private:
 	bool _playing = true;
 	bool _darkChecker = true;
 	bool _hasError = false;
+	bool _soloPreviewActive = false;
+	QString _soloPreviewName;
 };
 
 class EmojiCreatorBox final : public Ui::BoxContent {
@@ -1209,8 +1396,8 @@ protected:
 				}
 			}
 		}
-		const int targetW = std::clamp(winW - 36, 860, 1140);
-		const int targetH = std::clamp(winH - 76, 540, 720);
+		const int targetW = std::clamp(winW - 18, 960, 1680);
+		const int targetH = std::clamp(winH - 96, 620, 980);
 		setDimensions(targetW, targetH, true);
 	}
 
@@ -1335,6 +1522,13 @@ private:
 			"QScrollBar::handle:vertical:hover { background: #434357; }"
 			"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
 			"QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+			"QMenu {"
+			"  background-color: #121218; color: #F4F4F6;"
+			"  border: 1px solid #323242; border-radius: 8px; padding: 4px;"
+			"}"
+			"QMenu::item { padding: 6px 14px; border-radius: 5px; color: #F4F4F6; }"
+			"QMenu::item:selected { background-color: %1; color: #FFFFFF; }"
+			"QMenu::separator { height: 1px; background: #262632; margin: 4px 8px; }"
 			"QSplitter::handle { background: #262630; width: 2px; }")
 			.arg(pHex, bHex, dHex)
 			.arg(pal.primary.red())
@@ -1434,20 +1628,20 @@ private:
 		splitter->setChildrenCollapsible(false);
 
 		auto *leftCol = buildLeftLibraryColumn();
-		leftCol->setMinimumWidth(205);
+		leftCol->setMinimumWidth(220);
 		auto *centerCol = buildCenterStageColumn();
-		centerCol->setMinimumWidth(285);
+		centerCol->setMinimumWidth(360);
 		auto *rightCol = buildRightInspectorColumn();
-		rightCol->setMinimumWidth(285);
+		rightCol->setMinimumWidth(320);
 
 		splitter->addWidget(leftCol);
 		splitter->addWidget(centerCol);
 		splitter->addWidget(rightCol);
 
 		splitter->setStretchFactor(0, 2);
-		splitter->setStretchFactor(1, 3);
+		splitter->setStretchFactor(1, 4);
 		splitter->setStretchFactor(2, 3);
-		splitter->setSizes({ 235, 345, 355 });
+		splitter->setSizes({ 240, 460, 400 });
 		root->addWidget(splitter, 1);
 
 		_statusLabel = new QLabel(QStringLiteral("Клик по элементу выделяет слой · Тяни углы/ручку для размера и поворота · Ctrl+колёсико — масштаб"), _studioRoot);
@@ -1571,6 +1765,27 @@ private:
 		stageHdr->addWidget(bgToggle);
 		stageLay->addLayout(stageHdr);
 
+		// Solo-layer preview banner with dedicated Exit button
+		_layerPreviewBanner = new QFrame(stageCard);
+		_layerPreviewBanner->setStyleSheet(QStringLiteral(
+			"QFrame { background: rgba(225, 29, 72, 36); border: 1px solid rgba(251, 113, 133, 130); border-radius: 8px; }"));
+		auto *bannerRow = new QHBoxLayout(_layerPreviewBanner);
+		bannerRow->setContentsMargins(10, 5, 8, 5);
+		bannerRow->setSpacing(8);
+		_layerPreviewLabel = new QLabel(QStringLiteral("Превью только слоя"), _layerPreviewBanner);
+		_layerPreviewLabel->setStyleSheet(QStringLiteral("color: #FFE4E6; font-size: 11.5px; font-weight: 700; background: transparent; border: none;"));
+		bannerRow->addWidget(_layerPreviewLabel, 1);
+		auto *exitPreviewBtn = new QPushButton(QStringLiteral("Выйти из превью"), _layerPreviewBanner);
+		exitPreviewBtn->setCursor(Qt::PointingHandCursor);
+		exitPreviewBtn->setStyleSheet(QStringLiteral(
+			"padding: 4px 10px; font-size: 11px; font-weight: 700; background: #E11D48; border: 1px solid #FB7185; color: #FFFFFF; border-radius: 6px;"));
+		QObject::connect(exitPreviewBtn, &QPushButton::clicked, this, [this] {
+			exitLayerSoloPreview();
+		});
+		bannerRow->addWidget(exitPreviewBtn);
+		_layerPreviewBanner->hide();
+		stageLay->addWidget(_layerPreviewBanner);
+
 		_canvas = new LottiePreviewCanvas(stageCard);
 		_canvas->onFrameUpdated = [this](int cur, int total) {
 			if (!_timelineSlider || !_frameLabel) {
@@ -1619,10 +1834,17 @@ private:
 					scaleFactor,
 					rotDeg,
 					1.0)) {
-				const QByteArray compactJson = LottieEdit::ExportCompactJsonBytes(previewDoc, false);
 				_docJson = previewDoc;
+				const QJsonObject canvasDoc = _soloPreviewLayer
+					? LottieEdit::BuildIsolatedLayerJson(
+						previewDoc,
+						_soloPreviewLayer->scopeIdx,
+						_soloPreviewLayer->arrayIndex,
+						true)
+					: previewDoc;
+				const QByteArray compactJson = LottieEdit::ExportCompactJsonBytes(canvasDoc, false);
 				if (_canvas) {
-					_canvas->setLiveDragPreview(previewDoc, compactJson, hud);
+					_canvas->setLiveDragPreview(canvasDoc, compactJson, hud);
 				}
 				_meta = LottieEdit::InspectDocument(_docJson);
 				syncSelectedLayerInspector();
@@ -1674,7 +1896,7 @@ private:
 						1.0);
 				});
 		};
-		stageLay->addWidget(_canvas);
+		stageLay->addWidget(_canvas, 1);
 
 		// Timeline scrubber row
 		auto *transport = new QHBoxLayout();
@@ -1777,7 +1999,7 @@ private:
 		});
 		stageLay->addLayout(quickBar);
 
-		lay->addWidget(stageCard);
+		lay->addWidget(stageCard, 3);
 
 		// Layer tree card
 		auto *layerCard = new QFrame(col);
@@ -1787,7 +2009,7 @@ private:
 		layerLay->setSpacing(6);
 
 		auto *layerHdr = new QHBoxLayout();
-		auto *layerTitle = new QLabel(QStringLiteral("СЛОИ КОМПОЗИЦИИ"), layerCard);
+		auto *layerTitle = new QLabel(QStringLiteral("СЛОИ (ПКМ — ПРИКРЕПИТЬ)"), layerCard);
 		layerTitle->setObjectName(QStringLiteral("StudioSection"));
 		layerHdr->addWidget(layerTitle);
 		layerHdr->addStretch(1);
@@ -1810,17 +2032,24 @@ private:
 		layerLay->addLayout(layerHdr);
 
 		_layerList = new QListWidget(layerCard);
+		_layerList->setContextMenuPolicy(Qt::CustomContextMenu);
 		QObject::connect(_layerList, &QListWidget::currentRowChanged, this, [this](int row) {
 			onLayerSelectionChanged(row);
 		});
-		QObject::connect(_layerList, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
-			onLayerItemCheckChanged(item);
+		QObject::connect(_layerList, &QListWidget::customContextMenuRequested, this, [this](const QPoint &pt) {
+			if (auto *item = _layerList->itemAt(pt)) {
+				_layerList->setCurrentItem(item);
+				showLayerContextMenu(
+					_layerList->viewport()->mapToGlobal(pt),
+					item->data(Qt::UserRole).toInt(),
+					item->data(Qt::UserRole + 1).toInt());
+			}
 		});
 		layerLay->addWidget(_layerList, 1);
 		ApplyObsidianDarkPalette(layerCard);
 		ApplyObsidianDarkPalette(_layerList);
 
-		lay->addWidget(layerCard, 1);
+		lay->addWidget(layerCard, 2);
 		return col;
 	}
 
@@ -1878,6 +2107,32 @@ private:
 			});
 		});
 		lay->addWidget(_layerVisibleCheck);
+
+		auto *parRow = new QHBoxLayout();
+		auto *parLbl = new QLabel(QStringLiteral("Родитель:"), box);
+		parLbl->setObjectName(QStringLiteral("StudioMuted"));
+		parRow->addWidget(parLbl);
+		_layerParentCombo = new QComboBox(box);
+		StyleDarkCombo(_layerParentCombo);
+		QObject::connect(_layerParentCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this] {
+			if (_updatingInspector || _selectedLayer.arrayIndex < 0 || !_layerParentCombo) {
+				return;
+			}
+			const int targetParentInd = _layerParentCombo->currentData().toInt();
+			applyDocMutation(
+				targetParentInd >= 0
+					? QStringLiteral("Прикрепить к #%1").arg(targetParentInd)
+					: QStringLiteral("Открепить слой"),
+				[&](QJsonObject &doc) {
+					return LottieEdit::SetLayerParent(
+						doc,
+						_selectedLayer.scopeIdx,
+						_selectedLayer.arrayIndex,
+						targetParentInd);
+				});
+		});
+		parRow->addWidget(_layerParentCombo, 1);
+		lay->addLayout(parRow);
 
 		auto *posGrid = new QGridLayout();
 		posGrid->setSpacing(6);
@@ -2309,9 +2564,9 @@ private:
 		lay->setContentsMargins(10, 10, 10, 10);
 		lay->setSpacing(8);
 
-		const QStringList families = CuratedFontFamilies();
+		_allFontFamilies = CuratedFontFamilies();
 		auto *hdr = new QLabel(
-			QStringLiteral("ВЕКТОРНЫЙ ТЕКСТ (%1 ШРИФТОВ)").arg(families.size()),
+			QStringLiteral("ВЕКТОРНЫЙ ТЕКСТ (%1 ШРИФТОВ)").arg(_allFontFamilies.size()),
 			box);
 		hdr->setObjectName(QStringLiteral("StudioSection"));
 		lay->addWidget(hdr);
@@ -2327,14 +2582,41 @@ private:
 		_textPreviewLabel->setMinimumHeight(44);
 		lay->addWidget(_textPreviewLabel);
 
+		_textFontFilterEdit = new QLineEdit(box);
+		_textFontFilterEdit->setPlaceholderText(QStringLiteral("Поиск шрифта среди %1 (напр. Sans, Mono, Serif)...").arg(_allFontFamilies.size()));
+		lay->addWidget(_textFontFilterEdit);
+
 		auto *fontRow = new QHBoxLayout();
 		_textFontCombo = new QComboBox(box);
 		StyleDarkCombo(_textFontCombo);
-		for (int i = 0; i < families.size(); ++i) {
-			const QString &fam = families.at(i);
-			_textFontCombo->addItem(fam, fam);
-			_textFontCombo->setItemData(i, QFont(fam, 11), Qt::FontRole);
-		}
+		auto populateFontCombo = [this](const QString &filter) {
+			if (!_textFontCombo) return;
+			const QString prev = _textFontCombo->currentData().toString();
+			const QString q = filter.trimmed().toLower();
+			QSignalBlocker blocker(_textFontCombo);
+			_textFontCombo->clear();
+			int idx = 0;
+			int restoreIdx = -1;
+			for (const QString &fam : _allFontFamilies) {
+				if (!q.isEmpty() && !fam.toLower().contains(q)) {
+					continue;
+				}
+				_textFontCombo->addItem(fam, fam);
+				_textFontCombo->setItemData(idx, QFont(fam, 11), Qt::FontRole);
+				if (fam == prev) {
+					restoreIdx = idx;
+				}
+				++idx;
+			}
+			if (restoreIdx >= 0) {
+				_textFontCombo->setCurrentIndex(restoreIdx);
+			}
+		};
+		populateFontCombo(QString());
+		QObject::connect(_textFontFilterEdit, &QLineEdit::textChanged, this, [this, populateFontCombo](const QString &text) {
+			populateFontCombo(text);
+			updateTextPreview();
+		});
 		fontRow->addWidget(_textFontCombo, 1);
 
 		_textSizeSpin = new QDoubleSpinBox(box);
@@ -2352,7 +2634,7 @@ private:
 		_textWeightCombo->addItem(QStringLiteral("Полужирный (600)"), int(QFont::DemiBold));
 		_textWeightCombo->addItem(QStringLiteral("Жирный (700)"), int(QFont::Bold));
 		_textWeightCombo->addItem(QStringLiteral("Экстра (900)"), int(QFont::Black));
-		_textWeightCombo->setCurrentIndex(3);
+		_textWeightCombo->setCurrentIndex(1);
 		styleRow->addWidget(_textWeightCombo, 1);
 
 		_textItalicCheck = new QCheckBox(QStringLiteral("Курсив"), box);
@@ -2464,7 +2746,7 @@ private:
 		_textStrokeWidthSpin = new QDoubleSpinBox(box);
 		_textStrokeWidthSpin->setRange(0.0, 24.0);
 		_textStrokeWidthSpin->setSingleStep(1.0);
-		_textStrokeWidthSpin->setValue(4.0);
+		_textStrokeWidthSpin->setValue(0.0);
 		_textStrokeWidthSpin->setSuffix(QStringLiteral(" px"));
 		colRow->addWidget(_textStrokeWidthSpin);
 		lay->addLayout(colRow);
@@ -2543,7 +2825,7 @@ private:
 		_textAnimCombo->addItem(QStringLiteral("Плавное появление (Fade)"), int(LottieEdit::TextAnimKind::Fade));
 		_textAnimCombo->addItem(QStringLiteral("Дыхание (Breathe)"), int(LottieEdit::TextAnimKind::Breathe));
 		_textAnimCombo->addItem(QStringLiteral("Пульсация (Pulse)"), int(LottieEdit::TextAnimKind::Pulse));
-		_textAnimCombo->setCurrentIndex(1);
+		_textAnimCombo->setCurrentIndex(0);
 		lay->addWidget(_textAnimCombo);
 
 		auto *addTextBtn = new QPushButton(QStringLiteral("Наложить текст на слой"), box);
@@ -3212,8 +3494,188 @@ private:
 		if (resetHistory) {
 			_undoStack.clear();
 			_redoStack.clear();
+			_soloPreviewLayer.reset();
 		}
 		refreshAllAfterDocChange();
+	}
+
+	void syncCanvasDocument(bool preserveFrame = true) {
+		if (_soloPreviewLayer) {
+			bool valid = false;
+			QString soloName = _soloPreviewLayer->name;
+			for (const auto &l : _meta.layers) {
+				if (l.scopeIdx == _soloPreviewLayer->scopeIdx
+					&& l.arrayIndex == _soloPreviewLayer->arrayIndex) {
+					valid = true;
+					soloName = l.name;
+					break;
+				}
+			}
+			if (!valid) {
+				_soloPreviewLayer.reset();
+			} else {
+				_soloPreviewLayer->name = soloName;
+			}
+		}
+
+		if (_layerPreviewBanner) {
+			if (_soloPreviewLayer) {
+				if (_layerPreviewLabel) {
+					_layerPreviewLabel->setText(
+						QStringLiteral("Превью только слоя: #%1 %2")
+							.arg(_soloPreviewLayer->ind >= 0 ? _soloPreviewLayer->ind : (_soloPreviewLayer->arrayIndex + 1))
+							.arg(_soloPreviewLayer->name));
+				}
+				_layerPreviewBanner->show();
+			} else {
+				_layerPreviewBanner->hide();
+			}
+		}
+
+		if (!_canvas) {
+			return;
+		}
+		if (_soloPreviewLayer) {
+			const QJsonObject isolated = LottieEdit::BuildIsolatedLayerJson(
+				_docJson,
+				_soloPreviewLayer->scopeIdx,
+				_soloPreviewLayer->arrayIndex,
+				true);
+			const QByteArray compactJson = LottieEdit::ExportCompactJsonBytes(isolated, false);
+			_canvas->setSoloPreviewState(true, _soloPreviewLayer->name);
+			_canvas->setEditableDocument(isolated, compactJson, preserveFrame);
+		} else {
+			const QByteArray compactJson = LottieEdit::ExportCompactJsonBytes(_docJson, false);
+			_canvas->setSoloPreviewState(false, QString());
+			_canvas->setEditableDocument(_docJson, compactJson, preserveFrame);
+		}
+	}
+
+	void toggleLayerSoloPreview(int scopeIdx, int arrayIdx, int ind, const QString &name) {
+		if (_soloPreviewLayer
+			&& _soloPreviewLayer->scopeIdx == scopeIdx
+			&& _soloPreviewLayer->arrayIndex == arrayIdx) {
+			exitLayerSoloPreview();
+			return;
+		}
+		_soloPreviewLayer = SelectedLayerRef{ scopeIdx, arrayIdx, ind, name };
+		syncCanvasDocument(true);
+		rebuildLayerTree();
+		setStatus(QStringLiteral("Превью только слоя: %1").arg(name));
+	}
+
+	void exitLayerSoloPreview() {
+		if (!_soloPreviewLayer) {
+			return;
+		}
+		_soloPreviewLayer.reset();
+		syncCanvasDocument(true);
+		rebuildLayerTree();
+		setStatus(QStringLiteral("Возврат к полному превью эмодзи"));
+	}
+
+	[[nodiscard]] bool wouldCreateParentCycle(int scopeIdx, int childInd, int candidateParentInd) const {
+		if (candidateParentInd < 0 || candidateParentInd == childInd) {
+			return candidateParentInd == childInd;
+		}
+		int cur = candidateParentInd;
+		for (int hops = 0; hops <= int(_meta.layers.size()); ++hops) {
+			if (cur == childInd) {
+				return true;
+			}
+			int nextParent = -1;
+			for (const auto &l : _meta.layers) {
+				if (l.scopeIdx == scopeIdx && l.ind == cur) {
+					nextParent = l.parentInd;
+					break;
+				}
+			}
+			if (nextParent < 0) {
+				return false;
+			}
+			cur = nextParent;
+		}
+		return true;
+	}
+
+	void showLayerContextMenu(const QPoint &globalPos, int scopeIdx, int arrayIdx) {
+		const LottieEdit::LayerInfo *target = nullptr;
+		for (const auto &l : _meta.layers) {
+			if (l.scopeIdx == scopeIdx && l.arrayIndex == arrayIdx) {
+				target = &l;
+				break;
+			}
+		}
+		if (!target) {
+			return;
+		}
+
+		QMenu menu(this);
+		ApplyObsidianDarkPalette(&menu);
+		const bool inSolo = _soloPreviewLayer
+			&& _soloPreviewLayer->scopeIdx == scopeIdx
+			&& _soloPreviewLayer->arrayIndex == arrayIdx;
+		menu.addAction(
+			inSolo ? QStringLiteral("Выйти из превью слоя") : QStringLiteral("Превью только этого слоя"),
+			[this, sc = target->scopeIdx, arr = target->arrayIndex, ind = target->ind, nm = target->name] {
+				toggleLayerSoloPreview(sc, arr, ind, nm);
+			});
+
+		menu.addSeparator();
+		auto *attachSub = menu.addMenu(QStringLiteral("Прикрепить к слою (Parent)"));
+		ApplyObsidianDarkPalette(attachSub);
+
+		auto *detachAct = attachSub->addAction(QStringLiteral("Без родителя (независимый слой)"));
+		detachAct->setCheckable(true);
+		detachAct->setChecked(target->parentInd < 0);
+		QObject::connect(detachAct, &QAction::triggered, this, [this, scopeIdx, arrayIdx] {
+			applyDocMutation(QStringLiteral("Открепление слоя"), [&](QJsonObject &doc) {
+				return LottieEdit::SetLayerParent(doc, scopeIdx, arrayIdx, -1);
+			});
+		});
+
+		attachSub->addSeparator();
+		for (const auto &cand : _meta.layers) {
+			if (cand.scopeIdx != scopeIdx || cand.ind == target->ind) {
+				continue;
+			}
+			if (wouldCreateParentCycle(scopeIdx, target->ind, cand.ind)) {
+				continue;
+			}
+			const QString cap = QStringLiteral("#%1 · %2").arg(cand.ind).arg(cand.name);
+			auto *act = attachSub->addAction(cap);
+			act->setCheckable(true);
+			act->setChecked(target->parentInd == cand.ind);
+			const int targetParentInd = cand.ind;
+			QObject::connect(act, &QAction::triggered, this, [this, scopeIdx, arrayIdx, targetParentInd, cap] {
+				applyDocMutation(QStringLiteral("Прикрепить к %1").arg(cap), [&](QJsonObject &doc) {
+					return LottieEdit::SetLayerParent(doc, scopeIdx, arrayIdx, targetParentInd);
+				});
+			});
+		}
+
+		if (target->parentInd >= 0) {
+			menu.addAction(QStringLiteral("Открепить от родителя"), [this, scopeIdx, arrayIdx] {
+				applyDocMutation(QStringLiteral("Открепление слоя"), [&](QJsonObject &doc) {
+					return LottieEdit::SetLayerParent(doc, scopeIdx, arrayIdx, -1);
+				});
+			});
+		}
+
+		menu.addSeparator();
+		menu.addAction(QStringLiteral("Поднять выше"), [this] { moveSelectedLayer(-1); });
+		menu.addAction(QStringLiteral("Опустить ниже"), [this] { moveSelectedLayer(1); });
+		menu.addAction(QStringLiteral("В центр холста"), [this, scopeIdx, arrayIdx] {
+			applyDocMutation(QStringLiteral("Центрирование слоя"), [&](QJsonObject &doc) {
+				return LottieEdit::CenterLayerInComp(doc, scopeIdx, arrayIdx);
+			});
+		});
+		menu.addAction(QStringLiteral("Дублировать слой"), [this] { duplicateSelectedLayer(); });
+		menu.addAction(QStringLiteral("Соло (скрыть остальные)"), [this] { soloSelectedLayer(); });
+		menu.addSeparator();
+		menu.addAction(QStringLiteral("Удалить слой"), [this] { deleteSelectedLayer(); });
+
+		menu.exec(globalPos);
 	}
 
 	template <typename MutateFn>
@@ -3267,13 +3729,10 @@ private:
 	}
 
 	void refreshAllAfterDocChange() {
-		const QByteArray compactJson = LottieEdit::ExportCompactJsonBytes(_docJson, false);
 		_lastPackedTgs = LottieEdit::PackJsonToTgs(_docJson, true);
 		_meta = LottieEdit::InspectDocument(_docJson);
 
-		if (_canvas) {
-			_canvas->setEditableDocument(_docJson, compactJson);
-		}
+		syncCanvasDocument(true);
 		updateTargetHeader();
 		updateBadges();
 		rebuildLayerTree();
@@ -3337,6 +3796,16 @@ private:
 		_updatingLayerTree = true;
 		_layerList->clear();
 
+		auto findParentName = [&](int scopeIdx, int parentInd) -> QString {
+			if (parentInd < 0) return QString();
+			for (const auto &cand : _meta.layers) {
+				if (cand.scopeIdx == scopeIdx && cand.ind == parentInd) {
+					return cand.name;
+				}
+			}
+			return QStringLiteral("#%1").arg(parentInd);
+		};
+
 		int nextSelectedRow = -1;
 		for (int i = 0; i < int(_meta.layers.size()); ++i) {
 			const auto &l = _meta.layers[i];
@@ -3349,22 +3818,56 @@ private:
 				default: return QStringLiteral("[T%1]").arg(l.ty);
 				}
 			}();
+			const QString pName = findParentName(l.scopeIdx, l.parentInd);
 			const QString parentTag = (l.parentInd >= 0)
-				? QStringLiteral(" -> #%1").arg(l.parentInd)
+				? QStringLiteral("  ↳ #%1 %2").arg(l.parentInd).arg(pName)
 				: QString();
-			const QString label = QStringLiteral("%1 %2%3  [%4..%5]")
-				.arg(typeTag, l.name, parentTag)
+			const QString label = QStringLiteral("%1 #%2 %3%4  [%5..%6]")
+				.arg(typeTag)
+				.arg(l.ind)
+				.arg(l.name, parentTag)
 				.arg(int(std::lround(l.ip)))
 				.arg(int(std::lround(l.op)));
+			const QString tip = l.parentInd >= 0
+				? QStringLiteral("%1\nПрикреплён к слою #%2 (%3)\nПКМ — сменить родителя")
+					.arg(label).arg(l.parentInd).arg(pName)
+				: QStringLiteral("%1\nПКМ — прикрепить к другому слою").arg(label);
 
-			auto *item = new QListWidgetItem(label, _layerList);
-			item->setFlags(item->flags() | Qt::ItemIsUserCheckable | Qt::ItemIsSelectable | Qt::ItemIsEnabled);
-			item->setCheckState(l.hidden ? Qt::Unchecked : Qt::Checked);
+			auto *item = new QListWidgetItem(_layerList);
+			item->setFlags(Qt::ItemIsSelectable | Qt::ItemIsEnabled);
+			item->setSizeHint(QSize(0, 30));
 			item->setData(Qt::UserRole, l.scopeIdx);
 			item->setData(Qt::UserRole + 1, l.arrayIndex);
 			item->setData(Qt::UserRole + 2, l.ind);
 			item->setData(Qt::UserRole + 3, l.name);
 			_layerList->addItem(item);
+
+			const bool inSolo = _soloPreviewLayer
+				&& _soloPreviewLayer->scopeIdx == l.scopeIdx
+				&& _soloPreviewLayer->arrayIndex == l.arrayIndex;
+
+			auto *rowWidget = new LayerRowWidget(
+				_layerList,
+				item,
+				!l.hidden,
+				label,
+				tip,
+				l.parentInd >= 0,
+				inSolo,
+				[this, sc = l.scopeIdx, arr = l.arrayIndex](bool vis) {
+					if (_updatingLayerTree) return;
+					applyDocMutation(QStringLiteral("Видимость слоя"), [&](QJsonObject &doc) {
+						return LottieEdit::SetLayerHidden(doc, sc, arr, !vis);
+					});
+				},
+				[this, sc = l.scopeIdx, arr = l.arrayIndex, ind = l.ind, nm = l.name] {
+					toggleLayerSoloPreview(sc, arr, ind, nm);
+				},
+				[this, sc = l.scopeIdx, arr = l.arrayIndex](const QPoint &gp) {
+					showLayerContextMenu(gp, sc, arr);
+				},
+				_layerList);
+			_layerList->setItemWidget(item, rowWidget);
 
 			if (l.scopeIdx == _selectedLayer.scopeIdx && l.arrayIndex == _selectedLayer.arrayIndex) {
 				nextSelectedRow = i;
@@ -3436,23 +3939,16 @@ private:
 		}
 	}
 
-	void onLayerItemCheckChanged(QListWidgetItem *item) {
-		if (_updatingLayerTree || !item) {
-			return;
-		}
-		const int scopeIdx = item->data(Qt::UserRole).toInt();
-		const int arrayIdx = item->data(Qt::UserRole + 1).toInt();
-		const bool hidden = (item->checkState() != Qt::Checked);
-		applyDocMutation(QStringLiteral("Видимость слоя"), [&](QJsonObject &doc) {
-			return LottieEdit::SetLayerHidden(doc, scopeIdx, arrayIdx, hidden);
-		});
-	}
-
 	void syncSelectedLayerInspector() {
 		_updatingInspector = true;
 		if (_selectedLayer.arrayIndex < 0) {
 			if (_selectedLayerBadge) {
 				_selectedLayerBadge->setText(QStringLiteral("Выберите слой в списке слева"));
+			}
+			if (_layerParentCombo) {
+				QSignalBlocker b(_layerParentCombo);
+				_layerParentCombo->clear();
+				_layerParentCombo->setEnabled(false);
 			}
 			_updatingInspector = false;
 			return;
@@ -3464,20 +3960,48 @@ private:
 			_selectedLayer.arrayIndex);
 
 		bool hidden = false;
+		int currentParentInd = -1;
 		for (const auto &l : _meta.layers) {
 			if (l.scopeIdx == _selectedLayer.scopeIdx && l.arrayIndex == _selectedLayer.arrayIndex) {
 				hidden = l.hidden;
+				currentParentInd = l.parentInd;
 				break;
 			}
 		}
 
 		if (_selectedLayerBadge) {
-			_selectedLayerBadge->setText(QStringLiteral("Слой #%1 · %2%3")
+			const QString pTxt = (currentParentInd >= 0)
+				? QStringLiteral(" · ↳ #%1").arg(currentParentInd)
+				: QString();
+			_selectedLayerBadge->setText(QStringLiteral("Слой #%1 · %2%3%4")
 				.arg(_selectedLayer.ind)
 				.arg(_selectedLayer.name)
 				.arg(_selectedLayer.scopeIdx >= 0
 					? QStringLiteral(" (Precomp %1)").arg(_selectedLayer.scopeIdx)
-					: QString()));
+					: QString())
+				.arg(pTxt));
+		}
+		if (_layerParentCombo) {
+			QSignalBlocker b(_layerParentCombo);
+			_layerParentCombo->setEnabled(true);
+			_layerParentCombo->clear();
+			_layerParentCombo->addItem(QStringLiteral("Без привязки (сам по себе)"), -1);
+			int selParentComboIdx = 0;
+			for (const auto &cand : _meta.layers) {
+				if (cand.scopeIdx != _selectedLayer.scopeIdx || cand.ind == _selectedLayer.ind) {
+					continue;
+				}
+				if (wouldCreateParentCycle(_selectedLayer.scopeIdx, _selectedLayer.ind, cand.ind)) {
+					continue;
+				}
+				_layerParentCombo->addItem(
+					QStringLiteral("#%1 · %2").arg(cand.ind).arg(cand.name),
+					cand.ind);
+				if (cand.ind == currentParentInd) {
+					selParentComboIdx = _layerParentCombo->count() - 1;
+				}
+			}
+			_layerParentCombo->setCurrentIndex(selParentComboIdx);
 		}
 		if (_layerVisibleCheck) _layerVisibleCheck->setChecked(!hidden);
 		if (_trXSpin) _trXSpin->setValue(st.x);
@@ -3535,12 +4059,20 @@ private:
 			return;
 		}
 		const int oldScope = _selectedLayer.scopeIdx;
-		const int targetIdx = _selectedLayer.arrayIndex + delta;
+		const int oldIdx = _selectedLayer.arrayIndex;
+		const int targetIdx = oldIdx + delta;
 		applyDocMutation(delta < 0 ? QStringLiteral("Слой выше") : QStringLiteral("Слой ниже"), [&](QJsonObject &doc) {
-			if (!LottieEdit::MoveLayerOrder(doc, oldScope, _selectedLayer.arrayIndex, delta)) {
+			if (!LottieEdit::MoveLayerOrder(doc, oldScope, oldIdx, delta)) {
 				return false;
 			}
 			_selectedLayer.arrayIndex = targetIdx;
+			if (_soloPreviewLayer && _soloPreviewLayer->scopeIdx == oldScope) {
+				if (_soloPreviewLayer->arrayIndex == oldIdx) {
+					_soloPreviewLayer->arrayIndex = targetIdx;
+				} else if (_soloPreviewLayer->arrayIndex == targetIdx) {
+					_soloPreviewLayer->arrayIndex = oldIdx;
+				}
+			}
 			return true;
 		});
 	}
@@ -3567,8 +4099,20 @@ private:
 		if (_selectedLayer.arrayIndex < 0) {
 			return;
 		}
+		const int delScope = _selectedLayer.scopeIdx;
+		const int delIdx = _selectedLayer.arrayIndex;
 		applyDocMutation(QStringLiteral("Удаление слоя"), [&](QJsonObject &doc) {
-			return LottieEdit::DeleteLayer(doc, _selectedLayer.scopeIdx, _selectedLayer.arrayIndex);
+			if (!LottieEdit::DeleteLayer(doc, delScope, delIdx)) {
+				return false;
+			}
+			if (_soloPreviewLayer && _soloPreviewLayer->scopeIdx == delScope) {
+				if (_soloPreviewLayer->arrayIndex == delIdx) {
+					_soloPreviewLayer.reset();
+				} else if (_soloPreviewLayer->arrayIndex > delIdx) {
+					_soloPreviewLayer->arrayIndex -= 1;
+				}
+			}
+			return true;
 		});
 	}
 
@@ -3872,6 +4416,7 @@ private:
 	std::vector<PackStickerQueueItem> _queuedPackItems;
 
 	SelectedLayerRef _selectedLayer;
+	std::optional<SelectedLayerRef> _soloPreviewLayer;
 	bool _updatingLayerTree = false;
 	bool _updatingInspector = false;
 	bool _scrubbingSlider = false;
@@ -3900,6 +4445,8 @@ private:
 	QComboBox *_packCombo = nullptr;
 	QListWidget *_emojiList = nullptr;
 
+	QFrame *_layerPreviewBanner = nullptr;
+	QLabel *_layerPreviewLabel = nullptr;
 	LottiePreviewCanvas *_canvas = nullptr;
 	QPushButton *_playPauseBtn = nullptr;
 	QSlider *_timelineSlider = nullptr;
@@ -3908,6 +4455,7 @@ private:
 
 	QLabel *_selectedLayerBadge = nullptr;
 	QCheckBox *_layerVisibleCheck = nullptr;
+	QComboBox *_layerParentCombo = nullptr;
 	QDoubleSpinBox *_trXSpin = nullptr;
 	QDoubleSpinBox *_trYSpin = nullptr;
 	QDoubleSpinBox *_trScaleSpin = nullptr;
@@ -3932,6 +4480,8 @@ private:
 
 	QLineEdit *_textInput = nullptr;
 	QLabel *_textPreviewLabel = nullptr;
+	QLineEdit *_textFontFilterEdit = nullptr;
+	QStringList _allFontFamilies;
 	QComboBox *_textFontCombo = nullptr;
 	QDoubleSpinBox *_textSizeSpin = nullptr;
 	QComboBox *_textWeightCombo = nullptr;

@@ -48,6 +48,11 @@ void ResolvePeerByUsername(
 	not_null<Main::Session*> session,
 	const QString &rawUsername,
 	Fn<void(PeerData*, QString)> done);
+void SearchPeersAsync(
+	not_null<Main::Session*> session,
+	PeerData *chatPeer,
+	const QString &rawQuery,
+	Fn<void(std::vector<not_null<PeerData*>>)> done);
 void CreateLocalFakeBatchAsync(
 	not_null<History*> history,
 	std::vector<FakeTemplateMessage> messages,

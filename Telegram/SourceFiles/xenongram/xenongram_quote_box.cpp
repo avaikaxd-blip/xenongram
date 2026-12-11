@@ -1090,6 +1090,7 @@ private:
 	void refreshChainUi();
 	void refreshPeerList();
 	void scheduleSearchUsernameResolve();
+	void triggerPeerPrefixSearch(const QString &rawInput);
 	void scheduleAuthorUsernameResolve();
 	void triggerUsernameResolve(
 		const QString &rawInput,
@@ -1146,6 +1147,8 @@ private:
 	base::flat_map<PeerId, QIcon> _peerAvatarCache;
 	std::vector<PeerId> _resolvedSearchPeers;
 	int _resolveRequestSeq = 0;
+	int _peerSearchSeq = 0;
+	bool _peerServerSearching = false;
 
 	bool _localUseCustomBubble = true;
 	bool _localOutgoing = false;
@@ -1582,10 +1585,10 @@ void QuoteBox::prepare() {
 	});
 
 	_peerResolveTimer.setSingleShot(true);
-	_peerResolveTimer.setInterval(320);
+	_peerResolveTimer.setInterval(260);
 	QObject::connect(&_peerResolveTimer, &QTimer::timeout, this, [=] {
 		if (_peerSearchEdit) {
-			triggerUsernameResolve(_peerSearchEdit->text(), false);
+			triggerPeerPrefixSearch(_peerSearchEdit->text());
 		}
 	});
 
@@ -2406,28 +2409,28 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	fakeLayout->setContentsMargins(0, 4, 0, 0);
 	fakeLayout->setSpacing(8);
 
-	auto *peerLabel = new QLabel(QStringLiteral("Выбрать автора из чата"), _fakeBody);
+	auto *peerLabel = new QLabel(QStringLiteral("Быстрый поиск автора (в чате и по @username)"), _fakeBody);
 	peerLabel->setObjectName(QStringLiteral("XenonMuted"));
 	fakeLayout->addWidget(peerLabel);
 
 	_peerSearchEdit = new QLineEdit(_fakeBody);
 	_peerSearchEdit->setObjectName(QStringLiteral("XenonInput"));
 	_peerSearchEdit->setPlaceholderText(
-		QStringLiteral("Имя или @username (Enter — найти в Telegram)…"));
+		QStringLiteral("Введи юзернейм (напр. avaika) или имя…"));
 	QObject::connect(_peerSearchEdit, &QLineEdit::textChanged, this, [=] {
 		refreshPeerList();
 		scheduleSearchUsernameResolve();
 	});
 	QObject::connect(_peerSearchEdit, &QLineEdit::returnPressed, this, [=] {
 		_peerResolveTimer.stop();
-		triggerUsernameResolve(_peerSearchEdit->text(), false, false);
+		triggerPeerPrefixSearch(_peerSearchEdit->text());
 	});
 	fakeLayout->addWidget(_peerSearchEdit);
 
 	_peerList = new QListWidget(_fakeBody);
 	_peerList->setObjectName(QStringLiteral("XenonPeerList"));
 	_peerList->setIconSize(QSize(24, 24));
-	_peerList->setFixedHeight(124);
+	_peerList->setFixedHeight(88);
 	QObject::connect(_peerList, &QListWidget::itemClicked, this, [=](QListWidgetItem *item) {
 		if (!item) {
 			return;
@@ -2933,28 +2936,32 @@ void QuoteBox::refreshPeerList() {
 	}
 
 	base::flat_set<PeerId> seen;
+	base::flat_set<PeerId> inChatIds;
 	std::vector<not_null<PeerData*>> peers;
-	const auto addPeer = [&](PeerData *peer) {
+	const auto addPeer = [&](PeerData *peer, bool fromChat) {
 		if (!peer || peer->isServiceUser() || peer->isSavedHiddenAuthor()) {
 			return;
+		}
+		if (fromChat) {
+			inChatIds.emplace(peer->id);
 		}
 		if (seen.emplace(peer->id).second) {
 			peers.push_back(peer);
 		}
 	};
 
-	addPeer(session->user());
+	addPeer(session->user(), true);
 	if (_history) {
 		const auto chatPeer = _history->peer.get();
 		if (chatPeer->isUser() || chatPeer->isBroadcast()) {
-			addPeer(chatPeer);
+			addPeer(chatPeer, true);
 		}
 		if (const auto chat = chatPeer->asChat()) {
-			for (const auto &u : chat->participants) {
-				addPeer(u);
-			}
 			for (const auto &u : chat->lastAuthors) {
-				addPeer(u);
+				addPeer(u, true);
+			}
+			for (const auto &u : chat->participants) {
+				addPeer(u, true);
 			}
 		} else if (const auto channel = chatPeer->asChannel()) {
 			if (channel->isMegagroup() && channel->mgInfo) {
@@ -2964,7 +2971,7 @@ void QuoteBox::refreshPeerList() {
 						session->api().chatParticipants().requestAdmins(channel);
 					}
 					for (const auto &userId : channel->mgInfo->admins) {
-						addPeer(channel->owner().userLoaded(userId));
+						addPeer(channel->owner().userLoaded(userId), true);
 					}
 				} else if ((channel->mgInfo->lastParticipants.empty()
 						|| channel->lastParticipantsRequestNeeded())
@@ -2973,10 +2980,10 @@ void QuoteBox::refreshPeerList() {
 					session->api().chatParticipants().requestLast(channel);
 				}
 				for (const auto &u : channel->mgInfo->lastParticipants) {
-					addPeer(u);
+					addPeer(u, true);
 				}
 				for (const auto &[u, admin] : channel->mgInfo->lastAdmins) {
-					addPeer(u);
+					addPeer(u, true);
 				}
 			}
 		}
@@ -2991,8 +2998,8 @@ void QuoteBox::refreshPeerList() {
 				++mi) {
 				++scanned;
 				const auto item = (*mi)->data();
-				addPeer(item->displayFrom());
-				addPeer(item->author());
+				addPeer(item->displayFrom(), true);
+				addPeer(item->author(), true);
 			}
 		}
 
@@ -3004,8 +3011,8 @@ void QuoteBox::refreshPeerList() {
 				Storage::SparseIdsListQuery(anchor, 80, 40));
 			for (const auto msgId : snap.messageIds) {
 				if (const auto item = session->data().message(_history->peer->id, msgId)) {
-					addPeer(item->displayFrom());
-					addPeer(item->author());
+					addPeer(item->displayFrom(), true);
+					addPeer(item->author(), true);
 				}
 			}
 		}
@@ -3014,34 +3021,83 @@ void QuoteBox::refreshPeerList() {
 	const QString rawFilter = _peerSearchEdit
 		? _peerSearchEdit->text().trimmed().toLower()
 		: QString();
-	const QString unameFilter = ExtractLookupUsername(rawFilter).toLower();
-	const QString filter = (!unameFilter.isEmpty() && rawFilter.contains(QLatin1Char('@')))
-		? unameFilter
-		: rawFilter;
+	QString cleanFilter = rawFilter;
+	while (cleanFilter.startsWith(QLatin1Char('@'))) {
+		cleanFilter.remove(0, 1);
+	}
+	cleanFilter = cleanFilter.trimmed();
 
 	for (const auto resolvedId : _resolvedSearchPeers) {
-		addPeer(session->data().peerLoaded(resolvedId));
+		addPeer(session->data().peerLoaded(resolvedId), false);
 	}
-	if (!unameFilter.isEmpty()) {
-		addPeer(session->data().peerByUsername(unameFilter));
+	if (cleanFilter.size() >= 3) {
+		addPeer(session->data().peerByUsername(cleanFilter), false);
 	}
 
-	_peerList->clear();
+	struct RankedPeer {
+		not_null<PeerData*> peer;
+		int score = 99;
+		bool inChat = false;
+	};
+	std::vector<RankedPeer> ranked;
 	for (const auto &peer : peers) {
+		const QString nameLower = peer->name().toLower();
+		const QString unameLower = peer->username().toLower();
+		const bool inChat = inChatIds.contains(peer->id);
+		if (cleanFilter.isEmpty()) {
+			ranked.push_back({ peer, 0, inChat });
+			continue;
+		}
+		int score = 99;
+		if (!unameLower.isEmpty() && unameLower == cleanFilter) {
+			score = 0;
+		} else if (!unameLower.isEmpty() && unameLower.startsWith(cleanFilter)) {
+			score = 1;
+		} else if (nameLower.startsWith(rawFilter) || nameLower.startsWith(cleanFilter)) {
+			score = 2;
+		} else if (!unameLower.isEmpty() && unameLower.contains(cleanFilter)) {
+			score = 3;
+		} else if (nameLower.contains(rawFilter) || nameLower.contains(cleanFilter)) {
+			score = 4;
+		} else {
+			continue;
+		}
+		ranked.push_back({ peer, score, inChat });
+	}
+
+	if (!cleanFilter.isEmpty()) {
+		std::stable_sort(ranked.begin(), ranked.end(), [](const RankedPeer &a, const RankedPeer &b) {
+			if (a.score != b.score) return a.score < b.score;
+			if (a.inChat != b.inChat) return a.inChat && !b.inChat;
+			return false;
+		});
+	}
+
+	const int maxShow = cleanFilter.isEmpty() ? 6 : 16;
+	_peerList->setFixedHeight(cleanFilter.isEmpty() ? 88 : 126);
+	_peerList->clear();
+
+	if (ranked.empty() && !cleanFilter.isEmpty()) {
+		auto *emptyItem = new QListWidgetItem(
+			_peerServerSearching
+				? QStringLiteral("Поиск «%1» в чате и Telegram…").arg(cleanFilter)
+				: QStringLiteral("Никого не найдено по «%1»").arg(cleanFilter));
+		emptyItem->setFlags(Qt::NoItemFlags);
+		_peerList->addItem(emptyItem);
+		return;
+	}
+
+	const int count = std::min(maxShow, int(ranked.size()));
+	for (int i = 0; i < count; ++i) {
+		const auto peer = ranked[i].peer;
 		const QString name = peer->name();
 		const QString uname = peer->username();
-		if (!filter.isEmpty()) {
-			const bool matchesName = name.toLower().contains(filter);
-			const bool matchesUser = !uname.isEmpty()
-				&& (uname.toLower().contains(filter)
-					|| (!unameFilter.isEmpty() && uname.toLower().contains(unameFilter)));
-			if (!matchesName && !matchesUser) {
-				continue;
-			}
-		}
 		QString label = name;
 		if (!uname.isEmpty()) {
 			label += QStringLiteral("  (@%1)").arg(uname);
+		}
+		if (!cleanFilter.isEmpty() && ranked[i].inChat) {
+			label += QStringLiteral(" · в чате");
 		}
 		auto *item = new QListWidgetItem(label);
 		item->setData(Qt::UserRole, qulonglong(peer->id.value));
@@ -3139,19 +3195,58 @@ void QuoteBox::scheduleSearchUsernameResolve() {
 	if (!_peerSearchEdit) {
 		return;
 	}
-	const QString raw = _peerSearchEdit->text().trimmed();
-	const QString uname = ExtractLookupUsername(raw);
-	if (uname.size() < 3) {
+	QString clean = _peerSearchEdit->text().trimmed();
+	while (clean.startsWith(QLatin1Char('@'))) {
+		clean.remove(0, 1);
+	}
+	clean = clean.trimmed();
+	if (clean.size() < 2) {
+		_peerServerSearching = false;
 		_peerResolveTimer.stop();
 		return;
 	}
-	const bool isExplicit = LooksLikeExplicitUsername(raw);
-	const bool noLocalHits = (!_peerList || _peerList->count() == 0);
-	if (isExplicit || noLocalHits) {
-		_peerResolveTimer.start();
-	} else {
-		_peerResolveTimer.stop();
+	_peerServerSearching = true;
+	_peerResolveTimer.start();
+}
+
+void QuoteBox::triggerPeerPrefixSearch(const QString &rawInput) {
+	const auto session = _sessionWeak.get();
+	if (!session) {
+		return;
 	}
+	QString clean = rawInput.trimmed();
+	while (clean.startsWith(QLatin1Char('@'))) {
+		clean.remove(0, 1);
+	}
+	clean = clean.trimmed();
+	if (clean.size() < 2) {
+		_peerServerSearching = false;
+		refreshPeerList();
+		return;
+	}
+	_peerServerSearching = true;
+	const int reqSeq = ++_peerSearchSeq;
+	const auto weakSelf = base::make_weak(this);
+	SearchPeersAsync(
+		session,
+		_history ? _history->peer.get() : nullptr,
+		rawInput,
+		[weakSelf, reqSeq](std::vector<not_null<PeerData*>> found) {
+			const auto strongSelf = weakSelf.get();
+			if (!strongSelf || reqSeq != strongSelf->_peerSearchSeq) {
+				return;
+			}
+			strongSelf->_peerServerSearching = false;
+			for (const auto &peer : found) {
+				if (std::find(
+						strongSelf->_resolvedSearchPeers.begin(),
+						strongSelf->_resolvedSearchPeers.end(),
+						peer->id) == strongSelf->_resolvedSearchPeers.end()) {
+					strongSelf->_resolvedSearchPeers.push_back(peer->id);
+				}
+			}
+			strongSelf->refreshPeerList();
+		});
 }
 
 void QuoteBox::scheduleAuthorUsernameResolve() {

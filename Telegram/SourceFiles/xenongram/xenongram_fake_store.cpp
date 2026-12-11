@@ -10,6 +10,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "base/weak_ptr.h"
 #include "crl/crl_time.h"
 #include "data/data_changes.h"
+#include "data/data_channel.h"
 #include "data/data_peer.h"
 #include "data/data_peer_id.h"
 #include "data/data_session.h"
@@ -585,6 +586,134 @@ void ResolvePeerByUsername(
 			done(nullptr, QStringLiteral("Не удалось найти @%1: %2").arg(clean, err.type()));
 		}
 	}).send();
+}
+
+void SearchPeersAsync(
+		not_null<Main::Session*> session,
+		PeerData *chatPeer,
+		const QString &rawQuery,
+		Fn<void(std::vector<not_null<PeerData*>>)> done) {
+	QString clean = rawQuery.trimmed();
+	const auto tmeIdx = clean.indexOf(QStringLiteral("t.me/"), 0, Qt::CaseInsensitive);
+	const auto tgmeIdx = clean.indexOf(QStringLiteral("telegram.me/"), 0, Qt::CaseInsensitive);
+	if (tmeIdx >= 0) {
+		clean = clean.mid(tmeIdx + 5);
+	} else if (tgmeIdx >= 0) {
+		clean = clean.mid(tgmeIdx + 12);
+	}
+	while (clean.startsWith(QLatin1Char('@')) || clean.startsWith(QLatin1Char('/'))) {
+		clean.remove(0, 1);
+	}
+	clean = clean.trimmed();
+	if (clean.size() < 2) {
+		if (done) {
+			done({});
+		}
+		return;
+	}
+
+	struct SearchState {
+		base::weak_ptr<Main::Session> sessionWeak;
+		base::flat_set<PeerId> seen;
+		std::vector<not_null<PeerData*>> found;
+		Fn<void(std::vector<not_null<PeerData*>>)> done;
+		int pending = 0;
+	};
+	const auto state = std::make_shared<SearchState>();
+	state->sessionWeak = base::make_weak(session.get());
+	state->done = std::move(done);
+
+	const auto appendPeer = [state](PeerData *peer) {
+		if (!peer || peer->isServiceUser() || peer->isSavedHiddenAuthor()) {
+			return;
+		}
+		if (state->seen.emplace(peer->id).second) {
+			peer->loadUserpic();
+			state->found.push_back(peer);
+		}
+	};
+	const auto emitProgress = [state](bool decremented) {
+		if (decremented) {
+			--state->pending;
+		}
+		if (state->sessionWeak.get() && state->done) {
+			state->done(state->found);
+		}
+	};
+
+	// 1. Search inside current megagroup chat if applicable (for members not yet in local cache)
+	if (const auto channel = chatPeer ? chatPeer->asChannel() : nullptr) {
+		if (channel->isMegagroup()) {
+			++state->pending;
+			session->api().request(MTPchannels_GetParticipants(
+				channel->inputChannel(),
+				MTP_channelParticipantsSearch(MTP_string(clean)),
+				MTP_int(0),
+				MTP_int(25),
+				MTP_long(0)
+			)).done([state, appendPeer, emitProgress](const MTPchannels_ChannelParticipants &result) {
+				if (const auto s = state->sessionWeak.get()) {
+					result.match([&](const MTPDchannels_channelParticipants &data) {
+						for (const auto &u : data.vusers().v) {
+							appendPeer(s->data().processUser(u));
+						}
+					}, [](const auto &) {});
+				}
+				emitProgress(true);
+			}).fail([emitProgress](const MTP::Error &) {
+				emitProgress(true);
+			}).send();
+		}
+	}
+
+	// 2. Global Telegram prefix search (finds @avaikalol123 when searching "avaika")
+	++state->pending;
+	session->api().request(MTPcontacts_Search(
+		MTP_flags(0),
+		MTP_string(clean),
+		MTP_int(20)
+	)).done([state, appendPeer, emitProgress](const MTPcontacts_Found &result) {
+		if (const auto s = state->sessionWeak.get()) {
+			const auto &data = result.data();
+			s->data().processUsers(data.vusers());
+			s->data().processChats(data.vchats());
+			for (const auto &id : data.vmy_results().v) {
+				appendPeer(s->data().peerLoaded(peerFromMTP(id)));
+			}
+			for (const auto &id : data.vresults().v) {
+				appendPeer(s->data().peerLoaded(peerFromMTP(id)));
+			}
+		}
+		emitProgress(true);
+	}).fail([emitProgress](const MTP::Error &) {
+		emitProgress(true);
+	}).send();
+
+	// 3. Exact username lookup fallback when clean looks like a valid handle (>= 4 chars)
+	const QString exactHandle = ExtractLookupUsername(clean);
+	if (!exactHandle.isEmpty()) {
+		if (const auto cached = session->data().peerByUsername(exactHandle)) {
+			appendPeer(cached);
+			emitProgress(false);
+		} else {
+			++state->pending;
+			session->api().request(MTPcontacts_ResolveUsername(
+				MTP_flags(0),
+				MTP_string(exactHandle),
+				MTP_string(QString())
+			)).done([state, appendPeer, emitProgress](const MTPcontacts_ResolvedPeer &result) {
+				if (const auto s = state->sessionWeak.get()) {
+					const auto &data = result.data();
+					s->data().processUsers(data.vusers());
+					s->data().processChats(data.vchats());
+					appendPeer(s->data().peerLoaded(peerFromMTP(data.vpeer())));
+				}
+				emitProgress(true);
+			}).fail([emitProgress](const MTP::Error &) {
+				emitProgress(true);
+			}).send();
+		}
+	}
 }
 
 void CreateLocalFakeBatchAsync(

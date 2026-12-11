@@ -3002,4 +3002,198 @@ QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root) {
 	return copy;
 }
 
+bool SetLayerParent(QJsonObject &root, int scopeIdx, int layerArrayIdx, int parentInd) {
+	auto readComp = [](const QJsonObject &prop, int idx, double defVal) -> double {
+		if (prop.isEmpty()) {
+			return defVal;
+		}
+		if (prop.value(QStringLiteral("s")).toBool(false) && (idx == 0 || idx == 1)) {
+			const auto sub = prop.value((idx == 0) ? QStringLiteral("x") : QStringLiteral("y")).toObject();
+			const QJsonValue sv = (sub.value(QStringLiteral("a")).toInt(0) == 0)
+				? sub.value(QStringLiteral("k"))
+				: [&]() -> QJsonValue {
+					const auto ka = sub.value(QStringLiteral("k")).toArray();
+					return (!ka.isEmpty() && ka[0].isObject()) ? ka[0].toObject().value(QStringLiteral("s")) : QJsonValue();
+				}();
+			if (sv.isDouble()) return sv.toDouble();
+			if (sv.isArray() && !sv.toArray().isEmpty()) return sv.toArray()[0].toDouble(defVal);
+			return defVal;
+		}
+		const QJsonValue v = (prop.value(QStringLiteral("a")).toInt(0) == 0)
+			? prop.value(QStringLiteral("k"))
+			: [&]() -> QJsonValue {
+				const auto ka = prop.value(QStringLiteral("k")).toArray();
+				return (!ka.isEmpty() && ka[0].isObject()) ? ka[0].toObject().value(QStringLiteral("s")) : QJsonValue();
+			}();
+		if (v.isDouble() && idx == 0) return v.toDouble();
+		if (v.isArray()) {
+			const auto arr = v.toArray();
+			if (idx >= 0 && idx < arr.size() && arr[idx].isDouble()) {
+				return arr[idx].toDouble();
+			}
+		}
+		return defVal;
+	};
+
+	auto findByInd = [](const QJsonArray &layers, int ind) -> int {
+		for (int i = 0; i < layers.size(); ++i) {
+			if (layers[i].toObject().value(QStringLiteral("ind")).toInt(-1) == ind) {
+				return i;
+			}
+		}
+		return -1;
+	};
+
+	auto localTransform = [&](const QJsonObject &layer, double &sx, double &sy, double &rot) -> QTransform {
+		const QJsonObject ks = layer.value(QStringLiteral("ks")).toObject();
+		const double px = readComp(ks.value(QStringLiteral("p")).toObject(), 0, 0.0);
+		const double py = readComp(ks.value(QStringLiteral("p")).toObject(), 1, 0.0);
+		const double ax = readComp(ks.value(QStringLiteral("a")).toObject(), 0, 0.0);
+		const double ay = readComp(ks.value(QStringLiteral("a")).toObject(), 1, 0.0);
+		sx = readComp(ks.value(QStringLiteral("s")).toObject(), 0, 100.0);
+		sy = readComp(ks.value(QStringLiteral("s")).toObject(), 1, 100.0);
+		rot = readComp(ks.value(QStringLiteral("r")).toObject(), 0, 0.0);
+		QTransform t;
+		t.translate(px, py);
+		t.rotate(rot);
+		t.scale(sx / 100.0, sy / 100.0);
+		t.translate(-ax, -ay);
+		return t;
+	};
+
+	auto chainFromLayer = [&](const QJsonArray &layers, int startIdx, double &outSx, double &outSy, double &outRot) -> QTransform {
+		outSx = 100.0;
+		outSy = 100.0;
+		outRot = 0.0;
+		std::vector<int> indices;
+		std::set<int> visited;
+		int cur = startIdx;
+		while (cur >= 0 && cur < layers.size() && visited.insert(cur).second) {
+			indices.push_back(cur);
+			const int pInd = layers[cur].toObject().value(QStringLiteral("parent")).toInt(-1);
+			cur = (pInd >= 0) ? findByInd(layers, pInd) : -1;
+		}
+		QTransform m;
+		for (auto it = indices.rbegin(); it != indices.rend(); ++it) {
+			double lx = 100.0, ly = 100.0, lr = 0.0;
+			m = m * localTransform(layers[*it].toObject(), lx, ly, lr);
+			outSx *= (lx / 100.0);
+			outSy *= (ly / 100.0);
+			outRot += lr;
+		}
+		return m;
+	};
+
+	bool updated = false;
+	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
+			return false;
+		}
+		QJsonObject l = layers[layerArrayIdx].toObject();
+		const int childInd = l.value(QStringLiteral("ind")).toInt(-1);
+		const int oldParentInd = l.value(QStringLiteral("parent")).toInt(-1);
+		if (oldParentInd == parentInd) {
+			return false;
+		}
+
+		int newParentArrayIdx = -1;
+		if (parentInd >= 0) {
+			if (parentInd == childInd) {
+				return false;
+			}
+			newParentArrayIdx = findByInd(layers, parentInd);
+			if (newParentArrayIdx < 0) {
+				return false;
+			}
+			// Guard against cycles
+			std::set<int> visited;
+			int walk = newParentArrayIdx;
+			while (walk >= 0 && walk < layers.size() && visited.insert(walk).second) {
+				const int wInd = layers[walk].toObject().value(QStringLiteral("ind")).toInt(-1);
+				if (wInd == childInd) {
+					return false;
+				}
+				const int nextInd = layers[walk].toObject().value(QStringLiteral("parent")).toInt(-1);
+				walk = (nextInd >= 0) ? findByInd(layers, nextInd) : -1;
+			}
+		}
+
+		double oldPsx = 100.0, oldPsy = 100.0, oldProt = 0.0;
+		QTransform oldParentM;
+		if (oldParentInd >= 0) {
+			const int oldPIdx = findByInd(layers, oldParentInd);
+			if (oldPIdx >= 0) {
+				oldParentM = chainFromLayer(layers, oldPIdx, oldPsx, oldPsy, oldProt);
+			}
+		}
+
+		double newPsx = 100.0, newPsy = 100.0, newProt = 0.0;
+		QTransform newParentM;
+		if (newParentArrayIdx >= 0) {
+			newParentM = chainFromLayer(layers, newParentArrayIdx, newPsx, newPsy, newProt);
+		}
+
+		QJsonObject ks = l.value(QStringLiteral("ks")).toObject();
+		const double curPx = readComp(ks.value(QStringLiteral("p")).toObject(), 0, 0.0);
+		const double curPy = readComp(ks.value(QStringLiteral("p")).toObject(), 1, 0.0);
+		const QPointF worldP = oldParentM.map(QPointF(curPx, curPy));
+
+		bool invOk = false;
+		const QTransform invNew = newParentM.inverted(&invOk);
+		const QPointF nextP = invOk ? invNew.map(worldP) : worldP;
+		const double dx = nextP.x() - curPx;
+		const double dy = nextP.y() - curPy;
+
+		if (std::abs(dx) > 1e-4 || std::abs(dy) > 1e-4) {
+			QJsonObject p = ks.value(QStringLiteral("p")).toObject();
+			if (p.isEmpty()) {
+				p = MakeStaticProp(MakeVec2(nextP.x(), nextP.y()));
+			} else {
+				if (std::abs(dx) > 1e-4) ShiftAnimatableVector(p, 0, dx, false);
+				if (std::abs(dy) > 1e-4) ShiftAnimatableVector(p, 1, dy, false);
+			}
+			ks.insert(QStringLiteral("p"), p);
+		}
+
+		const double sfX = (std::abs(newPsx) > 1.0) ? (oldPsx / newPsx) : 1.0;
+		const double sfY = (std::abs(newPsy) > 1.0) ? (oldPsy / newPsy) : 1.0;
+		if (std::abs(sfX - 1.0) > 1e-4 || std::abs(sfY - 1.0) > 1e-4) {
+			QJsonObject s = ks.value(QStringLiteral("s")).toObject();
+			if (s.isEmpty()) {
+				QJsonArray arr;
+				arr.append(Round3(100.0 * sfX));
+				arr.append(Round3(100.0 * sfY));
+				arr.append(100);
+				s = MakeStaticProp(arr);
+			} else {
+				ShiftAnimatableVector(s, 0, sfX, true);
+				ShiftAnimatableVector(s, 1, sfY, true);
+			}
+			ks.insert(QStringLiteral("s"), s);
+		}
+
+		const double dRot = oldProt - newProt;
+		if (std::abs(dRot) > 1e-4) {
+			QJsonObject r = ks.value(QStringLiteral("r")).toObject();
+			if (r.isEmpty()) {
+				r = MakeStaticProp(Round3(dRot));
+			} else {
+				ShiftAnimatableVector(r, 0, dRot, false);
+			}
+			ks.insert(QStringLiteral("r"), r);
+		}
+
+		l.insert(QStringLiteral("ks"), ks);
+		if (parentInd >= 0) {
+			l.insert(QStringLiteral("parent"), parentInd);
+		} else {
+			l.remove(QStringLiteral("parent"));
+		}
+		layers[layerArrayIdx] = l;
+		updated = true;
+		return true;
+	});
+	return updated;
+}
+
 } // namespace Xenongram::LottieEdit

@@ -1805,6 +1805,30 @@ BlockPart DetailsFiller::makeInfo() {
 		fitLabelToButton(qrButton, usernameLine.subtext, rightSkip);
 		qrButton->setClickedCallback(showQr);
 
+		{
+			const auto idText = QString::number(user->id.value & PeerId::kChatTypeMask);
+			const auto idLine = addInfoOneLine(
+				QStringLiteral("ID"),
+				rpl::single(tr::link(idText, u"internal:~peer_id~:copy:"_q + idText)),
+				QStringLiteral("Копировать ID"));
+			idLine.text->setLink(1, std::make_shared<DraggableUrlClickHandler>(
+				u"internal:~peer_id~:copy:"_q + idText,
+				idText));
+			idLine.text->setClickHandlerFilter([=](
+					const ClickHandlerPtr &,
+					Qt::MouseButton button) {
+				if (button == Qt::LeftButton || button == Qt::MiddleButton) {
+					TextUtilities::SetClipboardText({ idText });
+					if (const auto strong = weak.get()) {
+						strong->showToast({
+							.text = { u"ID скопирован: "_q + idText },
+						});
+					}
+				}
+				return false;
+			});
+		}
+
 		if (!user->isBot()) {
 			tracker.track(result->add(
 				CreateBirthday(result, controller, user),
@@ -1923,6 +1947,34 @@ BlockPart DetailsFiller::makeInfo() {
 		if (!_topic) {
 			setupAboutContextMenu(about.text, AboutWithAdvancedValue(_peer));
 			SetupAboutPeerIdDrag(about.text, _peer);
+		}
+		if (!_topic) {
+			const auto bareId = _peer->id.value & PeerId::kChatTypeMask;
+			const auto idText = _peer->isChannel()
+				? (u"-100"_q + QString::number(bareId))
+				: _peer->isChat()
+				? (u"-"_q + QString::number(bareId))
+				: QString::number(bareId);
+			const auto idLine = addInfoOneLine(
+				QStringLiteral("ID"),
+				rpl::single(tr::link(idText, u"internal:~peer_id~:copy:"_q + idText)),
+				QStringLiteral("Копировать ID"));
+			idLine.text->setLink(1, std::make_shared<DraggableUrlClickHandler>(
+				u"internal:~peer_id~:copy:"_q + idText,
+				idText));
+			idLine.text->setClickHandlerFilter([=](
+					const ClickHandlerPtr &,
+					Qt::MouseButton button) {
+				if (button == Qt::LeftButton || button == Qt::MiddleButton) {
+					TextUtilities::SetClipboardText({ idText });
+					if (const auto strong = weak.get()) {
+						strong->showToast({
+							.text = { u"ID скопирован: "_q + idText },
+						});
+					}
+				}
+				return false;
+			});
 		}
 	}
 	raw->toggleOn(tracker.atLeastOneShownValue());

@@ -224,6 +224,7 @@ bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec);
 // Full Lottie Creator layer helpers (shapes, flip, center, keyframe motion, Telegram .tgs normalizer)
 bool FlipLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx, bool horizontal, bool vertical);
 bool CenterLayerInComp(QJsonObject &root, int scopeIdx, int layerArrayIdx);
+bool SetLayerParent(QJsonObject &root, int scopeIdx, int layerArrayIdx, int parentInd);
 bool AddVectorShapeLayer(
 	QJsonObject &root,
 	VectorShapeKind kind,
