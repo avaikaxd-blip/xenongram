@@ -1218,8 +1218,8 @@ void Application::updateMinimizedState() {
 	}
 	if (!anyVisibleUnminimized
 		&& _mediaView
-		&& _mediaView->isVisible()
-		&& !(_mediaView->windowState() & Qt::WindowMinimized)) {
+		&& !_mediaView->isHidden()
+		&& !_mediaView->isMinimized()) {
 		anyVisibleUnminimized = true;
 	}
 	const auto allMinimized = !anyVisibleUnminimized;
