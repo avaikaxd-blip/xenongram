@@ -41,8 +41,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace HistoryView {
 namespace {
 
-constexpr auto kDeletedTrashWidth = 22;
-
 [[nodiscard]] QString SchedulePeriodText(TimeId period) {
 	struct Entry {
 		TimeId period = 0;
@@ -176,15 +174,20 @@ TextState BottomInfo::textState(
 	}
 	const auto textWidth = _authorEditedDate.maxWidth();
 	auto withTicksWidth = textWidth;
-	if (_data.flags & (Data::Flag::OutLayout | Data::Flag::Sending)) {
+	if (_data.flags & Data::Flag::OutLayout) {
 		withTicksWidth += st::historySendStateSpace;
 	}
 	const auto trashWidth = (_data.flags & Data::Flag::Deleted)
-		? kDeletedTrashWidth
+		? std::max(style::ConvertScale(20), st::msgDateFont->height + style::ConvertScale(5))
 		: 0;
 	if (trashWidth > 0) {
+		const auto rightEdge = firstLineWidth();
+		const auto rawLeft = rightEdge - withTicksWidth - trashWidth;
+		const auto trashLeft = style::RightToLeft()
+			? (width() - rawLeft - trashWidth)
+			: rawLeft;
 		const auto trashRect = QRect(
-			width() - withTicksWidth - trashWidth,
+			trashLeft,
 			0,
 			trashWidth,
 			st::msgDateFont->height);
@@ -330,16 +333,18 @@ void BottomInfo::paint(
 		outerWidth);
 
 	if (_data.flags & Data::Flag::Deleted) {
-		right -= kDeletedTrashWidth;
+		const auto trashW = std::max(style::ConvertScale(20), st::msgDateFont->height + style::ConvertScale(5));
+		right -= trashW;
 		const bool mirrorRtl = style::RightToLeft() && !leftToRight;
-		const qreal iconSize = 15.5;
+		const qreal iconSize = std::clamp(qreal(st::msgDateFont->height) * 0.84, 12.0, 26.0);
+		const qreal padX = (qreal(trashW) - iconSize) * 0.5;
 		const qreal iconX = mirrorRtl
-			? qreal(outerWidth - right - kDeletedTrashWidth + 2.5)
-			: qreal(right + 2.5);
+			? qreal(outerWidth - right - trashW + padX)
+			: qreal(right + padX);
 		const qreal iconY = position.y()
 			+ std::max<qreal>(
-				0.0,
-				(qreal(st::msgDateFont->height) - iconSize) * 0.5 + 0.5);
+				0.5,
+				(qreal(st::msgDateFont->ascent) - iconSize) * 0.5 + 1.0);
 		Xenongram::PaintDeletedTrashIcon(
 			p,
 			QRectF(iconX, iconY, iconSize, iconSize),
@@ -653,7 +658,7 @@ QSize BottomInfo::countOptimalSize() {
 		width += st::historyPinWidth;
 	}
 	if (_data.flags & Data::Flag::Deleted) {
-		width += kDeletedTrashWidth;
+		width += std::max(style::ConvertScale(20), st::msgDateFont->height + style::ConvertScale(5));
 	}
 	if (_data.flags & Data::Flag::Silent) {
 		width += st::historySilentWidth;

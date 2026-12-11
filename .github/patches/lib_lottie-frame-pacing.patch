@@ -154,11 +154,24 @@ index ae4f9a8..b98079e 100644
  	if (rendered) {
  		if (!players.empty()) {
  			crl::on_main([players = std::move(players)] {
+diff --git a/lottie/lottie_animation.cpp b/lottie/lottie_animation.cpp
+index 72cd9c3..47627b7 100644
+--- a/lottie/lottie_animation.cpp
++++ b/lottie/lottie_animation.cpp
+@@ -126,7 +126,7 @@ details::InitData Init(
+ } // namespace
+ 
+ std::shared_ptr<FrameRenderer> MakeFrameRenderer() {
+-	return FrameRenderer::CreateIndependent();
++	return FrameRenderer::Instance();
+ }
+ 
+ QImage ReadThumbnail(const QByteArray &content) {
 diff --git a/lottie/lottie_multi_player.cpp b/lottie/lottie_multi_player.cpp
-index 809bef0..9445a24 100644
+index 809bef0..5830467 100644
 --- a/lottie/lottie_multi_player.cpp
 +++ b/lottie/lottie_multi_player.cpp
-@@ -10,6 +10,11 @@
+@@ -10,6 +10,12 @@
  #include "lottie/lottie_animation.h"
  
  #include <range/v3/algorithm/remove.hpp>
@@ -166,11 +179,12 @@ index 809bef0..9445a24 100644
 +
 +extern "C" {
 +uint32_t xg_anim_lottie_pace_ms(uint32_t active_count, uint64_t now_ms);
++bool xg_anim_is_window_minimized();
 +} // extern "C"
  
  namespace Lottie {
  
-@@ -174,6 +179,7 @@ void MultiPlayer::removeNow(not_null<Animation*> animation) {
+@@ -174,6 +180,7 @@ void MultiPlayer::removeNow(not_null<Animation*> animation) {
  		end(_animations));
  
  	if (_active.empty()) {
@@ -178,9 +192,25 @@ index 809bef0..9445a24 100644
  		_nextFrameTime = kTimeUnknown;
  		_timer.cancel();
  		if (_paused.empty()) {
-@@ -311,9 +317,15 @@ void MultiPlayer::checkNextFrameRender() {
+@@ -271,6 +278,10 @@ rpl::producer<MultiUpdate> MultiPlayer::updates() const {
+ }
+ 
+ void MultiPlayer::checkStep() {
++	if (xg_anim_is_window_minimized()) {
++		_timer.cancel();
++		return;
++	}
+ 	if (_active.empty() || _nextFrameTime == kFrameDisplayTimeAlreadyDone) {
+ 		return;
+ 	} else if (_nextFrameTime != kTimeUnknown) {
+@@ -310,10 +321,20 @@ void MultiPlayer::checkNextFrameAvailability() {
+ void MultiPlayer::checkNextFrameRender() {
  	Expects(_nextFrameTime != kTimeUnknown);
  
++	if (xg_anim_is_window_minimized()) {
++		_timer.cancel();
++		return;
++	}
  	const auto now = crl::now();
 -	if (now < _nextFrameTime) {
 +	const auto paceFloor = crl::time(xg_anim_lottie_pace_ms(
@@ -196,3 +226,107 @@ index 809bef0..9445a24 100644
  		}
  	} else {
  		_timer.cancel();
+diff --git a/lottie/lottie_single_player.cpp b/lottie/lottie_single_player.cpp
+index 69909d3..577f6bd 100644
+--- a/lottie/lottie_single_player.cpp
++++ b/lottie/lottie_single_player.cpp
+@@ -14,9 +14,22 @@
+ #include "lottie/details/lottie_frame_provider_cached_multi.h"
+ #endif // LOTTIE_USE_CACHE
+ 
++#include <algorithm>
++#include <atomic>
++#include <cstdint>
+ #include <crl/crl_async.h>
+ 
++extern "C" {
++uint32_t xg_anim_lottie_pace_ms(uint32_t active_count, uint64_t now_ms);
++bool xg_anim_is_window_minimized();
++} // extern "C"
++
+ namespace Lottie {
++namespace {
++
++std::atomic<uint32_t> ActiveSinglePlayers{ 0 };
++
++} // namespace
+ 
+ SinglePlayer::SinglePlayer(
+ 	const QByteArray &content,
+@@ -72,6 +85,9 @@ SinglePlayer::SinglePlayer(
+ }
+ 
+ SinglePlayer::~SinglePlayer() {
++	if (_countedActive) {
++		ActiveSinglePlayers.fetch_sub(1, std::memory_order_relaxed);
++	}
+ 	if (_state) {
+ 		_renderer->remove(_state);
+ 	}
+@@ -151,6 +167,10 @@ void SinglePlayer::start(
+ 		std::unique_ptr<SharedState> state) {
+ 	Expects(animation == &_animation);
+ 
++	if (!_countedActive) {
++		_countedActive = true;
++		ActiveSinglePlayers.fetch_add(1, std::memory_order_relaxed);
++	}
+ 	_state = state.get();
+ 	auto information = state->information();
+ 	state->start(this, crl::now());
+@@ -206,6 +226,10 @@ Information SinglePlayer::information() const {
+ }
+ 
+ void SinglePlayer::checkStep() {
++	if (xg_anim_is_window_minimized()) {
++		_timer.cancel();
++		return;
++	}
+ 	if (_nextFrameTime == kFrameDisplayTimeAlreadyDone) {
+ 		return;
+ 	} else if (_nextFrameTime != kTimeUnknown) {
+@@ -229,10 +253,21 @@ void SinglePlayer::checkNextFrameAvailability() {
+ void SinglePlayer::checkNextFrameRender() {
+ 	Expects(_nextFrameTime != kTimeUnknown);
+ 
++	if (xg_anim_is_window_minimized()) {
++		_timer.cancel();
++		return;
++	}
+ 	const auto now = crl::now();
+-	if (now < _nextFrameTime) {
++	const auto active = ActiveSinglePlayers.load(std::memory_order_relaxed);
++	const auto paceFloor = crl::time(xg_anim_lottie_pace_ms(
++		active,
++		uint64_t(std::max<crl::time>(0, now))));
++	const auto pacedTime = (paceFloor > 0 && _lastRenderTime != kTimeUnknown)
++		? std::max(_nextFrameTime, _lastRenderTime + paceFloor)
++		: _nextFrameTime;
++	if (now < pacedTime) {
+ 		if (!_timer.isActive()) {
+-			_timer.callOnce(_nextFrameTime - now);
++			_timer.callOnce(pacedTime - now);
+ 		}
+ 	} else {
+ 		_timer.cancel();
+@@ -244,6 +279,7 @@ void SinglePlayer::renderFrame(crl::time now) {
+ 	_state->markFrameDisplayed(now);
+ 	_state->addTimelineDelay(now - _nextFrameTime);
+ 
++	_lastRenderTime = now;
+ 	_nextFrameTime = kFrameDisplayTimeAlreadyDone;
+ 	_updates.fire({ DisplayFrameRequest() });
+ }
+diff --git a/lottie/lottie_single_player.h b/lottie/lottie_single_player.h
+index 2c52c9b..fb92e7b 100644
+--- a/lottie/lottie_single_player.h
++++ b/lottie/lottie_single_player.h
+@@ -100,6 +100,8 @@ private:
+ 	const std::shared_ptr<FrameRenderer> _renderer;
+ 	SharedState *_state = nullptr;
+ 	crl::time _nextFrameTime = kTimeUnknown;
++	crl::time _lastRenderTime = kTimeUnknown;
++	bool _countedActive = false;
+ 	rpl::event_stream<Update, Error> _updates;
+ 
+ 	rpl::lifetime _lifetime;

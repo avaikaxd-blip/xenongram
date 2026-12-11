@@ -205,6 +205,18 @@ void ShiftAnimatableVector(QJsonObject &prop, int idx, double delta, bool multip
 					}
 				}
 			}
+			if (multiply) {
+				for (const QLatin1String tKey : { QLatin1String("to"), QLatin1String("ti") }) {
+					if (!kf.contains(tKey)) {
+						continue;
+					}
+					QJsonArray arr = kf.value(tKey).toArray();
+					if (idx >= 0 && idx < arr.size() && arr[idx].isDouble()) {
+						arr[idx] = Round3(arr[idx].toDouble() * delta);
+						kf.insert(tKey, arr);
+					}
+				}
+			}
 			kArr[i] = kf;
 		}
 		prop.insert(QStringLiteral("k"), kArr);
@@ -812,9 +824,8 @@ bool ParseTgsJson(
 	return true;
 }
 
-QByteArray PackJsonToTgs(const QJsonObject &root, bool compactPrecision) {
-	const QJsonObject clean = compactPrecision ? RoundJsonValue(root).toObject() : root;
-	const QByteArray json = QJsonDocument(clean).toJson(QJsonDocument::Compact);
+QByteArray CompressJsonGzip(const QJsonObject &obj) {
+	const QByteArray json = QJsonDocument(obj).toJson(QJsonDocument::Compact);
 	if (json.isEmpty()) {
 		return {};
 	}
@@ -848,6 +859,45 @@ QByteArray PackJsonToTgs(const QJsonObject &root, bool compactPrecision) {
 	return (ret == Z_STREAM_END) ? out : QByteArray();
 }
 
+void StripNonEssentialForSize(QJsonValue &val) {
+	if (val.isArray()) {
+		QJsonArray arr = val.toArray();
+		for (int i = 0; i < arr.size(); ++i) {
+			QJsonValue el = arr[i];
+			StripNonEssentialForSize(el);
+			arr[i] = el;
+		}
+		val = arr;
+	} else if (val.isObject()) {
+		QJsonObject obj = val.toObject();
+		obj.remove(QStringLiteral("nm"));
+		obj.remove(QStringLiteral("mn"));
+		for (auto it = obj.begin(); it != obj.end(); ++it) {
+			QJsonValue v = it.value();
+			StripNonEssentialForSize(v);
+			obj.insert(it.key(), v);
+		}
+		val = obj;
+	} else if (val.isDouble()) {
+		const double r = std::round(val.toDouble() * 100.0) / 100.0;
+		val = (r == -0.0) ? 0.0 : r;
+	}
+}
+
+QByteArray PackJsonToTgs(const QJsonObject &root, bool compactPrecision) {
+	const QJsonObject clean = compactPrecision ? RoundJsonValue(root).toObject() : root;
+	QByteArray out = CompressJsonGzip(clean);
+	if (compactPrecision && out.size() > kTelegramTgsMaxBytes) {
+		QJsonValue slimVal(clean);
+		StripNonEssentialForSize(slimVal);
+		const QByteArray slim = CompressJsonGzip(slimVal.toObject());
+		if (!slim.isEmpty() && slim.size() < out.size()) {
+			out = slim;
+		}
+	}
+	return out;
+}
+
 QByteArray ExportCompactJsonBytes(const QJsonObject &root, bool pretty) {
 	const QJsonObject clean = RoundJsonValue(root).toObject();
 	return QJsonDocument(clean).toJson(
@@ -859,8 +909,8 @@ LottieMeta InspectDocument(const QJsonObject &root) {
 	meta.fr = root.value(QStringLiteral("fr")).toDouble(60.0);
 	meta.ip = root.value(QStringLiteral("ip")).toDouble(0.0);
 	meta.op = root.value(QStringLiteral("op")).toDouble(180.0);
-	meta.w = std::max(16, root.value(QStringLiteral("w")).toInt(512));
-	meta.h = std::max(16, root.value(QStringLiteral("h")).toInt(512));
+	meta.w = std::max(16, root.value(QStringLiteral("w")).toInt(1024));
+	meta.h = std::max(16, root.value(QStringLiteral("h")).toInt(1024));
 	meta.name = root.value(QStringLiteral("nm")).toString();
 
 	const auto inspectArr = [&](int scopeIdx, const QJsonArray &arr) {
@@ -1094,23 +1144,154 @@ bool DuplicateLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx) {
 }
 
 bool DeleteLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx) {
+	int removedInd = -1;
+	int removedParentInd = -1;
+	bool canDelete = false;
+	std::vector<int> childIndices;
+
+	auto findTarget = [&](const QJsonArray &layers, int sc) {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
+			return;
+		}
+		if (sc < 0 && layers.size() <= 1) {
+			const auto first = layers[0].toObject();
+			if (first.value(QStringLiteral("ty")).toInt(4) == 3
+					&& first.value(QStringLiteral("hd")).toBool(false)) {
+				return;
+			}
+		}
+		const QJsonObject removedObj = layers[layerArrayIdx].toObject();
+		removedInd = removedObj.value(QStringLiteral("ind")).toInt(layerArrayIdx + 1);
+		removedParentInd = removedObj.value(QStringLiteral("parent")).toInt(-1);
+		for (int i = 0; i < layers.size(); ++i) {
+			if (i == layerArrayIdx) continue;
+			if (layers[i].toObject().value(QStringLiteral("parent")).toInt(-1) == removedInd) {
+				childIndices.push_back(i);
+			}
+		}
+		canDelete = true;
+	};
+
+	if (scopeIdx < 0) {
+		findTarget(root.value(QStringLiteral("layers")).toArray(), -1);
+	} else {
+		const auto assets = root.value(QStringLiteral("assets")).toArray();
+		if (scopeIdx < assets.size()) {
+			findTarget(assets[scopeIdx].toObject().value(QStringLiteral("layers")).toArray(), scopeIdx);
+		}
+	}
+	if (!canDelete) {
+		return false;
+	}
+
+	// Preserve children's world transforms before removing the parent layer.
+	for (const int childIdx : childIndices) {
+		if (!SetLayerParent(root, scopeIdx, childIdx, removedParentInd)) {
+			VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+				if (childIdx >= 0 && childIdx < layers.size()) {
+					QJsonObject cl = layers[childIdx].toObject();
+					if (removedParentInd >= 0) {
+						cl.insert(QStringLiteral("parent"), removedParentInd);
+					} else {
+						cl.remove(QStringLiteral("parent"));
+					}
+					layers[childIdx] = cl;
+					return true;
+				}
+				return false;
+			});
+		}
+	}
+
 	bool updated = false;
-	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
-		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size() || layers.size() <= 1) {
+	bool wasPrecompLayer = false;
+	VisitLayerScopes(root, scopeIdx, [&](int sc, QJsonArray &layers) -> bool {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
 			return false;
 		}
-		const int removedInd = layers[layerArrayIdx].toObject().value(QStringLiteral("ind")).toInt(-1);
+		const QJsonObject removedObj = layers[layerArrayIdx].toObject();
+		wasPrecompLayer = (removedObj.value(QStringLiteral("ty")).toInt(4) == 0);
+		const bool wasMatteDonor = (removedObj.value(QStringLiteral("td")).toInt(0) > 0);
+		if (wasMatteDonor && layerArrayIdx + 1 < layers.size()) {
+			QJsonObject nxt = layers[layerArrayIdx + 1].toObject();
+			nxt.remove(QStringLiteral("tt"));
+			layers[layerArrayIdx + 1] = nxt;
+		}
 		layers.removeAt(layerArrayIdx);
 		for (int i = 0; i < layers.size(); ++i) {
 			QJsonObject l = layers[i].toObject();
-			if (l.value(QStringLiteral("parent")).toInt(-1) == removedInd) {
+			if (removedInd >= 0 && l.value(QStringLiteral("parent")).toInt(-1) == removedInd) {
 				l.remove(QStringLiteral("parent"));
 				layers[i] = l;
 			}
 		}
+		if (sc < 0 && layers.isEmpty()) {
+			const double compW = std::max(32.0, root.value(QStringLiteral("w")).toDouble(1024.0));
+			const double compH = std::max(32.0, root.value(QStringLiteral("h")).toDouble(1024.0));
+			QJsonObject emptyNull;
+			emptyNull.insert(QStringLiteral("ddd"), 0);
+			emptyNull.insert(QStringLiteral("ind"), 1);
+			emptyNull.insert(QStringLiteral("ty"), 3);
+			emptyNull.insert(QStringLiteral("nm"), QStringLiteral("Пустой слой"));
+			emptyNull.insert(QStringLiteral("hd"), true);
+			emptyNull.insert(QStringLiteral("ip"), root.value(QStringLiteral("ip")).toDouble(0.0));
+			emptyNull.insert(QStringLiteral("op"), root.value(QStringLiteral("op")).toDouble(180.0));
+			emptyNull.insert(QStringLiteral("st"), 0);
+			QJsonObject ks;
+			ks.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(0, 0)));
+			ks.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(compW * 0.5, compH * 0.5)));
+			ks.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(100, 100)));
+			ks.insert(QStringLiteral("r"), MakeStaticProp(0));
+			ks.insert(QStringLiteral("o"), MakeStaticProp(0));
+			emptyNull.insert(QStringLiteral("ks"), ks);
+			layers.append(emptyNull);
+		}
 		updated = true;
 		return true;
 	});
+
+	if (updated && wasPrecompLayer && root.contains(QStringLiteral("assets"))) {
+		QSet<QString> reachableIds;
+		auto collectRefs = [&](const QJsonArray &arr) {
+			for (const auto &v : arr) {
+				const auto l = v.toObject();
+				if (l.value(QStringLiteral("ty")).toInt(4) == 0) {
+					const QString refId = l.value(QStringLiteral("refId")).toString();
+					if (!refId.isEmpty()) {
+						reachableIds.insert(refId);
+					}
+				}
+			}
+		};
+		collectRefs(root.value(QStringLiteral("layers")).toArray());
+		const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
+		bool changed = true;
+		while (changed) {
+			changed = false;
+			for (const auto &av : assets) {
+				const auto a = av.toObject();
+				const QString aid = a.value(QStringLiteral("id")).toString();
+				if (reachableIds.contains(aid)) {
+					const int before = reachableIds.size();
+					collectRefs(a.value(QStringLiteral("layers")).toArray());
+					if (reachableIds.size() > before) {
+						changed = true;
+					}
+				}
+			}
+		}
+		QJsonArray pruned;
+		for (const auto &av : assets) {
+			const auto a = av.toObject();
+			if (!a.contains(QStringLiteral("layers"))
+					|| reachableIds.contains(a.value(QStringLiteral("id")).toString())) {
+				pruned.append(a);
+			}
+		}
+		if (pruned.size() != assets.size()) {
+			root.insert(QStringLiteral("assets"), pruned);
+		}
+	}
 	return updated;
 }
 
@@ -1394,13 +1575,13 @@ bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec) {
 	if (clean.isEmpty()) {
 		return false;
 	}
-	const int docW = std::max(32, root.value(QStringLiteral("w")).toInt(512));
-	const int docH = std::max(32, root.value(QStringLiteral("h")).toInt(512));
+	const int docW = std::max(32, root.value(QStringLiteral("w")).toInt(1024));
+	const int docH = std::max(32, root.value(QStringLiteral("h")).toInt(1024));
 	const double ip = root.value(QStringLiteral("ip")).toDouble(0.0);
 	const double op = root.value(QStringLiteral("op")).toDouble(180.0);
 
 	QFont font = spec.font;
-	font.setPixelSize(std::clamp(int(std::lround(spec.fontSize)), 10, 320));
+	font.setPixelSize(std::clamp(int(std::lround(spec.fontSize)), 10, 640));
 	if (std::abs(spec.letterSpacing) > 0.1) {
 		font.setLetterSpacing(QFont::AbsoluteSpacing, spec.letterSpacing);
 	}
@@ -1821,7 +2002,7 @@ void ApplyShimmerEffect(
 	layer.insert(QStringLiteral("ip"), Round3(ip));
 	layer.insert(QStringLiteral("op"), Round3(op));
 	layer.insert(QStringLiteral("st"), 0);
-	layer.insert(QStringLiteral("bm"), 1); // Screen blend highlight!
+	layer.insert(QStringLiteral("bm"), 0); // Telegram TGS strictly requires bm = 0!
 
 	QJsonArray layers = root.value(QStringLiteral("layers")).toArray();
 	if (scopeIdx == -1 && layerArrayIdx >= 0 && layerArrayIdx < layers.size()) {
@@ -2495,6 +2676,7 @@ QJsonObject BuildTemplateEmojiDoc(
 
 	doc.insert(QStringLiteral("nm"), docName);
 	doc.insert(QStringLiteral("layers"), layers);
+	EnsureWorkspace1024(doc);
 	return doc;
 }
 
@@ -2612,15 +2794,69 @@ QJsonObject BuildIsolatedLayerJson(
 		asset.insert(QStringLiteral("layers"), subLayers);
 		assets[scopeIdx] = asset;
 
+		QSet<QString> neededRefIds;
 		const QString targetRefId = asset.value(QStringLiteral("id")).toString();
+		if (!targetRefId.isEmpty()) {
+			neededRefIds.insert(targetRefId);
+		}
+		bool addedRef = true;
+		while (addedRef) {
+			addedRef = false;
+			for (int a = 0; a < assets.size(); ++a) {
+				if (a == scopeIdx) {
+					continue;
+				}
+				QJsonObject parentAsset = assets[a].toObject();
+				const QString parentId = parentAsset.value(QStringLiteral("id")).toString();
+				QJsonArray pLayers = parentAsset.value(QStringLiteral("layers")).toArray();
+				bool referencesTarget = false;
+				for (int i = 0; i < pLayers.size(); ++i) {
+					const auto l = pLayers[i].toObject();
+					if (l.value(QStringLiteral("ty")).toInt(4) == 0
+							&& neededRefIds.contains(l.value(QStringLiteral("refId")).toString())) {
+						referencesTarget = true;
+						break;
+					}
+				}
+				if (!referencesTarget) {
+					continue;
+				}
+				for (int i = 0; i < pLayers.size(); ++i) {
+					QJsonObject l = pLayers[i].toObject();
+					const int ty = l.value(QStringLiteral("ty")).toInt(4);
+					const bool isNeeded = (ty == 0 && neededRefIds.contains(l.value(QStringLiteral("refId")).toString()));
+					const bool isMatteDonor = (i + 1 < pLayers.size()) && [&] {
+						const auto nxt = pLayers[i + 1].toObject();
+						return nxt.value(QStringLiteral("ty")).toInt(4) == 0
+							&& neededRefIds.contains(nxt.value(QStringLiteral("refId")).toString())
+							&& nxt.value(QStringLiteral("tt")).toInt(0) > 0;
+					}();
+					if (isNeeded || isMatteDonor) {
+						if (revealIfHidden) {
+							l.remove(QStringLiteral("hd"));
+						}
+					} else if (ty != 3) {
+						l.insert(QStringLiteral("hd"), true);
+					}
+					pLayers[i] = l;
+				}
+				parentAsset.insert(QStringLiteral("layers"), pLayers);
+				assets[a] = parentAsset;
+				if (!parentId.isEmpty() && !neededRefIds.contains(parentId)) {
+					neededRefIds.insert(parentId);
+					addedRef = true;
+				}
+			}
+		}
+
 		for (int i = 0; i < topLayers.size(); ++i) {
 			QJsonObject l = topLayers[i].toObject();
 			const int ty = l.value(QStringLiteral("ty")).toInt(4);
-			const bool isTargetPrecomp = (ty == 0 && l.value(QStringLiteral("refId")).toString() == targetRefId);
+			const bool isTargetPrecomp = (ty == 0 && neededRefIds.contains(l.value(QStringLiteral("refId")).toString()));
 			const bool isNextPrecompMatteDonor = (i + 1 < topLayers.size()) && [&] {
 				const auto nxt = topLayers[i + 1].toObject();
 				return nxt.value(QStringLiteral("ty")).toInt(4) == 0
-					&& nxt.value(QStringLiteral("refId")).toString() == targetRefId
+					&& neededRefIds.contains(nxt.value(QStringLiteral("refId")).toString())
 					&& nxt.value(QStringLiteral("tt")).toInt(0) > 0;
 			}();
 			if (isTargetPrecomp || isNextPrecompMatteDonor) {
@@ -2671,8 +2907,8 @@ bool FlipLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx, bool horizont
 }
 
 bool CenterLayerInComp(QJsonObject &root, int scopeIdx, int layerArrayIdx) {
-	const double cx = std::max(16, root.value(QStringLiteral("w")).toInt(512)) * 0.5;
-	const double cy = std::max(16, root.value(QStringLiteral("h")).toInt(512)) * 0.5;
+	const double cx = std::max(16, root.value(QStringLiteral("w")).toInt(1024)) * 0.5;
+	const double cy = std::max(16, root.value(QStringLiteral("h")).toInt(1024)) * 0.5;
 	bool updated = false;
 	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
 		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
@@ -2696,11 +2932,11 @@ bool AddVectorShapeLayer(
 		const QColor &strokeColor,
 		double strokeWidth,
 		double sizePx) {
-	const int docW = std::max(32, root.value(QStringLiteral("w")).toInt(512));
-	const int docH = std::max(32, root.value(QStringLiteral("h")).toInt(512));
+	const int docW = std::max(32, root.value(QStringLiteral("w")).toInt(1024));
+	const int docH = std::max(32, root.value(QStringLiteral("h")).toInt(1024));
 	const double ip = root.value(QStringLiteral("ip")).toDouble(0.0);
 	const double op = root.value(QStringLiteral("op")).toDouble(180.0);
-	const double sz = std::clamp(sizePx, 24.0, 440.0);
+	const double sz = std::clamp(sizePx, 24.0, 880.0);
 	const double r = sz * 0.5;
 
 	QJsonArray groupItems;
@@ -2950,54 +3186,210 @@ bool ApplyLayerMotionPreset(
 	return updated;
 }
 
-QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root) {
-	QJsonObject copy = root;
-	const int w = std::max(16, copy.value(QStringLiteral("w")).toInt(512));
-	const int h = std::max(16, copy.value(QStringLiteral("h")).toInt(512));
-	if (w != 512 || h != 512) {
-		const double scale = std::min(512.0 / w, 512.0 / h) * 100.0;
-		const int scalerInd = NextUniqueLayerInd(copy);
-		QJsonObject scalerKs;
-		scalerKs.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(w * 0.5, h * 0.5)));
-		scalerKs.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(256.0, 256.0)));
-		scalerKs.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(scale, scale)));
-		scalerKs.insert(QStringLiteral("r"), MakeStaticProp(0));
-		scalerKs.insert(QStringLiteral("o"), MakeStaticProp(100));
-		QJsonObject nullParent;
-		nullParent.insert(QStringLiteral("ddd"), 0);
-		nullParent.insert(QStringLiteral("ind"), scalerInd);
-		nullParent.insert(QStringLiteral("ty"), 3);
-		nullParent.insert(QStringLiteral("nm"), QStringLiteral("TGS512Root"));
-		nullParent.insert(QStringLiteral("sr"), 1);
-		nullParent.insert(QStringLiteral("ks"), scalerKs);
-		nullParent.insert(QStringLiteral("ip"), copy.value(QStringLiteral("ip")).toDouble(0.0));
-		nullParent.insert(QStringLiteral("op"), copy.value(QStringLiteral("op")).toDouble(180.0));
-		nullParent.insert(QStringLiteral("st"), 0);
+namespace {
 
-		QJsonArray layers = copy.value(QStringLiteral("layers")).toArray();
-		for (int i = 0; i < layers.size(); ++i) {
-			QJsonObject l = layers[i].toObject();
-			if (!l.contains(QStringLiteral("parent"))) {
-				l.insert(QStringLiteral("parent"), scalerInd);
-				layers[i] = l;
+void RescaleComposition(QJsonObject &copy, int targetW, int targetH) {
+	const int w = std::max(16, copy.value(QStringLiteral("w")).toInt(1024));
+	const int h = std::max(16, copy.value(QStringLiteral("h")).toInt(1024));
+	if (w == targetW && h == targetH) {
+		copy.insert(QStringLiteral("w"), targetW);
+		copy.insert(QStringLiteral("h"), targetH);
+		return;
+	}
+	const double scale = std::min(double(targetW) / w, double(targetH) / h);
+	const double offX = (targetW - w * scale) * 0.5;
+	const double offY = (targetH - h * scale) * 0.5;
+
+	QJsonArray layers = copy.value(QStringLiteral("layers")).toArray();
+	std::set<int> validInds;
+	for (int i = 0; i < layers.size(); ++i) {
+		const int ind = layers[i].toObject().value(QStringLiteral("ind")).toInt(i + 1);
+		validInds.insert(ind);
+	}
+	for (int i = 0; i < layers.size(); ++i) {
+		QJsonObject l = layers[i].toObject();
+		if (l.isEmpty()) {
+			continue;
+		}
+		const int parentInd = l.value(QStringLiteral("parent")).toInt(-1);
+		const bool hasValidParent = (parentInd >= 0 && validInds.count(parentInd) > 0);
+		if (hasValidParent) {
+			continue;
+		}
+		if (l.contains(QStringLiteral("parent"))) {
+			l.remove(QStringLiteral("parent"));
+		}
+		QJsonObject ks = l.value(QStringLiteral("ks")).toObject();
+
+		QJsonObject p = ks.value(QStringLiteral("p")).toObject();
+		if (p.isEmpty()) {
+			p = MakeStaticProp(MakeVec2(offX, offY));
+		} else {
+			ShiftAnimatableVector(p, 0, scale, true);
+			ShiftAnimatableVector(p, 1, scale, true);
+			if (std::abs(offX) > 1e-4) ShiftAnimatableVector(p, 0, offX, false);
+			if (std::abs(offY) > 1e-4) ShiftAnimatableVector(p, 1, offY, false);
+		}
+		ks.insert(QStringLiteral("p"), p);
+
+		QJsonObject s = ks.value(QStringLiteral("s")).toObject();
+		if (s.isEmpty()) {
+			QJsonArray sArr;
+			sArr.append(Round3(100.0 * scale));
+			sArr.append(Round3(100.0 * scale));
+			sArr.append(100);
+			s = MakeStaticProp(sArr);
+		} else {
+			ShiftAnimatableVector(s, 0, scale, true);
+			ShiftAnimatableVector(s, 1, scale, true);
+		}
+		ks.insert(QStringLiteral("s"), s);
+
+		l.insert(QStringLiteral("ks"), ks);
+		layers[i] = l;
+	}
+	copy.insert(QStringLiteral("layers"), layers);
+	copy.insert(QStringLiteral("w"), targetW);
+	copy.insert(QStringLiteral("h"), targetH);
+}
+
+QJsonObject SanitizeTgsObjectRecursive(const QJsonObject &obj) {
+	QJsonObject out;
+	for (auto it = obj.constBegin(); it != obj.constEnd(); ++it) {
+		const QString &key = it.key();
+		// Telegram's .tgs specification rejects expressions ("x"), effects ("ef"),
+		// layer styles ("sy"), and non-normal blend modes ("bm" != 0).
+		if (key == QStringLiteral("x")
+			|| key == QStringLiteral("ef")
+			|| key == QStringLiteral("sy")) {
+			continue;
+		}
+		if (key == QStringLiteral("bm")) {
+			if (it.value().toInt(0) != 0) {
+				continue;
 			}
 		}
-		layers.append(nullParent);
-		copy.insert(QStringLiteral("layers"), layers);
-		copy.insert(QStringLiteral("w"), 512);
-		copy.insert(QStringLiteral("h"), 512);
+		const QJsonValue &val = it.value();
+		if (val.isObject()) {
+			out.insert(key, SanitizeTgsObjectRecursive(val.toObject()));
+		} else if (val.isArray()) {
+			QJsonArray srcArr = val.toArray();
+			QJsonArray dstArr;
+			for (const QJsonValue &elem : srcArr) {
+				if (elem.isObject()) {
+					dstArr.append(SanitizeTgsObjectRecursive(elem.toObject()));
+				} else {
+					dstArr.append(elem);
+				}
+			}
+			out.insert(key, dstArr);
+		} else {
+			out.insert(key, val);
+		}
 	}
+	return out;
+}
+
+void SanitizeTgsLayersArray(QJsonArray &layers, double compIp, double compOp) {
+	QJsonArray cleaned;
+	for (int i = 0; i < layers.size(); ++i) {
+		QJsonObject l = layers[i].toObject();
+		if (l.isEmpty()) {
+			continue;
+		}
+		const int ty = l.value(QStringLiteral("ty")).toInt(4);
+		if (ty != 0 && ty != 1 && ty != 3 && ty != 4) {
+			continue;
+		}
+		if (!l.contains(QStringLiteral("ind"))) {
+			l.insert(QStringLiteral("ind"), i + 1);
+		}
+		if (!l.contains(QStringLiteral("ip"))) {
+			l.insert(QStringLiteral("ip"), compIp);
+		}
+		if (!l.contains(QStringLiteral("op"))) {
+			l.insert(QStringLiteral("op"), compOp);
+		}
+		if (!l.contains(QStringLiteral("st"))) {
+			l.insert(QStringLiteral("st"), compIp);
+		}
+		if (!l.contains(QStringLiteral("sr"))) {
+			l.insert(QStringLiteral("sr"), 1);
+		}
+		l.insert(QStringLiteral("ddd"), 0);
+		cleaned.append(l);
+	}
+	layers = cleaned;
+}
+
+} // namespace
+
+void EnsureWorkspace1024(QJsonObject &root) {
+	RescaleComposition(root, 1024, 1024);
+}
+
+QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root) {
+	QJsonObject copy = SanitizeTgsObjectRecursive(root);
+	RescaleComposition(copy, 512, 512);
+	copy.insert(QStringLiteral("v"), QStringLiteral("5.5.2"));
 	copy.insert(QStringLiteral("tgs"), 1);
+	copy.insert(QStringLiteral("ddd"), 0);
+
 	const double fr = copy.value(QStringLiteral("fr")).toDouble(60.0);
-	const double ip = copy.value(QStringLiteral("ip")).toDouble(0.0);
-	const double op = copy.value(QStringLiteral("op")).toDouble(60.0);
 	if (std::abs(fr - 60.0) > 0.1 && std::abs(fr - 30.0) > 0.1) {
-		copy.insert(QStringLiteral("fr"), 60);
+		copy.insert(QStringLiteral("fr"), (fr < 45.0) ? 30 : 60);
 	}
 	const double effFr = (copy.value(QStringLiteral("fr")).toDouble(60.0) <= 35.0) ? 30.0 : 60.0;
+	double ip = std::max(0.0, copy.value(QStringLiteral("ip")).toDouble(0.0));
+	double op = copy.value(QStringLiteral("op")).toDouble(60.0);
 	const double maxSpan = effFr * 3.0;
+	if (op <= ip) {
+		op = ip + effFr;
+	}
 	if (op - ip > maxSpan) {
-		copy.insert(QStringLiteral("op"), Round3(ip + maxSpan));
+		op = Round3(ip + maxSpan);
+	}
+	copy.insert(QStringLiteral("ip"), Round3(ip));
+	copy.insert(QStringLiteral("op"), Round3(op));
+
+	QJsonArray layers = copy.value(QStringLiteral("layers")).toArray();
+	SanitizeTgsLayersArray(layers, ip, op);
+	if (layers.isEmpty()) {
+		QJsonObject ks;
+		ks.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(0.0, 0.0)));
+		ks.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(256.0, 256.0)));
+		ks.insert(QStringLiteral("s"), MakeStaticProp(QJsonArray{ 100, 100, 100 }));
+		ks.insert(QStringLiteral("r"), MakeStaticProp(0));
+		ks.insert(QStringLiteral("o"), MakeStaticProp(0));
+		QJsonObject dummy;
+		dummy.insert(QStringLiteral("ddd"), 0);
+		dummy.insert(QStringLiteral("ind"), NextUniqueLayerInd(copy));
+		dummy.insert(QStringLiteral("ty"), 4);
+		dummy.insert(QStringLiteral("nm"), QStringLiteral("EmptyLayer"));
+		dummy.insert(QStringLiteral("sr"), 1);
+		dummy.insert(QStringLiteral("ks"), ks);
+		dummy.insert(QStringLiteral("shapes"), QJsonArray{});
+		dummy.insert(QStringLiteral("ip"), Round3(ip));
+		dummy.insert(QStringLiteral("op"), Round3(op));
+		dummy.insert(QStringLiteral("st"), Round3(ip));
+		layers.append(dummy);
+	}
+	copy.insert(QStringLiteral("layers"), layers);
+
+	if (copy.contains(QStringLiteral("assets"))) {
+		QJsonArray assets = copy.value(QStringLiteral("assets")).toArray();
+		QJsonArray validAssets;
+		for (const auto &av : assets) {
+			QJsonObject a = av.toObject();
+			if (!a.contains(QStringLiteral("layers"))) {
+				continue;
+			}
+			QJsonArray sub = a.value(QStringLiteral("layers")).toArray();
+			SanitizeTgsLayersArray(sub, ip, op);
+			a.insert(QStringLiteral("layers"), sub);
+			validAssets.append(a);
+		}
+		copy.insert(QStringLiteral("assets"), validAssets);
 	}
 	return copy;
 }
@@ -3037,7 +3429,7 @@ bool SetLayerParent(QJsonObject &root, int scopeIdx, int layerArrayIdx, int pare
 
 	auto findByInd = [](const QJsonArray &layers, int ind) -> int {
 		for (int i = 0; i < layers.size(); ++i) {
-			if (layers[i].toObject().value(QStringLiteral("ind")).toInt(-1) == ind) {
+			if (layers[i].toObject().value(QStringLiteral("ind")).toInt(i + 1) == ind) {
 				return i;
 			}
 		}
@@ -3090,7 +3482,10 @@ bool SetLayerParent(QJsonObject &root, int scopeIdx, int layerArrayIdx, int pare
 			return false;
 		}
 		QJsonObject l = layers[layerArrayIdx].toObject();
-		const int childInd = l.value(QStringLiteral("ind")).toInt(-1);
+		const int childInd = l.value(QStringLiteral("ind")).toInt(layerArrayIdx + 1);
+		if (!l.contains(QStringLiteral("ind"))) {
+			l.insert(QStringLiteral("ind"), childInd);
+		}
 		const int oldParentInd = l.value(QStringLiteral("parent")).toInt(-1);
 		if (oldParentInd == parentInd) {
 			return false;
@@ -3105,11 +3500,16 @@ bool SetLayerParent(QJsonObject &root, int scopeIdx, int layerArrayIdx, int pare
 			if (newParentArrayIdx < 0) {
 				return false;
 			}
+			QJsonObject pObj = layers[newParentArrayIdx].toObject();
+			if (!pObj.contains(QStringLiteral("ind"))) {
+				pObj.insert(QStringLiteral("ind"), parentInd);
+				layers[newParentArrayIdx] = pObj;
+			}
 			// Guard against cycles
 			std::set<int> visited;
 			int walk = newParentArrayIdx;
 			while (walk >= 0 && walk < layers.size() && visited.insert(walk).second) {
-				const int wInd = layers[walk].toObject().value(QStringLiteral("ind")).toInt(-1);
+				const int wInd = layers[walk].toObject().value(QStringLiteral("ind")).toInt(walk + 1);
 				if (wInd == childInd) {
 					return false;
 				}

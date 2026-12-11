@@ -82,6 +82,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/notifications_manager.h"
 #include "window/themes/window_theme.h"
 #include "window/themes/window_themes_embedded.h"
+#include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_theme.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
@@ -1065,7 +1067,11 @@ void Application::startEmojiImageLoader() {
 	_clearEmojiImageLoaderTimer.callOnce(kClearEmojiImageSourceTimeout);
 	if (!_private->emojiPeriodicClearTimer) {
 		_private->emojiPeriodicClearTimer = std::make_unique<base::Timer>(
-			[=] { clearEmojiSourceImages(); });
+			[=] {
+				if (!xg_anim_is_window_minimized()) {
+					clearEmojiSourceImages();
+				}
+			});
 		_private->emojiPeriodicClearTimer->callEach(12 * crl::time(1000));
 	}
 
@@ -1198,6 +1204,37 @@ void Application::handleAppDeactivated() {
 		session->updates().updateOnline();
 	}
 	Ui::Tooltip::Hide();
+	updateMinimizedState();
+}
+
+void Application::updateMinimizedState() {
+	auto anyVisibleUnminimized = false;
+	for (const auto &pair : _windows) {
+		const auto w = pair.second->widget();
+		if (w->isVisible() && !(w->windowState() & Qt::WindowMinimized)) {
+			anyVisibleUnminimized = true;
+			break;
+		}
+	}
+	if (!anyVisibleUnminimized
+		&& _mediaView
+		&& _mediaView->isVisible()
+		&& !(_mediaView->windowState() & Qt::WindowMinimized)) {
+		anyVisibleUnminimized = true;
+	}
+	const auto allMinimized = !anyVisibleUnminimized;
+	if (_private->emojiPeriodicClearTimer) {
+		if (allMinimized) {
+			if (_private->emojiPeriodicClearTimer->isActive()) {
+				_private->emojiPeriodicClearTimer->cancel();
+			}
+			_clearEmojiImageLoaderTimer.cancel();
+			clearEmojiSourceImages();
+		} else if (!_private->emojiPeriodicClearTimer->isActive()) {
+			_private->emojiPeriodicClearTimer->callEach(12 * crl::time(1000));
+		}
+	}
+	Xenongram::SetWindowMinimizedState(allMinimized);
 }
 
 rpl::producer<bool> Application::appDeactivatedValue() const {

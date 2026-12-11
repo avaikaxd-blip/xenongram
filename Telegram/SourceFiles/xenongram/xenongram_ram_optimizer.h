@@ -34,6 +34,8 @@ struct CompressedImage {
 void ConfigureLowRamStartup();
 void ConfigureQtCaches();
 void InitRamGovernor(Main::Session *session, Window::SessionController *controller);
+void SetWindowMinimizedState(bool minimized);
+void ForceDeepMinimizeFlush();
 void ScheduleMemoryTrim(bool urgent = false);
 [[nodiscard]] quint64 CurrentProcessRssKb();
 

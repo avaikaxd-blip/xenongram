@@ -105,6 +105,8 @@ uint32_t xg_fnv1a64_step(uint32_t seed, const uint8_t *data, size_t len);
 
 // Adaptive animation & Liquid Glass frame-pacing governor.
 void xg_anim_set_window_inactive(bool inactive);
+void xg_anim_set_window_minimized(bool minimized);
+bool xg_anim_is_window_minimized();
 void xg_anim_notify_scroll(uint64_t now_ms);
 bool xg_anim_is_scrolling(uint64_t now_ms);
 uint32_t xg_anim_current_pressure();

@@ -650,13 +650,15 @@ void PaintDeletedTrashIcon(
 	p.setRenderHint(QPainter::Antialiasing, true);
 
 	QColor col = tint.isValid() ? tint : QColor(240, 108, 124);
-	// Mix subtly with soft crimson if tint is neutral gray/white so it stays legible everywhere.
-	if (col.red() == col.green() && col.green() == col.blue()) {
+	// Mix subtly with soft crimson whenever tint is neutral/slate so it stays legible on both dark & light themes.
+	const int maxCh = std::max({ col.red(), col.green(), col.blue() });
+	const int minCh = std::min({ col.red(), col.green(), col.blue() });
+	if (maxCh - minCh <= 42) {
 		col = QColor(
-			std::clamp(int(std::lround(col.red() * 0.65 + 240 * 0.35)), 0, 255),
-			std::clamp(int(std::lround(col.green() * 0.65 + 90 * 0.35)), 0, 255),
-			std::clamp(int(std::lround(col.blue() * 0.65 + 108 * 0.35)), 0, 255),
-			std::max(185, col.alpha()));
+			std::clamp(int(std::lround(col.red() * 0.58 + 238 * 0.42)), 0, 255),
+			std::clamp(int(std::lround(col.green() * 0.58 + 86 * 0.42)), 0, 255),
+			std::clamp(int(std::lround(col.blue() * 0.58 + 106 * 0.42)), 0, 255),
+			std::max(200, col.alpha()));
 	}
 
 	const qreal side = std::min(rect.width(), rect.height());
@@ -689,6 +691,17 @@ void PaintDeletedTrashIcon(
 	p.restore();
 }
 
+namespace {
+
+thread_local int CompositeDepth = 0;
+thread_local QImage CompositeScratch;
+
+} // namespace
+
+void TrimDeletedCompositeScratch() {
+	CompositeScratch = QImage();
+}
+
 void PaintDeletedComposite(
 		Painter &p,
 		const QRect &localBounds,
@@ -707,62 +720,68 @@ void PaintDeletedComposite(
 		? std::max(1.0, p.device()->devicePixelRatioF())
 		: qreal(style::DevicePixelRatio());
 	const int reqW = std::clamp(int(std::ceil(localBounds.width() * dpr)), 1, 4096);
-	const int reqH = std::clamp(int(std::ceil(localBounds.height() * dpr)), 1, 4096);
+	const int maxBandLogicalH = std::max(64, int(std::floor(4096.0 / dpr)));
 
-	thread_local int compositeDepth = 0;
-	thread_local QImage sharedScratch;
+	for (int bandOffset = 0; bandOffset < localBounds.height(); bandOffset += maxBandLogicalH) {
+		const int bandH = std::min(maxBandLogicalH, localBounds.height() - bandOffset);
+		const QRect bandBounds(
+			localBounds.x(),
+			localBounds.y() + bandOffset,
+			localBounds.width(),
+			bandH);
+		const int reqH = std::clamp(int(std::ceil(bandH * dpr)), 1, 4096);
 
-	QImage localScratch;
-	QImage *buf = nullptr;
-	if (compositeDepth == 0) {
-		if (sharedScratch.isNull()
-			|| sharedScratch.format() != QImage::Format_ARGB32_Premultiplied
-			|| sharedScratch.width() < reqW
-			|| sharedScratch.height() < reqH
-			|| (sharedScratch.width() * sharedScratch.height() > reqW * reqH * 4 && sharedScratch.width() > 1024)) {
-			sharedScratch = QImage(reqW, reqH, QImage::Format_ARGB32_Premultiplied);
+		QImage localScratch;
+		QImage *buf = nullptr;
+		if (CompositeDepth == 0) {
+			if (CompositeScratch.isNull()
+				|| CompositeScratch.format() != QImage::Format_ARGB32_Premultiplied
+				|| CompositeScratch.width() < reqW
+				|| CompositeScratch.height() < reqH
+				|| (CompositeScratch.width() * CompositeScratch.height() > reqW * reqH * 4 && CompositeScratch.width() > 1024)) {
+				CompositeScratch = QImage(reqW, reqH, QImage::Format_ARGB32_Premultiplied);
+			}
+			buf = &CompositeScratch;
+		} else {
+			localScratch = QImage(reqW, reqH, QImage::Format_ARGB32_Premultiplied);
+			buf = &localScratch;
 		}
-		buf = &sharedScratch;
-	} else {
-		localScratch = QImage(reqW, reqH, QImage::Format_ARGB32_Premultiplied);
-		buf = &localScratch;
-	}
 
-	buf->setDevicePixelRatio(dpr);
-	{
-		// Clear only used pixel region without reallocating.
-		QPainter clearPainter(buf);
-		clearPainter.setCompositionMode(QPainter::CompositionMode_Source);
-		clearPainter.fillRect(
-			QRectF(0.0, 0.0, qreal(localBounds.width()) + 2.0, qreal(localBounds.height()) + 2.0),
-			Qt::transparent);
-	}
-
-	++compositeDepth;
-	{
-		Painter gp(buf);
-		gp.setRenderHints(p.renderHints());
-		gp.setFont(p.font());
-		gp.setPen(p.pen());
-		gp.setBrush(p.brush());
-		gp.setInactive(p.inactive());
-		gp.setTextPalette(p.textPalette());
-		if (auto *spoiler = p.textSpoilerMess()) {
-			gp.setTextSpoilerMess(spoiler);
+		buf->setDevicePixelRatio(dpr);
+		{
+			QPainter clearPainter(buf);
+			clearPainter.setCompositionMode(QPainter::CompositionMode_Source);
+			clearPainter.fillRect(
+				QRectF(0.0, 0.0, qreal(bandBounds.width()) + 2.0, qreal(bandBounds.height()) + 2.0),
+				Qt::transparent);
 		}
-		gp.setClipRect(QRect(0, 0, localBounds.width(), localBounds.height()));
-		gp.translate(-localBounds.topLeft());
-		drawContent(gp, localBounds);
-	}
-	--compositeDepth;
 
-	p.save();
-	p.setOpacity(p.opacity() * safeOpacity);
-	p.drawImage(
-		QRectF(localBounds),
-		*buf,
-		QRectF(0.0, 0.0, qreal(reqW), qreal(reqH)));
-	p.restore();
+		++CompositeDepth;
+		{
+			Painter gp(buf);
+			gp.setRenderHints(p.renderHints());
+			gp.setFont(p.font());
+			gp.setPen(p.pen());
+			gp.setBrush(p.brush());
+			gp.setInactive(p.inactive());
+			gp.setTextPalette(p.textPalette());
+			if (auto *spoiler = p.textSpoilerMess()) {
+				gp.setTextSpoilerMess(spoiler);
+			}
+			gp.setClipRect(QRect(0, 0, bandBounds.width(), bandBounds.height()));
+			gp.translate(-bandBounds.topLeft());
+			drawContent(gp, localBounds);
+		}
+		--CompositeDepth;
+
+		p.save();
+		p.setOpacity(p.opacity() * safeOpacity);
+		p.drawImage(
+			QRectF(bandBounds),
+			*buf,
+			QRectF(0.0, 0.0, qreal(reqW), qreal(reqH)));
+		p.restore();
+	}
 }
 
 namespace {
@@ -981,20 +1000,20 @@ protected:
 		controlsTitle->setObjectName(QStringLiteral("XenonSectionTitle"));
 		controlsLayout->addWidget(controlsTitle);
 
-		auto *enableCheck = new QCheckBox(
+		auto *enableWrap = new XenonWrapCheck(
 			QStringLiteral("Сохранять сообщения, удалённые собеседником или сервером"),
 			controlsCard);
-		enableCheck->setObjectName(QStringLiteral("XenonCheck"));
+		auto *enableCheck = enableWrap->check();
 		enableCheck->setChecked(AntiDeleteEnabled());
-		controlsLayout->addWidget(enableCheck);
+		controlsLayout->addWidget(enableWrap);
 
-		auto *selfCheck = new QCheckBox(
+		auto *selfWrap = new XenonWrapCheck(
 			QStringLiteral("Сохранять также мои собственные удаления («Удалить у всех»)"),
 			controlsCard);
-		selfCheck->setObjectName(QStringLiteral("XenonCheck"));
+		auto *selfCheck = selfWrap->check();
 		selfCheck->setChecked(AntiDeleteSelfEnabled());
-		selfCheck->setEnabled(AntiDeleteEnabled());
-		controlsLayout->addWidget(selfCheck);
+		selfWrap->setEnabled(AntiDeleteEnabled());
+		controlsLayout->addWidget(selfWrap);
 
 		auto *sliderTitle = new QLabel(QStringLiteral("ПРОЗРАЧНОСТЬ УДАЛЁННЫХ"), controlsCard);
 		sliderTitle->setObjectName(QStringLiteral("XenonMuted"));
@@ -1015,8 +1034,9 @@ protected:
 		};
 		updatePctBadge(DeletedTransparencyPercent());
 
-		QObject::connect(enableCheck, &QCheckBox::toggled, this, [selfCheck](bool checked) {
+		QObject::connect(enableCheck, &QCheckBox::toggled, this, [selfWrap, selfCheck](bool checked) {
 			SetAntiDeleteEnabled(checked);
+			selfWrap->setEnabled(checked);
 			selfCheck->setEnabled(checked);
 		});
 		QObject::connect(selfCheck, &QCheckBox::toggled, this, [](bool checked) {

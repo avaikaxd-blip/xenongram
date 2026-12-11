@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/power_saving.h"
 #include "window/window_session_controller.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -622,13 +623,19 @@ void Sticker::setupPlayer() {
 	Expects(_dataMedia != nullptr);
 
 	if (_data->sticker()->isLottie()) {
+		const auto now = crl::now();
+		const auto nowMs = uint64_t(std::max<crl::time>(0, now));
+		const auto adaptiveQuality = (xg_anim_current_pressure() >= 12
+			|| xg_anim_is_scrolling(nowMs))
+			? Lottie::Quality::Default
+			: Lottie::Quality::High;
 		_player = std::make_unique<LottiePlayer>(
 			ChatHelpers::LottiePlayerFromDocument(
 				_dataMedia.get(),
 				_replacements,
 				_cachingTag,
 				countOptimalSize() * style::DevicePixelRatio(),
-				Lottie::Quality::High));
+				adaptiveQuality));
 	} else if (_data->sticker()->isWebm()) {
 		_player = std::make_unique<WebmPlayer>(
 			_dataMedia->owner()->location(),

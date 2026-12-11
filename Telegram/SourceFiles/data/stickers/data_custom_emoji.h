@@ -91,6 +91,9 @@ public:
 
 	[[nodiscard]] uint64 coloredSetId() const;
 
+	void pauseRepaints();
+	void resumeRepaints();
+
 private:
 	static constexpr auto kSizeCount = int(SizeTag::kCount);
 

@@ -14,13 +14,16 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "main/main_session.h"
 #include "settings/sections/settings_privacy_security.h"
 #include "settings/settings_common.h"
+#include "ui/painter.h"
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/wrap/vertical_layout.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
+#include "styles/palette.h"
 #include "styles/style_settings.h"
 
 namespace Settings::Builder {
@@ -52,17 +55,31 @@ BuildHelper::BuildHelper(
 	const auto isPaused = Window::PausedIn(
 		controller,
 		Window::GifPauseReason::Layer);
-	auto builder = SectionBuilder(WidgetContext{
-		.container = static_cast<Ui::VerticalLayout*>(
-			container->add(object_ptr<Ui::OverrideMargins>(
+	container->paintRequest(
+	) | rpl::on_next([container](QRect clip) {
+		QPainter(container).fillRect(clip, st::boxDividerBg);
+	}, lifetime);
+	const auto inner = static_cast<Ui::VerticalLayout*>(
+		container->add(
+			object_ptr<Ui::OverrideMargins>(
 				container,
-				object_ptr<Ui::VerticalLayout>(container)))->entity()),
+				object_ptr<Ui::VerticalLayout>(container)),
+			style::margins(14, 8, 14, 12))->entity());
+	auto builder = SectionBuilder(WidgetContext{
+		.container = inner,
 		.controller = controller,
 		.showOther = std::move(showOther),
 		.isPaused = isPaused,
 		.highlights = highlights,
 	});
 	_method(builder);
+	if (inner->count() > 0) {
+		Xenongram::Theme::InstallGlassCardDecoration(
+			inner,
+			16.,
+			[] { return st::boxDividerBg->c; },
+			false);
+	}
 
 	std::move(showFinished) | rpl::on_next([=] {
 		for (const auto &[id, entry] : *highlights) {

@@ -31,7 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/message_field.h"
 #include "chat_helpers/stickers_emoji_pack.h"
 #include "core/application.h"
-#include "core/application.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "core/click_handler_types.h"
 #include "core/file_utilities.h"
 #include "core/phone_click_handler.h"
@@ -152,7 +152,6 @@ namespace {
 
 constexpr auto kScrollDateHideTimeout = 1000;
 constexpr auto kScrollDateHideOnDayCrossingTimeout = crl::time(3000);
-constexpr auto kUnloadHeavyPartsPages = 1;
 constexpr auto kClearUserpicsAfter = 20;
 
 // Helper binary search for an item in a list that is not completely
@@ -4721,6 +4720,9 @@ bool HistoryInner::wasSelectedText() const {
 
 void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	auto scrolledUp = (top < _visibleAreaTop);
+	if (top != _visibleAreaTop && _visibleAreaBottom > _visibleAreaTop) {
+		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
+	}
 	_visibleAreaTop = top;
 	_visibleAreaBottom = bottom;
 	markReadMetricsStale();
@@ -4766,9 +4768,9 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	}
 
 	// Unload lottie animations.
-	const auto pages = kUnloadHeavyPartsPages;
-	const auto from = _visibleAreaTop - pages * visibleAreaHeight;
-	const auto till = _visibleAreaBottom + pages * visibleAreaHeight;
+	const auto keepMargin = visibleAreaHeight / 2;
+	const auto from = _visibleAreaTop - keepMargin;
+	const auto till = _visibleAreaBottom + keepMargin;
 	session().data().unloadHeavyViewParts(_elementDelegate, from, till);
 	if (_migratedElementDelegate) {
 		session().data().unloadHeavyViewParts(

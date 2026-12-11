@@ -20,6 +20,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "mtproto/sender.h"
 #include "storage/file_upload.h"
 #include "storage/localimageloader.h"
+#include "storage/storage_account.h"
 #include "ui/layers/box_content.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
@@ -32,6 +33,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QJsonObject>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
+#include <QtCore/QTimer>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QIcon>
@@ -67,13 +69,25 @@ public:
 		QWidget *parent,
 		not_null<Window::SessionController*> controller,
 		std::vector<PackStickerQueueItem> *sharedQueue,
-		PackStickerQueueItem currentCanvasItem)
+		PackStickerQueueItem currentCanvasItem,
+		bool defaultEmojiMode = true,
+		Fn<void()> onQueueChanged = nullptr)
 	: Ui::BoxContent()
 	, _controllerWeak(controller)
 	, _sessionWeak(&controller->session())
 	, _sharedQueue(sharedQueue)
 	, _currentCanvasItem(std::move(currentCanvasItem))
-	, _api(&controller->session().mtp()) {
+	, _defaultEmojiMode(defaultEmojiMode)
+	, _onQueueChanged(std::move(onQueueChanged))
+	, _api(&controller->session().mtp())
+	, _mode(defaultEmojiMode ? 1 : 0) {
+		_uploadWatchdog.setSingleShot(true);
+		QObject::connect(&_uploadWatchdog, &QTimer::timeout, this, [=] {
+			if (_uploading) {
+				cancelUpload();
+				finishWithError(QStringLiteral("Таймаут загрузки файла на сервер Telegram — попробуйте ещё раз."));
+			}
+		});
 	}
 
 	~PackCreatorBox() override {
@@ -110,8 +124,7 @@ protected:
 		modeLbl->setObjectName(QStringLiteral("XenonSectionTitle"));
 		modeLay->addWidget(modeLbl);
 
-		auto *modeRow = new QHBoxLayout();
-		modeRow->setSpacing(6);
+		auto *modeRow = new XenonFlowLayout(6, 6);
 		_newStickerBtn = new QPushButton(QStringLiteral("Новый стикерпак"), modeCard);
 		_newEmojiBtn = new QPushButton(QStringLiteral("Новый эмодзи-пак"), modeCard);
 		_existingSetBtn = new QPushButton(QStringLiteral("В существующий пак"), modeCard);
@@ -119,9 +132,11 @@ protected:
 			b->setObjectName(QStringLiteral("XenonBtn"));
 			b->setCheckable(true);
 			b->setCursor(Qt::PointingHandCursor);
-			modeRow->addWidget(b, 1);
+			modeRow->addWidget(b);
 		}
-		_newStickerBtn->setChecked(true);
+		_newStickerBtn->setChecked(_mode == 0);
+		_newEmojiBtn->setChecked(_mode == 1);
+		_existingSetBtn->setChecked(_mode == 2);
 		QObject::connect(_newStickerBtn, &QPushButton::clicked, this, [=] { setTargetMode(0); });
 		QObject::connect(_newEmojiBtn, &QPushButton::clicked, this, [=] { setTargetMode(1); });
 		QObject::connect(_existingSetBtn, &QPushButton::clicked, this, [=] { setTargetMode(2); });
@@ -182,11 +197,14 @@ protected:
 		itemsLay->setContentsMargins(12, 10, 12, 10);
 		itemsLay->setSpacing(7);
 
-		auto *itemsHdr = new QHBoxLayout();
-		auto *itemsTitle = new QLabel(QStringLiteral("СТИКЕРЫ В ПАКЕ (.TGS 512×512)"), itemsCard);
-		itemsTitle->setObjectName(QStringLiteral("XenonSectionTitle"));
-		itemsHdr->addWidget(itemsTitle);
-		itemsHdr->addStretch(1);
+		auto *itemsHdr = new XenonFlowLayout(6, 6);
+		_itemsTitleLabel = new QLabel(
+			(_mode == 1)
+				? QStringLiteral("ЭМОДЗИ В ПАКЕ (.TGS 512×512)")
+				: QStringLiteral("СТИКЕРЫ В ПАКЕ (.TGS 512×512)"),
+			itemsCard);
+		_itemsTitleLabel->setObjectName(QStringLiteral("XenonSectionTitle"));
+		itemsHdr->addWidget(_itemsTitleLabel);
 
 		auto *addCurrentBtn = new QPushButton(QStringLiteral("+ Текущий с холста"), itemsCard);
 		addCurrentBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
@@ -214,9 +232,8 @@ protected:
 		});
 		itemsLay->addWidget(_itemsList, 1);
 
-		// Selected item emoji tag row
-		auto *emojiRow = new QHBoxLayout();
-		emojiRow->setSpacing(6);
+		// Selected item emoji tag row (wraps cleanly)
+		auto *emojiRow = new XenonFlowLayout(6, 6);
 		emojiRow->addWidget(new QLabel(QStringLiteral("Эмодзи-тег:"), itemsCard));
 		_emojiEdit = new QLineEdit(itemsCard);
 		_emojiEdit->setObjectName(QStringLiteral("XenonInput"));
@@ -226,7 +243,7 @@ protected:
 			const int row = _itemsList ? _itemsList->currentRow() : -1;
 			auto &vec = workingItems();
 			if (row >= 0 && row < int(vec.size()) && !t.trimmed().isEmpty()) {
-				vec[row].emoji = t.trimmed();
+				vec[row].emoji = normalizeTelegramEmoji(t);
 				if (auto *it = _itemsList->item(row)) {
 					it->setText(QStringLiteral("%1  %2 (%3 KB)")
 						.arg(vec[row].emoji, vec[row].label)
@@ -241,7 +258,7 @@ protected:
 			QString::fromUtf8("\xF0\x9F\x98\x8E"),
 			QString::fromUtf8("\xF0\x9F\x94\xA5"),
 			QString::fromUtf8("\xE2\x9C\xA8"),
-			QString::fromUtf8("\xE2\x9D\xA4\xEF\xB8\x8F"),
+			QString::fromUtf8("\xE2\x9D\xA4"),
 			QString::fromUtf8("\xF0\x9F\x91\x8D"),
 			QString::fromUtf8("\xF0\x9F\x92\x80"),
 			QString::fromUtf8("\xF0\x9F\xA4\x96"),
@@ -249,7 +266,7 @@ protected:
 		for (const auto &em : quickEmojis) {
 			auto *eb = new QPushButton(em, itemsCard);
 			eb->setObjectName(QStringLiteral("XenonBtn"));
-			eb->setFixedSize(30, 28);
+			eb->setFixedSize(32, 28);
 			eb->setCursor(Qt::PointingHandCursor);
 			QObject::connect(eb, &QPushButton::clicked, this, [=] {
 				if (_emojiEdit) {
@@ -259,12 +276,12 @@ protected:
 			});
 			emojiRow->addWidget(eb);
 		}
-		emojiRow->addStretch(1);
 		itemsLay->addLayout(emojiRow);
 		outer->addWidget(itemsCard, 1);
 
 		_progressLabel = new QLabel(QStringLiteral("Готово к загрузке в Telegram"), _root);
 		_progressLabel->setObjectName(QStringLiteral("XenonMuted"));
+		_progressLabel->setWordWrap(true);
 		outer->addWidget(_progressLabel);
 
 		auto *wrap = new QVBoxLayout(this);
@@ -276,6 +293,9 @@ protected:
 			[=] {
 				workingItems().clear();
 				rebuildItemsList();
+				if (_onQueueChanged) {
+					_onQueueChanged();
+				}
 			},
 			_styles.cancelButton);
 		addButton(
@@ -291,6 +311,7 @@ protected:
 		if (workingItems().empty() && !_currentCanvasItem.tgsBytes.isEmpty()) {
 			workingItems().push_back(_currentCanvasItem);
 		}
+		setTargetMode(_mode);
 		populateOwnedSets();
 		rebuildItemsList();
 		if (_shortNameEdit && _shortNameEdit->text().isEmpty()) {
@@ -299,7 +320,7 @@ protected:
 		updateLinkPreview();
 
 		int winW = 1080;
-		int winH = 740;
+		int winH = 760;
 		if (const auto ctrl = _controllerWeak.get()) {
 			if (const auto w = ctrl->widget().get()) {
 				const auto sz = w->size();
@@ -309,7 +330,7 @@ protected:
 				}
 			}
 		}
-		setDimensions(std::clamp(winW - 64, 540, 660), std::clamp(winH - 80, 520, 620), true);
+		setDimensions(std::clamp(winW - 48, 580, 720), std::clamp(winH - 64, 540, 680), true);
 	}
 
 private:
@@ -331,11 +352,24 @@ private:
 		_existingSetBtn->setChecked(mode == 2);
 		_newMetaWidget->setVisible(mode == 0 || mode == 1);
 		_existingWidget->setVisible(mode == 2);
+		if (_itemsTitleLabel) {
+			_itemsTitleLabel->setText((mode == 1)
+				? QStringLiteral("ЭМОДЗИ В ПАКЕ (.TGS 512×512)")
+				: QStringLiteral("СТИКЕРЫ В ПАКЕ (.TGS 512×512)"));
+		}
 		updateLinkPreview();
 	}
 
 	[[nodiscard]] QString generateFallbackShortName() const {
 		return QStringLiteral("xenon_%1").arg(base::RandomValue<uint32>() % 900000 + 100000);
+	}
+
+	[[nodiscard]] static QString normalizeTelegramEmoji(const QString &raw) {
+		QString s = raw.trimmed();
+		s.remove(QChar(0xFE0F));
+		s.remove(QChar(0xFE0E));
+		s = s.trimmed();
+		return s.isEmpty() ? QString::fromUtf8("\xF0\x9F\x98\x8E") : s;
 	}
 
 	void updateLinkPreview() {
@@ -356,13 +390,21 @@ private:
 	[[nodiscard]] static QString sanitizeShortName(const QString &raw) {
 		QString s = raw.trimmed();
 		s.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_]")), QStringLiteral("_"));
+		s.replace(QRegularExpression(QStringLiteral("_+")), QStringLiteral("_"));
 		while (!s.isEmpty() && s.front() == QLatin1Char('_')) {
 			s.remove(0, 1);
+		}
+		while (!s.isEmpty() && s.back() == QLatin1Char('_')) {
+			s.chop(1);
 		}
 		if (!s.isEmpty() && !s.front().isLetter()) {
 			s.prepend(QLatin1Char('x'));
 		}
-		return s.left(60);
+		s = s.left(60);
+		while (!s.isEmpty() && s.back() == QLatin1Char('_')) {
+			s.chop(1);
+		}
+		return s;
 	}
 
 	void requestSuggestedShortName() {
@@ -436,6 +478,9 @@ private:
 		}
 		workingItems().push_back(_currentCanvasItem);
 		rebuildItemsList();
+		if (_onQueueChanged) {
+			_onQueueChanged();
+		}
 		if (_itemsList && _itemsList->count() > 0) {
 			_itemsList->setCurrentRow(_itemsList->count() - 1);
 		}
@@ -450,6 +495,9 @@ private:
 		if (row >= 0 && row < int(vec.size())) {
 			vec.erase(vec.begin() + row);
 			rebuildItemsList();
+			if (_onQueueChanged) {
+				_onQueueChanged();
+			}
 		}
 	}
 
@@ -488,12 +536,22 @@ private:
 		if (!session) {
 			return;
 		}
-		const auto &items = workingItems();
+		auto &items = workingItems();
 		if (items.empty()) {
 			showToast(QStringLiteral("Добавь хотя бы один стикер в очередь"));
 			return;
 		}
-		for (const auto &it : items) {
+		for (auto &it : items) {
+			QJsonObject parsed;
+			if (LottieEdit::ParseTgsJson(it.tgsBytes, &parsed, nullptr)) {
+				const QByteArray normalized = LottieEdit::PackJsonToTgs(
+					LottieEdit::EnsureValidTelegramTgsDoc(parsed),
+					true);
+				if (!normalized.isEmpty()) {
+					it.tgsBytes = normalized;
+				}
+			}
+			it.emoji = normalizeTelegramEmoji(it.emoji);
 			if (it.tgsBytes.size() > LottieEdit::kTelegramTgsMaxBytes) {
 				showToast(QStringLiteral("Стикер «%1» превышает лимит Telegram 64 KB")
 					.arg(it.label));
@@ -586,6 +644,7 @@ private:
 		) | rpl::filter([id = _activeUploadId](const Storage::UploadedMedia &data) {
 			return data.fullId == id;
 		}) | rpl::on_next(crl::guard(this, [=](const Storage::UploadedMedia &data) {
+			_uploadWatchdog.stop();
 			_uploadLifetime.destroy();
 			_activeUploadId = FullMsgId();
 			commitUploadedMedia(data.info.file, filename, mime, item.emoji);
@@ -595,11 +654,31 @@ private:
 		) | rpl::filter([id = _activeUploadId](const FullMsgId &id_) {
 			return id_ == id;
 		}) | rpl::on_next(crl::guard(this, [=] {
+			_uploadWatchdog.stop();
 			_uploadLifetime.destroy();
 			_activeUploadId = FullMsgId();
 			finishWithError(QStringLiteral("Ошибка загрузки файла на сервер Telegram"));
 		}), _uploadLifetime);
 
+		session->uploader().documentProgress(
+		) | rpl::filter([id = _activeUploadId](const FullMsgId &id_) {
+			return id_ == id;
+		}) | rpl::on_next(crl::guard(this, [=] {
+			_uploadWatchdog.start(35000);
+			if (const auto s = _sessionWeak.get()) {
+				const auto doc = s->data().document(docId);
+				if (doc && doc->uploading() && doc->uploadingData && doc->uploadingData->size > 0 && _progressLabel) {
+					const int pct = int((doc->uploadingData->offset * 100) / doc->uploadingData->size);
+					_progressLabel->setText(
+						QStringLiteral("Загрузка .tgs %1 из %2 (%3%)…")
+							.arg(_uploadIndex + 1)
+							.arg(int(items.size()))
+							.arg(std::clamp(pct, 0, 100)));
+				}
+			}
+		}), _uploadLifetime);
+
+		_uploadWatchdog.start(35000);
 		session->uploader().upload(_activeUploadId, ready);
 	}
 
@@ -691,7 +770,14 @@ private:
 		if (shortName.size() < 4) {
 			shortName = generateFallbackShortName();
 		}
+		_createRetryCount = 0;
+		sendCreateStickerSetRequest(title, shortName, isEmoji);
+	}
 
+	void sendCreateStickerSetRequest(
+			const QString &title,
+			const QString &shortName,
+			bool isEmoji) {
 		if (_progressLabel) {
 			_progressLabel->setText(QStringLiteral("Создание пака «%1»…").arg(title));
 		}
@@ -714,6 +800,10 @@ private:
 				result.match([&](const MTPDmessages_stickerSet &data) {
 					const auto set = s->data().stickers().feedSetFull(data);
 					s->data().stickers().installLocally(set->id);
+					if (isEmoji) {
+						s->local().writeInstalledCustomEmoji();
+						s->api().updateCustomEmoji();
+					}
 					s->data().stickers().notifyUpdated(
 						isEmoji ? Data::StickersType::Emoji : Data::StickersType::Stickers);
 				}, [](const auto &) {});
@@ -724,6 +814,9 @@ private:
 				cb->setText(url);
 			}
 			workingItems().clear();
+			if (_onQueueChanged) {
+				_onQueueChanged();
+			}
 			const auto weakCtrl = _controllerWeak;
 			closeBox();
 			if (const auto ctrl = weakCtrl.get()) {
@@ -731,7 +824,20 @@ private:
 			}
 		})).fail(crl::guard(this, [=](const MTP::Error &err) {
 			_activeReqId = 0;
-			finishWithError(QStringLiteral("CreateStickerSet: %1").arg(err.type()));
+			const QString code = err.type();
+			if ((code.contains(QStringLiteral("SHORT_NAME_OCCUPIED"))
+					|| code.contains(QStringLiteral("SHORT_NAME_INVALID")))
+					&& _createRetryCount < 2) {
+				++_createRetryCount;
+				const QString fresh = generateFallbackShortName();
+				if (_shortNameEdit) {
+					_shortNameEdit->setText(fresh);
+					updateLinkPreview();
+				}
+				sendCreateStickerSetRequest(title, fresh, isEmoji);
+				return;
+			}
+			finishWithError(QStringLiteral("CreateStickerSet: %1").arg(code));
 		})).handleFloodErrors().send();
 	}
 
@@ -744,6 +850,9 @@ private:
 		if (_addSetIdx >= int(_uploadedDocs.size())) {
 			_uploading = false;
 			workingItems().clear();
+			if (_onQueueChanged) {
+				_onQueueChanged();
+			}
 			const auto weakCtrl = _controllerWeak;
 			closeBox();
 			if (const auto ctrl = weakCtrl.get()) {
@@ -783,6 +892,7 @@ private:
 	}
 
 	void cancelUpload() {
+		_uploadWatchdog.stop();
 		if (_activeUploadId) {
 			if (const auto s = _sessionWeak.get()) {
 				s->uploader().cancel(_activeUploadId);
@@ -801,11 +911,13 @@ private:
 	std::vector<PackStickerQueueItem> *_sharedQueue = nullptr;
 	std::vector<PackStickerQueueItem> _localItems;
 	PackStickerQueueItem _currentCanvasItem;
+	bool _defaultEmojiMode = true;
+	Fn<void()> _onQueueChanged;
 	MTP::Sender _api;
 	XenonModalStyles _styles;
 
 	QWidget *_root = nullptr;
-	int _mode = 0;
+	int _mode = 1;
 	QPushButton *_newStickerBtn = nullptr;
 	QPushButton *_newEmojiBtn = nullptr;
 	QPushButton *_existingSetBtn = nullptr;
@@ -815,6 +927,7 @@ private:
 	QLabel *_linkPreviewLbl = nullptr;
 	QWidget *_existingWidget = nullptr;
 	QComboBox *_existingSetCombo = nullptr;
+	QLabel *_itemsTitleLabel = nullptr;
 	QListWidget *_itemsList = nullptr;
 	QLineEdit *_emojiEdit = nullptr;
 	QLabel *_progressLabel = nullptr;
@@ -822,6 +935,8 @@ private:
 
 	std::vector<OwnedSetRef> _ownedSets;
 	bool _uploading = false;
+	QTimer _uploadWatchdog;
+	int _createRetryCount = 0;
 	FullMsgId _activeUploadId;
 	mtpRequestId _activeReqId = 0;
 	rpl::lifetime _uploadLifetime;

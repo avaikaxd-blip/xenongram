@@ -445,9 +445,8 @@ protected:
 			sideCol->addLayout(alphaRow);
 		}
 
-		// Curated quick swatches row
-		auto *quickRow = new QHBoxLayout();
-		quickRow->setSpacing(4);
+		// Curated quick swatches row (wraps cleanly)
+		auto *quickRow = new XenonFlowLayout(5, 5);
 		const std::array<QColor, 8> quickColors = {
 			pal.primary,
 			pal.bright,
@@ -592,8 +591,8 @@ protected:
 			_styles.primaryButton);
 
 		loadActiveSlot();
-		const int h = 256 + (_withAlpha ? 28 : 0) + (_dualMode ? 32 : 0);
-		setDimensions(492, h, true);
+		const int h = 264 + (_withAlpha ? 28 : 0) + (_dualMode ? 32 : 0);
+		setDimensions(556, h, true);
 	}
 
 private:

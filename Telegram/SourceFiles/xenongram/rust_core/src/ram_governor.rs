@@ -1,4 +1,5 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::simd_blur;
@@ -94,33 +95,70 @@ fn compute_tier_thresholds(total_ram_kb: u64, window_minimized: bool) -> TierThr
     }
 }
 
+fn read_proc_stack(path: &str, buf: &mut [u8]) -> usize {
+    let Ok(mut file) = File::open(path) else {
+        return 0;
+    };
+    let mut total = 0usize;
+    while total < buf.len() {
+        match file.read(&mut buf[total..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => total += n,
+        }
+    }
+    total
+}
+
+fn parse_u64_ascii(bytes: &[u8]) -> Option<u64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let mut val: u64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val.checked_mul(10)?.checked_add((b - b'0') as u64)?;
+    }
+    Some(val)
+}
+
 #[no_mangle]
 pub extern "C" fn xg_process_rss_kb() -> u64 {
-    let Ok(statm) = fs::read_to_string("/proc/self/statm") else {
+    let mut buf = [0u8; 128];
+    let n = read_proc_stack("/proc/self/statm", &mut buf);
+    if n == 0 {
+        return 0;
+    }
+    let slice = &buf[..n];
+    let Some(resident_bytes) = slice
+        .split(|b| b.is_ascii_whitespace())
+        .filter(|tok| !tok.is_empty())
+        .nth(1)
+    else {
         return 0;
     };
-    let mut parts = statm.split_whitespace();
-    let _total = parts.next();
-    let Some(resident_pages_str) = parts.next() else {
-        return 0;
-    };
-    let Ok(resident_pages) = resident_pages_str.parse::<u64>() else {
-        return 0;
-    };
-    resident_pages.saturating_mul(4)
+    parse_u64_ascii(resident_bytes)
+        .unwrap_or(0)
+        .saturating_mul(4)
 }
 
 /// Reads real private anonymous heap memory (`RssAnon` in KiB) from `/proc/self/status`.
 /// Unlike total RSS, this excludes read-only shared `.so` text/executable mappings (~120 MB).
 #[no_mangle]
 pub extern "C" fn xg_process_anon_kb() -> u64 {
-    let Ok(status) = fs::read_to_string("/proc/self/status") else {
+    let mut buf = [0u8; 4096];
+    let n = read_proc_stack("/proc/self/status", &mut buf);
+    if n == 0 {
         return xg_process_rss_kb();
-    };
-    for line in status.lines() {
-        if let Some(rest) = line.strip_prefix("RssAnon:") {
-            if let Some(num_str) = rest.split_whitespace().next() {
-                if let Ok(kb) = num_str.parse::<u64>() {
+    }
+    for line in buf[..n].split(|&b| b == b'\n') {
+        if let Some(rest) = line.strip_prefix(b"RssAnon:") {
+            if let Some(num_bytes) = rest
+                .split(|b| b.is_ascii_whitespace())
+                .find(|tok| !tok.is_empty())
+            {
+                if let Some(kb) = parse_u64_ascii(num_bytes) {
                     return kb;
                 }
             }

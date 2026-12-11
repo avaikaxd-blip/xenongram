@@ -23,6 +23,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
 #include "ui/style/style_core_palette.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_quote_renderer.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_styles.h"
@@ -1010,6 +1011,12 @@ void TouchFakeAnimation(not_null<const HistoryItem*> item) {
 					return;
 				}
 				auto &bucket = *bIt->second;
+				if (xg_anim_is_window_minimized()) {
+					if (bucket.animTimer) {
+						bucket.animTimer->stop();
+					}
+					return;
+				}
 				const auto now = crl::now();
 				bool anyPainted = false;
 				std::vector<not_null<const HistoryItem*>> items;
@@ -1054,7 +1061,10 @@ void NoteFakeItemPainted(not_null<const HistoryItem*> item) {
 		return;
 	}
 	it->second.lastPaintedMs = crl::now();
-	if (it->second.animated && bucket.animTimer && !bucket.animTimer->isActive()) {
+	if (it->second.animated
+		&& !xg_anim_is_window_minimized()
+		&& bucket.animTimer
+		&& !bucket.animTimer->isActive()) {
 		bucket.animTimer->start();
 	}
 }

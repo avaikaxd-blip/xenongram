@@ -9,6 +9,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_histories.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
+#include "data/stickers/data_custom_emoji.h"
 #include "dialogs/dialogs_key.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_theme.h"
@@ -16,6 +17,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QCoreApplication>
@@ -45,8 +47,12 @@ base::weak_ptr<Window::SessionController> GlobalController;
 base::weak_ptr<Window::SessionController> GlobalSubscribedController;
 QPointer<QTimer> GlobalGovernorTimer;
 QPointer<QTimer> GlobalChatSwitchTimer;
+bool GlobalWindowMinimized = false;
 
 [[nodiscard]] bool IsWindowMinimizedOrInactive() {
+	if (GlobalWindowMinimized) {
+		return true;
+	}
 	if (const auto controller = GlobalController.get()) {
 		if (const auto w = controller->widget()) {
 			if (w->isMinimized() || !w->isVisible()) {
@@ -98,14 +104,28 @@ void ExecuteMemoryActions(uint32_t actions) {
 	if (actions & 4u) {
 		QPixmapCache::clear();
 		Xenongram::Theme::TrimCachedBackdrops(true);
+		Xenongram::TrimDeletedCompositeScratch();
 		xg_release_thread_scratch();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}
-	if ((actions & 8u) && minimized) {
+	if (actions & 8u) {
 		if (const auto session = GlobalSession.get()) {
-			session->data().histories().unloadAll();
+			if (minimized) {
+				session->data().histories().unloadAll();
+				session->data().unloadAllHeavyViewParts();
+			} else {
+				PeerId keepPeerId = 0;
+				if (const auto controller = GlobalController.get()) {
+					const auto current = controller->activeChatCurrent();
+					if (const auto peer = current.peer()) {
+						keepPeerId = peer->id;
+					}
+				}
+				session->data().histories().unloadInactiveExcept(keepPeerId);
+			}
 		}
 		Xenongram::Theme::TrimCachedBackdrops(true);
+		Xenongram::TrimDeletedCompositeScratch();
 	}
 #ifdef __GLIBC__
 	if (actions != 0) {
@@ -212,17 +232,24 @@ void InitRamGovernor(
 			GlobalSubscribedController = controller;
 			controller->activeChatChanges(
 			) | rpl::on_next([](const Dialogs::Key &) {
-				if (GlobalChatSwitchTimer) {
+				if (GlobalChatSwitchTimer && !GlobalWindowMinimized) {
 					GlobalChatSwitchTimer->start(kChatSwitchTrimDelayMs);
 				}
 			}, controller->lifetime());
 		}
 	}
+	xg_anim_set_window_minimized(GlobalWindowMinimized);
 	xg_anim_set_window_inactive(IsWindowMinimizedOrInactive());
 	if (!GlobalGovernorTimer && QCoreApplication::instance()) {
 		GlobalGovernorTimer = new QTimer(QCoreApplication::instance());
 		GlobalGovernorTimer->setInterval(kGovernorPollIntervalMs);
 		QObject::connect(GlobalGovernorTimer, &QTimer::timeout, [] {
+			if (GlobalWindowMinimized) {
+				if (GlobalGovernorTimer) {
+					GlobalGovernorTimer->stop();
+				}
+				return;
+			}
 			const auto inactive = IsWindowMinimizedOrInactive();
 			xg_anim_set_window_inactive(inactive);
 			const auto actions = xg_ram_governor_tick(
@@ -231,7 +258,9 @@ void InitRamGovernor(
 				false);
 			ExecuteMemoryActions(actions);
 		});
-		GlobalGovernorTimer->start();
+		if (!GlobalWindowMinimized) {
+			GlobalGovernorTimer->start();
+		}
 
 		if (const auto app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
 			QObject::connect(
@@ -239,11 +268,61 @@ void InitRamGovernor(
 				&QApplication::applicationStateChanged,
 				[](Qt::ApplicationState state) {
 					const auto inactive = (state != Qt::ApplicationActive);
-					xg_anim_set_window_inactive(inactive);
-					if (inactive) {
+					xg_anim_set_window_inactive(GlobalWindowMinimized || inactive);
+					if (inactive && !GlobalWindowMinimized) {
 						ScheduleMemoryTrim(false);
 					}
 				});
+		}
+	}
+}
+
+void ForceDeepMinimizeFlush() {
+	QPixmapCache::clear();
+	QPixmapCache::setCacheLimit(kMinimizedPixmapCacheLimitKb);
+	Xenongram::Theme::TrimCachedBackdrops(true);
+	Xenongram::TrimDeletedCompositeScratch();
+	if (const auto session = GlobalSession.get()) {
+		session->data().histories().unloadAll();
+		session->data().unloadAllHeavyViewParts();
+		session->data().customEmojiManager().pauseRepaints();
+	}
+	if (const auto controller = GlobalController.get()) {
+		controller->clearCachedChatThemes();
+		if (const auto &defTheme = controller->defaultChatTheme()) {
+			defTheme->clearBackgroundState();
+		}
+		controller->currentChatTheme()->clearBackgroundState();
+	}
+	xg_release_thread_scratch();
+	QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+#ifdef __GLIBC__
+	malloc_trim(0);
+#endif // __GLIBC__
+}
+
+void SetWindowMinimizedState(bool minimized) {
+	if (GlobalWindowMinimized == minimized && xg_anim_is_window_minimized() == minimized) {
+		return;
+	}
+	GlobalWindowMinimized = minimized;
+	xg_anim_set_window_minimized(minimized);
+	xg_anim_set_window_inactive(minimized || IsWindowMinimizedOrInactive());
+	if (minimized) {
+		if (GlobalGovernorTimer) {
+			GlobalGovernorTimer->stop();
+		}
+		if (GlobalChatSwitchTimer) {
+			GlobalChatSwitchTimer->stop();
+		}
+		ForceDeepMinimizeFlush();
+	} else {
+		QPixmapCache::setCacheLimit(kDefaultPixmapCacheLimitKb);
+		if (GlobalGovernorTimer && !GlobalGovernorTimer->isActive()) {
+			GlobalGovernorTimer->start();
+		}
+		if (const auto session = GlobalSession.get()) {
+			session->data().customEmojiManager().resumeRepaints();
 		}
 	}
 }

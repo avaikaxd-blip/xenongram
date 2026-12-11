@@ -2365,7 +2365,7 @@ void SetupXenongramAppearance(
 	Ui::AddSkip(container, st::settingsPrivacySkip);
 	Ui::AddSubsectionTitle(
 		container,
-		rpl::single(QStringLiteral("Xenongram v6 · Hyper-Crystal Liquid Glass")));
+		rpl::single(QStringLiteral("Xenongram · Liquid Glass")));
 
 	const auto hexValue = container->lifetime().make_state<rpl::variable<QString>>(
 		Xenongram::Theme::AccentColor().name(QColor::HexRgb).toUpper());
@@ -2560,13 +2560,14 @@ void SetupXenongramAppearance(
 			{ QStringLiteral("Баланс"), QStringLiteral("60% · 105%"), 60, 105 },
 			{ QStringLiteral("Матовый"), QStringLiteral("34% · 75%"), 34, 75 },
 		}};
+		const int cardH = style::ConvertScale(54);
 		const auto row = container->add(
-			object_ptr<Ui::FixedHeightWidget>(container, 46),
+			object_ptr<Ui::FixedHeightWidget>(container, cardH),
 			style::margins(
 				st::settingsButtonNoIcon.padding.left(),
-				4,
+				style::ConvertScale(4),
 				st::settingsButtonNoIcon.padding.right(),
-				6));
+				style::ConvertScale(6)));
 		auto buttons = std::vector<not_null<Ui::AbstractButton*>>();
 		for (const auto &preset : presets) {
 			const auto btn = Ui::CreateChild<Ui::AbstractButton>(row);
@@ -2580,24 +2581,25 @@ void SetupXenongramAppearance(
 				Xenongram::Theme::PaintGlassPanel(
 					p,
 					QRectF(btn->rect()).adjusted(0., 1., 0., -1.),
-					12.,
+					style::ConvertScale(12),
 					active,
 					active ? 196 : (btn->isOver() ? 168 : 138));
-				QFont tf = btn->font();
-				tf.setPixelSize(12);
-				tf.setWeight(QFont::DemiBold);
+				auto tf = st::semiboldFont->f;
 				p.setFont(tf);
-				p.setPen(QColor(246, 246, 252));
+				p.setPen(st::windowBoldFg->c);
+				const int topPad = style::ConvertScale(7);
+				const int midH = style::ConvertScale(20);
+				const int subH = style::ConvertScale(16);
 				p.drawText(
-					QRect(0, 6, btn->width(), 17),
+					QRect(style::ConvertScale(6), topPad, std::max(1, btn->width() - style::ConvertScale(12)), midH),
 					Qt::AlignCenter,
 					preset.title);
-				QFont sf = btn->font();
-				sf.setPixelSize(10);
+				auto sf = st::normalFont->f;
+				sf.setPixelSize(std::max(9, st::normalFont->f.pixelSize() - style::ConvertScale(2)));
 				p.setFont(sf);
-				p.setPen(active ? QColor(240, 242, 250, 225) : QColor(156, 160, 178));
+				p.setPen(active ? st::windowFg->c : st::windowSubTextFg->c);
 				p.drawText(
-					QRect(0, 23, btn->width(), 15),
+					QRect(style::ConvertScale(6), topPad + midH, std::max(1, btn->width() - style::ConvertScale(12)), subH),
 					Qt::AlignCenter,
 					preset.sub);
 			}, btn->lifetime());
@@ -2611,12 +2613,12 @@ void SetupXenongramAppearance(
 			});
 			buttons.push_back(btn);
 		}
-		row->widthValue() | rpl::on_next([buttons = std::move(buttons)](int width) {
-			const int gap = 8;
+		row->widthValue() | rpl::on_next([buttons = std::move(buttons), cardH](int width) {
+			const int gap = style::ConvertScale(8);
 			const int count = int(buttons.size());
 			const int each = std::max(40, (width - gap * (count - 1)) / count);
 			for (int i = 0; i < count; ++i) {
-				buttons[i]->setGeometry(i * (each + gap), 0, each, 44);
+				buttons[i]->setGeometry(i * (each + gap), 0, each, cardH - style::ConvertScale(2));
 			}
 		}, row->lifetime());
 	}

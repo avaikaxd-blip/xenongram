@@ -479,7 +479,7 @@ bool FloodFillImage(QImage &image, QPoint seed, const QColor &replacement, int t
 
 	const QRgb seedPremul = rowPtr(seed.y())[seed.x()];
 	const QRgb replPremul = qPremultiply(replacement.rgba());
-	if (tolerance <= 0 && seedPremul == replPremul) {
+	if (seedPremul == replPremul) {
 		return false;
 	}
 
@@ -505,7 +505,7 @@ bool FloodFillImage(QImage &image, QPoint seed, const QColor &replacement, int t
 			return false;
 		}
 		if (sa == 0 || a == 0) {
-			return true;
+			return (sa <= 8 && a <= 8);
 		}
 		return std::abs(qRed(un) - sr) <= tolerance
 			&& std::abs(qGreen(un) - sg) <= tolerance
@@ -1560,16 +1560,17 @@ private:
 		QFont f(QStringLiteral("Sans"), 8, QFont::Bold);
 		p.setFont(f);
 		const QFontMetrics fm(f);
+		const int pillW = std::min(std::max(40, sheet.width() - 12), fm.horizontalAdvance(badge) + 12);
 		const QRect pillRect(
-			sheet.right() - fm.horizontalAdvance(badge) - 18,
+			sheet.right() - pillW - 6,
 			sheet.top() + 6,
-			fm.horizontalAdvance(badge) + 12,
+			pillW,
 			fm.height() + 4);
 		p.setPen(Qt::NoPen);
 		p.setBrush(QColor(18, 24, 34, 185));
 		p.drawRoundedRect(pillRect, 4, 4);
 		p.setPen(QColor(145, 230, 255));
-		p.drawText(pillRect, Qt::AlignCenter, badge);
+		p.drawText(pillRect, Qt::AlignCenter, fm.elidedText(badge, Qt::ElideRight, std::max(8, pillW - 8)));
 
 		p.restore();
 	}
@@ -1640,7 +1641,12 @@ private:
 		m_textBar->adjustSize();
 		const int maxX = std::max(4, width() - m_textBar->sizeHint().width() - 4);
 		const int maxY = std::max(4, height() - m_textBar->sizeHint().height() - 4);
-		m_textBar->move(std::clamp(wx, 4, maxX), std::clamp(wy, 4, maxY));
+		const int clampedX = std::clamp(wx, 4, maxX);
+		const int clampedY = std::clamp(wy, 4, maxY);
+		m_textAnchor = QPoint(
+			std::clamp(qRound((clampedX + 5 - sheet.left()) / std::max(0.05, m_zoom)), 0, std::max(0, m_image.width() - 4)),
+			std::clamp(qRound((clampedY + 3 - sheet.top()) / std::max(0.05, m_zoom)), 0, std::max(0, m_image.height() - 4)));
+		m_textBar->move(clampedX, clampedY);
 		m_textBar->show();
 		m_textInput->setFocus();
 	}
@@ -1659,7 +1665,7 @@ private:
 			: QColor(m_textColor.red(), m_textColor.green(), m_textColor.blue());
 		m_textInput->setStyleSheet(QStringLiteral(
 			"QLineEdit { background: %1; color: %2; border: 1px dashed #3FA9F5; "
-			"border-radius: 3px; padding: 2px 6px; }")
+			"border-radius: 3px; padding: 1px 4px; }")
 			.arg(bgCss, fg.name()));
 		m_textBar->adjustSize();
 	}
@@ -1827,11 +1833,11 @@ protected:
 		updateZoomLabel(m_canvas->zoom());
 		updateStatusBar();
 
-		const int winW = (m_hostWindowSize.width() > 400) ? m_hostWindowSize.width() : 1100;
-		const int winH = (m_hostWindowSize.height() > 360) ? m_hostWindowSize.height() : 760;
+		const int winW = (m_hostWindowSize.width() > 400) ? m_hostWindowSize.width() : 1120;
+		const int winH = (m_hostWindowSize.height() > 360) ? m_hostWindowSize.height() : 780;
 		setDimensions(
-			std::clamp(winW - 44, 780, 1060),
-			std::clamp(winH - 76, 520, 680),
+			std::clamp(winW - 36, 820, 1180),
+			std::clamp(winH - 64, 560, 780),
 			true);
 	}
 
@@ -1939,9 +1945,8 @@ private:
 			"QPushButton:pressed { background: #151722; }"
 			"QPushButton:disabled { background: #12131C; color: #5C6276; border-color: rgba(255,255,255,0.05); }"));
 
-		auto *row = new QHBoxLayout(bar);
+		auto *row = new Xenongram::XenonFlowLayout(6, 6);
 		row->setContentsMargins(10, 7, 10, 7);
-		row->setSpacing(6);
 
 		auto makeActionBtn = [bar](const QString &text, const QString &tooltip) {
 			auto *btn = new QPushButton(text, bar);
@@ -1953,31 +1958,22 @@ private:
 
 		m_undoBtn = makeActionBtn(QStringLiteral("↶ Отменить"), QStringLiteral("Отменить (Ctrl+Z)"));
 		m_redoBtn = makeActionBtn(QStringLiteral("↷ Повторить"), QStringLiteral("Повторить (Ctrl+Y)"));
-		auto *clearBtn = makeActionBtn(QStringLiteral("Очистить (прозрачно)"), QStringLiteral("Очистить весь холст до прозрачности"));
+		auto *clearBtn = makeActionBtn(QStringLiteral("Очистить"), QStringLiteral("Очистить весь холст до прозрачности"));
 		auto *fillPrimaryBtn = makeActionBtn(QStringLiteral("Залить Цветом 1"), QStringLiteral("Залить весь холст текущим Цветом 1"));
 		auto *whiteBtn = makeActionBtn(QStringLiteral("Белый холст"), QStringLiteral("Заполнить холст непрозрачным белым цветом"));
-		auto *loadImgBtn = makeActionBtn(QStringLiteral("Картинка с диска..."), QStringLiteral("Загрузить PNG/JPG/WEBP на холст"));
+		auto *loadImgBtn = makeActionBtn(QStringLiteral("Картинка..."), QStringLiteral("Загрузить PNG/JPG/WEBP на холст"));
 		loadImgBtn->setStyleSheet(QStringLiteral(
 			"QPushButton { background: %1; color: %3; border: 1px solid %2; "
 			"border-radius: 7px; padding: 5px 12px; font-size: 12px; font-weight: 600; }"
 			"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 
-		auto *sep1 = new QFrame(bar);
-		sep1->setFrameShape(QFrame::VLine);
-		sep1->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.14);"));
-		auto *sep2 = new QFrame(bar);
-		sep2->setFrameShape(QFrame::VLine);
-		sep2->setStyleSheet(QStringLiteral("color: rgba(255,255,255,0.14);"));
-
 		row->addWidget(m_undoBtn);
 		row->addWidget(m_redoBtn);
-		row->addWidget(sep1);
 		row->addWidget(clearBtn);
 		row->addWidget(fillPrimaryBtn);
 		row->addWidget(whiteBtn);
-		row->addWidget(sep2);
 		row->addWidget(loadImgBtn);
-		row->addStretch();
+		bar->setLayout(row);
 
 		connect(m_undoBtn, &QPushButton::clicked, this, [this]() {
 			m_canvas->undo();
@@ -2009,7 +2005,7 @@ private:
 		const QString accRgba = QStringLiteral("%1, %2, %3").arg(pal.primary.red()).arg(pal.primary.green()).arg(pal.primary.blue());
 
 		auto *panel = new QFrame(this);
-		panel->setFixedWidth(170);
+		panel->setFixedWidth(206);
 		panel->setStyleSheet(QStringLiteral(
 			"QFrame#paintToolbox { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"));
 		panel->setObjectName(QStringLiteral("paintToolbox"));
@@ -2170,12 +2166,13 @@ private:
 		m_eraserOptionsWidget = new QWidget(optBox);
 		auto *eraserOptLayout = new QVBoxLayout(m_eraserOptionsWidget);
 		eraserOptLayout->setContentsMargins(0, 0, 0, 0);
-		auto *eraseToColor2 = new QCheckBox(QStringLiteral("Ластик в Цвет 2"), m_eraserOptionsWidget);
-		eraseToColor2->setToolTip(QStringLiteral("Если отмечено — стирает Цветом 2 вместо прозрачности"));
+		auto *eraseWrap = new Xenongram::XenonWrapCheck(QStringLiteral("Ластик в Цвет 2"), m_eraserOptionsWidget);
+		eraseWrap->setToolTip(QStringLiteral("Если отмечено — стирает Цветом 2 вместо прозрачности"));
+		auto *eraseToColor2 = eraseWrap->check();
 		connect(eraseToColor2, &QCheckBox::toggled, this, [this](bool checked) {
 			m_canvas->setEraseToSecondary(checked);
 		});
-		eraserOptLayout->addWidget(eraseToColor2);
+		eraserOptLayout->addWidget(eraseWrap);
 		optLayout->addWidget(m_eraserOptionsWidget);
 
 		// Flood fill tolerance slider
@@ -2243,13 +2240,14 @@ private:
 		col->addWidget(optBox);
 
 		// Quote safe-zone toggle
-		auto *quoteCheck = new QCheckBox(QStringLiteral("Показать рамку квоты"), panel);
-		quoteCheck->setToolTip(QStringLiteral(
+		auto *quoteWrap = new Xenongram::XenonWrapCheck(QStringLiteral("Показать рамку квоты"), panel);
+		quoteWrap->setToolTip(QStringLiteral(
 			"Пунктирная направляющая поверх холста (не попадает в сохраняемую картинку)"));
+		auto *quoteCheck = quoteWrap->check();
 		connect(quoteCheck, &QCheckBox::toggled, this, [this](bool checked) {
 			m_canvas->setShowQuoteFrame(checked);
 		});
-		col->addWidget(quoteCheck);
+		col->addWidget(quoteWrap);
 
 		col->addStretch();
 		return panel;
@@ -2409,9 +2407,9 @@ private:
 			"QPushButton { background: #1A1C28; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.14); "
 			"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; }"
 			"QPushButton:hover { background: #242738; border-color: rgba(255,255,255,0.24); }"));
-		auto *row = new QHBoxLayout(bar);
+		auto *row = new Xenongram::XenonFlowLayout(8, 6);
 		row->setContentsMargins(2, 4, 2, 2);
-		row->setSpacing(8);
+		bar->setLayout(row);
 
 		auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), bar);
 		cancelBtn->setAutoDefault(false);
@@ -2422,9 +2420,9 @@ private:
 		saveOnceBtn->setAutoDefault(false);
 		saveOnceBtn->setDefault(false);
 		saveOnceBtn->setStyleSheet(QStringLiteral(
-			"QPushButton { background: %1; color: %3; border: 1px solid %2; "
-			"border-radius: 8px; padding: 7px 16px; font-size: 12px; font-weight: 700; }"
-			"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
+			"QPushButton { background: #1B1D2B; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.16); "
+			"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 600; }"
+			"QPushButton:hover { background: #26293D; }"));
 		connect(saveOnceBtn, &QPushButton::clicked, this, [this]() {
 			const QImage result = m_canvas->finalizeResultImage();
 			auto cb = std::move(m_onSaveOnce);
@@ -2435,7 +2433,6 @@ private:
 		});
 
 		row->addWidget(cancelBtn);
-		row->addStretch();
 		row->addWidget(saveOnceBtn);
 
 		if (m_allowSaveForever) {
@@ -2443,53 +2440,52 @@ private:
 			m_saveForeverBtn->setAutoDefault(false);
 			m_saveForeverBtn->setDefault(false);
 			m_saveForeverBtn->setStyleSheet(QStringLiteral(
-				"QPushButton { background: #1F8A5B; color: #FFFFFF; border: 1px solid #2FB076; "
-				"border-radius: 4px; padding: 7px 16px; font-size: 12px; font-weight: bold; }"
-				"QPushButton:hover { background: #27A16B; }"
-				"QPushButton:pressed { background: #19714A; }"));
+				"QPushButton { background: %1; color: %3; border: 1px solid %2; "
+				"border-radius: 8px; padding: 7px 16px; font-size: 12px; font-weight: 700; }"
+				"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 			connect(m_saveForeverBtn, &QPushButton::clicked, this, [this]() {
 				showSaveForeverNaming();
 			});
 			row->addWidget(m_saveForeverBtn);
 
 			m_namingBox = new QWidget(bar);
-			auto *nameRow = new QHBoxLayout(m_namingBox);
+			auto *nameRow = new Xenongram::XenonFlowLayout(6, 6);
 			nameRow->setContentsMargins(0, 0, 0, 0);
-			nameRow->setSpacing(6);
+			m_namingBox->setLayout(nameRow);
 
 			m_styleNameEdit = new QLineEdit(m_namingBox);
-			m_styleNameEdit->setMinimumWidth(210);
+			m_styleNameEdit->setMinimumWidth(190);
 			m_styleNameEdit->setPlaceholderText(QStringLiteral("Введите название стиля..."));
 			m_styleNameEdit->setStyleSheet(QStringLiteral(
-				"QLineEdit { background: #15181F; color: #FFFFFF; border: 1px solid #35B67E; "
-				"border-radius: 4px; padding: 6px 10px; font-size: 12px; }"));
+				"QLineEdit { background: #0E0E14; color: #FFFFFF; border: 1px solid %1; "
+				"border-radius: 7px; padding: 6px 10px; font-size: 12px; }").arg(accHex));
 			m_styleNameEdit->installEventFilter(this);
 
 			auto *confirmForeverBtn = new QPushButton(QStringLiteral("Сохранить стиль"), m_namingBox);
 			confirmForeverBtn->setAutoDefault(false);
 			confirmForeverBtn->setDefault(false);
 			confirmForeverBtn->setStyleSheet(QStringLiteral(
-				"QPushButton { background: #1F8A5B; color: #FFFFFF; border: 1px solid #2FB076; "
-				"border-radius: 4px; padding: 7px 14px; font-size: 12px; font-weight: bold; }"
-				"QPushButton:hover { background: #27A16B; }"));
+				"QPushButton { background: %1; color: %3; border: 1px solid %2; "
+				"border-radius: 8px; padding: 7px 14px; font-size: 12px; font-weight: 700; }"
+				"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 
 			auto *cancelNameBtn = new QToolButton(m_namingBox);
 			cancelNameBtn->setText(QStringLiteral("✕"));
 			cancelNameBtn->setToolTip(QStringLiteral("Скрыть поле названия"));
 			cancelNameBtn->setFixedSize(28, 30);
 			cancelNameBtn->setStyleSheet(QStringLiteral(
-				"QToolButton { background: #333A46; color: #E2E6ED; border: 1px solid #4B5568; "
-				"border-radius: 4px; }"
-				"QToolButton:hover { background: #414959; }"));
+				"QToolButton { background: #1D1F2D; color: #E2E6ED; border: 1px solid #35384B; "
+				"border-radius: 7px; }"
+				"QToolButton:hover { background: #2A2D40; }"));
 
 			nameRow->addWidget(m_styleNameEdit);
 			nameRow->addWidget(confirmForeverBtn);
 			nameRow->addWidget(cancelNameBtn);
 
-			connect(m_styleNameEdit, &QLineEdit::textChanged, this, [this](const QString &) {
+			connect(m_styleNameEdit, &QLineEdit::textChanged, this, [this, accHex](const QString &) {
 				m_styleNameEdit->setStyleSheet(QStringLiteral(
-					"QLineEdit { background: #15181F; color: #FFFFFF; border: 1px solid #35B67E; "
-					"border-radius: 4px; padding: 6px 10px; font-size: 12px; }"));
+					"QLineEdit { background: #0E0E14; color: #FFFFFF; border: 1px solid %1; "
+					"border-radius: 7px; padding: 6px 10px; font-size: 12px; }").arg(accHex));
 			});
 			connect(m_styleNameEdit, &QLineEdit::returnPressed, this, [this]() {
 				confirmSaveForever();

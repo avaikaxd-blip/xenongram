@@ -54,8 +54,8 @@ struct LottieMeta {
 	double fr = 60.0;
 	double ip = 0.0;
 	double op = 180.0;
-	int w = 512;
-	int h = 512;
+	int w = 1024;
+	int h = 1024;
 	QString name;
 	std::vector<LayerInfo> layers;
 	std::vector<ColorSwatch> palette;
@@ -237,6 +237,7 @@ bool ApplyLayerMotionPreset(
 	int scopeIdx,
 	int layerArrayIdx,
 	LayerMotionKind kind);
+void EnsureWorkspace1024(QJsonObject &root);
 [[nodiscard]] QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root);
 
 // Procedural crisp vector emoji presets ready for further Studio customization

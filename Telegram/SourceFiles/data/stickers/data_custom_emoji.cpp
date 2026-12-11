@@ -932,7 +932,12 @@ void CustomEmojiManager::repaintLater(
 	if (bunch.when > 0) {
 		for (const auto &already : bunch.instances) {
 			if (already.get() == instance) {
-				// Still waiting for full bunch repaint, don't bump.
+				// Ensure stalled entries still reschedule once window resumes.
+				if (!xg_anim_is_window_minimized()
+					&& !_repaintTimer.isActive()
+					&& !_repaintTimerScheduled) {
+					scheduleRepaintTimer();
+				}
 				return;
 			}
 		}
@@ -961,6 +966,11 @@ bool CustomEmojiManager::checkEmptyRepaints() {
 }
 
 void CustomEmojiManager::scheduleRepaintTimer() {
+	if (xg_anim_is_window_minimized()) {
+		_repaintTimer.cancel();
+		_repaintNext = 0;
+		return;
+	}
 	if (checkEmptyRepaints() || _repaintTimerScheduled) {
 		return;
 	}
@@ -977,6 +987,11 @@ void CustomEmojiManager::scheduleRepaintTimer() {
 	_repaintTimerScheduled = true;
 	Ui::PostponeCall(this, [=] {
 		_repaintTimerScheduled = false;
+		if (xg_anim_is_window_minimized()) {
+			_repaintTimer.cancel();
+			_repaintNext = 0;
+			return;
+		}
 
 		auto next = crl::time();
 		for (const auto &[duration, bunch] : _repaints) {
@@ -998,8 +1013,31 @@ void CustomEmojiManager::scheduleRepaintTimer() {
 	});
 }
 
+void CustomEmojiManager::pauseRepaints() {
+	_repaintTimer.cancel();
+	_repaintNext = 0;
+}
+
+void CustomEmojiManager::resumeRepaints() {
+	if (xg_anim_is_window_minimized() || checkEmptyRepaints()) {
+		return;
+	}
+	const auto now = crl::now();
+	for (auto &[duration, bunch] : _repaints) {
+		if (!bunch.when || bunch.when > now) {
+			bunch.when = now;
+		}
+	}
+	_repaintNext = 0;
+	scheduleRepaintTimer();
+}
+
 void CustomEmojiManager::invokeRepaints() {
 	_repaintNext = 0;
+	if (xg_anim_is_window_minimized()) {
+		_repaintTimer.cancel();
+		return;
+	}
 	if (checkEmptyRepaints()) {
 		return;
 	}

@@ -8,16 +8,174 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "styles/style_widgets.h"
 #include "ui/abstract_button.h"
 #include "ui/painter.h"
+#include "ui/style/style_core_scale.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QString>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPalette>
+#include <QtWidgets/QCheckBox>
 #include <QtWidgets/QFrame>
+#include <QtWidgets/QHBoxLayout>
+#include <QtWidgets/QLabel>
+#include <QtWidgets/QLayout>
 #include <QtWidgets/QScrollArea>
+#include <QtWidgets/QSizePolicy>
+#include <QtWidgets/QStyle>
 #include <QtWidgets/QWidget>
 
+#include <algorithm>
+#include <vector>
+
 namespace Xenongram {
+
+// Wrapping horizontal layout that eliminates clipped buttons, checkboxes, and chips on narrow boxes.
+class XenonFlowLayout final : public QLayout {
+public:
+	explicit XenonFlowLayout(QWidget *parent = nullptr, int hSpacing = 6, int vSpacing = 6)
+	: QLayout(parent)
+	, _hSpace(hSpacing)
+	, _vSpace(vSpacing) {
+	}
+	XenonFlowLayout(int hSpacing, int vSpacing)
+	: _hSpace(hSpacing)
+	, _vSpace(vSpacing) {
+	}
+	~XenonFlowLayout() override {
+		while (QLayoutItem *item = takeAt(0)) {
+			delete item;
+		}
+	}
+
+	void addItem(QLayoutItem *item) override {
+		_items.push_back(item);
+	}
+	int count() const override {
+		return int(_items.size());
+	}
+	QLayoutItem *itemAt(int index) const override {
+		return (index >= 0 && index < int(_items.size())) ? _items[index] : nullptr;
+	}
+	QLayoutItem *takeAt(int index) override {
+		if (index < 0 || index >= int(_items.size())) {
+			return nullptr;
+		}
+		QLayoutItem *it = _items[index];
+		_items.erase(_items.begin() + index);
+		return it;
+	}
+	Qt::Orientations expandingDirections() const override {
+		return {};
+	}
+	bool hasHeightForWidth() const override {
+		return true;
+	}
+	int heightForWidth(int width) const override {
+		return doLayout(QRect(0, 0, width, 0), true);
+	}
+	void setGeometry(const QRect &rect) override {
+		QLayout::setGeometry(rect);
+		doLayout(rect, false);
+	}
+	QSize sizeHint() const override {
+		return minimumSize();
+	}
+	QSize minimumSize() const override {
+		QSize size;
+		for (const auto *item : _items) {
+			if (const auto *w = item->widget(); w && w->isHidden()) {
+				continue;
+			}
+			size = size.expandedTo(item->minimumSize());
+		}
+		const auto m = contentsMargins();
+		return size + QSize(m.left() + m.right(), m.top() + m.bottom());
+	}
+
+private:
+	int doLayout(const QRect &rect, bool testOnly) const {
+		int left = 0, top = 0, right = 0, bottom = 0;
+		getContentsMargins(&left, &top, &right, &bottom);
+		const QRect eff = rect.adjusted(left, top, -right, -bottom);
+		int x = eff.x();
+		int y = eff.y();
+		int lineHeight = 0;
+		const int effRight = std::max(eff.x(), eff.right());
+
+		for (auto *item : _items) {
+			if (const auto *w = item->widget(); w && w->isHidden()) {
+				continue;
+			}
+			const QSize sz = item->sizeHint().expandedTo(item->minimumSize());
+			int nextX = x + sz.width() + _hSpace;
+			if (nextX - _hSpace > effRight && lineHeight > 0) {
+				x = eff.x();
+				y = y + lineHeight + _vSpace;
+				nextX = x + sz.width() + _hSpace;
+				lineHeight = 0;
+			}
+			if (!testOnly) {
+				item->setGeometry(QRect(QPoint(x, y), sz));
+			}
+			x = nextX;
+			lineHeight = std::max(lineHeight, sz.height());
+		}
+		return (y + lineHeight - rect.y()) + bottom;
+	}
+
+	std::vector<QLayoutItem*> _items;
+	int _hSpace = 6;
+	int _vSpace = 6;
+};
+
+// Clickable multi-line checkbox wrapper so long labels never clip horizontally.
+class XenonWrapCheck final : public QFrame {
+public:
+	XenonWrapCheck(const QString &text, QWidget *parent = nullptr)
+	: QFrame(parent) {
+		setCursor(Qt::PointingHandCursor);
+		setAutoFillBackground(false);
+		auto *row = new QHBoxLayout(this);
+		row->setContentsMargins(0, 1, 0, 1);
+		row->setSpacing(8);
+		_check = new QCheckBox(this);
+		_check->setObjectName(QStringLiteral("XenonCheck"));
+		row->addWidget(_check, 0, Qt::AlignTop);
+		_label = new QLabel(text, this);
+		_label->setWordWrap(true);
+		_label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+		_label->setStyleSheet(QStringLiteral("color: #D8DAE8; background: transparent;"));
+		row->addWidget(_label, 1);
+	}
+
+	[[nodiscard]] QCheckBox *check() const { return _check; }
+	[[nodiscard]] bool isChecked() const { return _check && _check->isChecked(); }
+	void setChecked(bool v) {
+		if (_check) {
+			_check->setChecked(v);
+		}
+	}
+	void setText(const QString &t) {
+		if (_label) {
+			_label->setText(t);
+		}
+	}
+
+protected:
+	void mousePressEvent(QMouseEvent *e) override {
+		if (e->button() == Qt::LeftButton && _check && _check->isEnabled()) {
+			_check->toggle();
+			e->accept();
+			return;
+		}
+		QFrame::mousePressEvent(e);
+	}
+
+private:
+	QCheckBox *_check = nullptr;
+	QLabel *_label = nullptr;
+};
 
 inline void ApplyObsidianDarkPalette(QWidget *w) {
 	if (!w) {
@@ -342,6 +500,19 @@ QPushButton#XenonDangerBtn:disabled {
 	background-color: #121217;
 	border-color: #1E1E26;
 }
+QPushButton#XenonIconDangerBtn {
+	background-color: rgba(220, 45, 75, 0.14);
+	color: #FFBAC4;
+	border: 1px solid rgba(240, 80, 108, 0.42);
+	border-radius: 6px;
+	padding: 3px 7px;
+	font-size: 11px;
+	font-weight: 700;
+}
+QPushButton#XenonIconDangerBtn:hover {
+	background-color: rgba(220, 45, 75, 0.30);
+	border-color: rgba(255, 110, 136, 0.78);
+}
 QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
 	background-color: #0E0E13;
 	color: #F4F4F6;
@@ -359,7 +530,7 @@ QComboBox#XenonCombo {
 	color: #F4F4F6;
 	border: 1px solid #262630;
 	border-radius: 7px;
-	padding: 5px 9px;
+	padding: 5px 28px 5px 10px;
 	font-size: 12px;
 	min-height: 22px;
 }
@@ -368,7 +539,7 @@ QComboBox#XenonCombo:hover, QComboBox#XenonCombo:focus {
 }
 QComboBox#XenonCombo::drop-down {
 	border: none;
-	width: 20px;
+	width: 22px;
 }
 QComboBox#XenonCombo QAbstractItemView {
 	background-color: #121217;

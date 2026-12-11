@@ -4,11 +4,22 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 static ACTIVE_LOTTIE_COUNT: AtomicU32 = AtomicU32::new(0);
 static ACTIVE_EMOJI_BUNCHES: AtomicU32 = AtomicU32::new(0);
 static WINDOW_INACTIVE: AtomicBool = AtomicBool::new(false);
+static WINDOW_MINIMIZED: AtomicBool = AtomicBool::new(false);
 static LAST_SCROLL_MS: AtomicU64 = AtomicU64::new(0);
 
 #[no_mangle]
 pub extern "C" fn xg_anim_set_window_inactive(inactive: bool) {
     WINDOW_INACTIVE.store(inactive, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "C" fn xg_anim_set_window_minimized(minimized: bool) {
+    WINDOW_MINIMIZED.store(minimized, Ordering::Relaxed);
+}
+
+#[no_mangle]
+pub extern "C" fn xg_anim_is_window_minimized() -> bool {
+    WINDOW_MINIMIZED.load(Ordering::Relaxed)
 }
 
 #[no_mangle]
@@ -37,8 +48,11 @@ pub extern "C" fn xg_anim_is_scrolling(now_ms: u64) -> bool {
 pub extern "C" fn xg_anim_lottie_pace_ms(active_count: u32, now_ms: u64) -> u32 {
     ACTIVE_LOTTIE_COUNT.store(active_count, Ordering::Relaxed);
 
+    if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
+        return 2000; // Window is minimized/hidden: timers should pause; hard floor prevents wakeups.
+    }
     if WINDOW_INACTIVE.load(Ordering::Relaxed) {
-        return 250; // ~4 fps while unfocused/minimized -> near-zero background CPU.
+        return 250; // ~4 fps while unfocused -> near-zero background CPU.
     }
     let last_scroll = LAST_SCROLL_MS.load(Ordering::Relaxed);
     let scrolling_recently = last_scroll != 0 && now_ms.saturating_sub(last_scroll) < 180;
@@ -73,7 +87,9 @@ pub extern "C" fn xg_anim_quantize_emoji_ms(
 ) -> u64 {
     ACTIVE_EMOJI_BUNCHES.store(active_bunches, Ordering::Relaxed);
 
-    let bucket: u64 = if WINDOW_INACTIVE.load(Ordering::Relaxed) {
+    let bucket: u64 = if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
+        2000
+    } else if WINDOW_INACTIVE.load(Ordering::Relaxed) {
         250
     } else {
         let pressure = xg_anim_current_pressure();
@@ -99,6 +115,9 @@ pub extern "C" fn xg_anim_quantize_emoji_ms(
 /// `sourceInner->render(...)`. Dramatically cuts CPU load when animations run behind glass bars.
 #[no_mangle]
 pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 {
+    if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
+        return 5000;
+    }
     if WINDOW_INACTIVE.load(Ordering::Relaxed) {
         return 1000;
     }
@@ -126,9 +145,14 @@ pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static TEST_GUARD: Mutex<()> = Mutex::new(());
 
     #[test]
     fn pacing_scales_under_pressure_and_inactive_state() {
+        let _g = TEST_GUARD.lock().unwrap();
+        xg_anim_set_window_minimized(false);
         xg_anim_set_window_inactive(false);
         xg_anim_notify_scroll(0);
         assert_eq!(xg_anim_lottie_pace_ms(2, 10_000), 0);
@@ -137,11 +161,19 @@ mod tests {
         xg_anim_set_window_inactive(true);
         assert_eq!(xg_anim_lottie_pace_ms(1, 10_000), 250);
         assert_eq!(xg_anim_backdrop_interval_ms(false), 1000);
+        xg_anim_set_window_minimized(true);
+        assert!(xg_anim_is_window_minimized());
+        assert_eq!(xg_anim_lottie_pace_ms(1, 10_000), 2000);
+        assert_eq!(xg_anim_backdrop_interval_ms(false), 5000);
+        xg_anim_set_window_minimized(false);
+        assert!(!xg_anim_is_window_minimized());
         xg_anim_set_window_inactive(false);
     }
 
     #[test]
     fn emoji_quantization_snaps_to_bucket() {
+        let _g = TEST_GUARD.lock().unwrap();
+        xg_anim_set_window_minimized(false);
         xg_anim_set_window_inactive(false);
         xg_anim_lottie_pace_ms(0, 1_000);
         let q = xg_anim_quantize_emoji_ms(1_000, 1_003, 2);
@@ -151,6 +183,7 @@ mod tests {
 
     #[test]
     fn scroll_burst_window_expires_after_130ms() {
+        let _g = TEST_GUARD.lock().unwrap();
         xg_anim_notify_scroll(0);
         assert!(!xg_anim_is_scrolling(5_000));
         xg_anim_notify_scroll(5_000);

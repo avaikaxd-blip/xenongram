@@ -816,7 +816,7 @@ void Main::setupContent() {
 			});
 			b.addButton({
 				.id = u"main/xenon-emoji-creator"_q,
-				.title = rpl::single(QStringLiteral("Создавание эмодзи")),
+				.title = rpl::single(QStringLiteral("Студия эмодзи")),
 				.icon = { &st::menuIconEmoji },
 				.onClick = [weak = base::make_weak(controller)] {
 					if (const auto strong = weak.get()) {
@@ -829,6 +829,7 @@ void Main::setupContent() {
 					u"creator"_q,
 					u"tgs"_q,
 					u"эмодзи"_q,
+					u"студия"_q,
 					u"создавание"_q,
 				},
 			});

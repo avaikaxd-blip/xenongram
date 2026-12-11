@@ -36,6 +36,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/widgets/buttons.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_paint_box.h"
 #include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_theme.h"
@@ -934,7 +935,7 @@ private:
 
 	QPointer<QCheckBox> _premiumCheck;
 	QPointer<QWidget> _chipsHost;
-	QPointer<QGridLayout> _chipsGrid;
+	QPointer<Xenongram::XenonFlowLayout> _chipsGrid;
 	QPointer<QWidget> _giftsListHost;
 	QPointer<QVBoxLayout> _giftsListLayout;
 
@@ -1031,16 +1032,15 @@ void LocalProfileBox::rebuildChips() {
 			QStringLiteral("Используются стандартные юзернеймы."),
 			_chipsHost);
 		hint->setObjectName(QStringLiteral("XenonMuted"));
-		_chipsGrid->addWidget(hint, 0, 0);
+		_chipsGrid->addWidget(hint);
 		return;
 	}
 	if (ov->nftUsernames->empty()) {
 		auto *hint = new QLabel(QStringLiteral("Юзернеймы скрыты."), _chipsHost);
 		hint->setObjectName(QStringLiteral("XenonMuted"));
-		_chipsGrid->addWidget(hint, 0, 0);
+		_chipsGrid->addWidget(hint);
 		return;
 	}
-	int idx = 0;
 	for (const auto &handle : *ov->nftUsernames) {
 		auto *chip = new QPushButton(QStringLiteral("@%1  ×").arg(handle), _chipsHost);
 		chip->setObjectName(QStringLiteral("XenonChipBtn"));
@@ -1060,8 +1060,7 @@ void LocalProfileBox::rebuildChips() {
 				refreshSummary();
 			}
 		}));
-		_chipsGrid->addWidget(chip, idx / 3, idx % 3);
-		++idx;
+		_chipsGrid->addWidget(chip);
 	}
 }
 
@@ -1308,28 +1307,30 @@ void LocalProfileBox::buildUi() {
 			: QStringLiteral("Заморозка или удаление делают профиль идентичным реальному Telegram."));
 	auto *stateLayout = qobject_cast<QVBoxLayout*>(stateCard->layout());
 
-	auto *frozenCheck = new QCheckBox(
+	auto *frozenWrap = new Xenongram::XenonWrapCheck(
 		QStringLiteral("Заморозить аккаунт (Deleted Account + снежинка)"),
 		stateCard);
-	frozenCheck->setObjectName(QStringLiteral("XenonCheck"));
+	auto *frozenCheck = frozenWrap->check();
 	frozenCheck->setChecked(currentOverride.frozen.value_or(false));
 
+	Xenongram::XenonWrapCheck *keepSelfWrap = nullptr;
 	QCheckBox *keepSelfCheck = nullptr;
 	QSpinBox *appealDaysSpin = nullptr;
 	QPushButton *previewFreezeBoxBtn = nullptr;
 	if (_isSelf) {
-		keepSelfCheck = new QCheckBox(
+		keepSelfWrap = new Xenongram::XenonWrapCheck(
 			QStringLiteral("Оставить моё имя/фото (показывать только баннеры заморозки)"),
 			stateCard);
-		keepSelfCheck->setObjectName(QStringLiteral("XenonCheck"));
+		keepSelfCheck = keepSelfWrap->check();
 		keepSelfCheck->setChecked(currentOverride.selfKeepIdentity.value_or(false));
+		keepSelfWrap->setEnabled(frozenCheck->isChecked());
 		keepSelfCheck->setEnabled(frozenCheck->isChecked());
 	}
 
-	auto *deletedCheck = new QCheckBox(
+	auto *deletedWrap = new Xenongram::XenonWrapCheck(
 		QStringLiteral("Удалить аккаунт (Deleted Account + пустая аватарка)"),
 		stateCard);
-	deletedCheck->setObjectName(QStringLiteral("XenonCheck"));
+	auto *deletedCheck = deletedWrap->check();
 	deletedCheck->setChecked(currentOverride.deleted.value_or(false));
 
 	auto *badgesGrid = new QGridLayout();
@@ -1358,11 +1359,10 @@ void LocalProfileBox::buildUi() {
 	badgesGrid->addWidget(scamCheck, 1, 0);
 	badgesGrid->addWidget(fakeCheck, 1, 1);
 
-	stateLayout->addWidget(frozenCheck);
-	if (keepSelfCheck) {
-		stateLayout->addWidget(keepSelfCheck);
-		auto *freezeOptsRow = new QHBoxLayout();
-		freezeOptsRow->setSpacing(6);
+	stateLayout->addWidget(frozenWrap);
+	if (keepSelfWrap) {
+		stateLayout->addWidget(keepSelfWrap);
+		auto *freezeOptsRow = new Xenongram::XenonFlowLayout(6, 6);
 		auto *appealLbl = new QLabel(QStringLiteral("Апелляция:"), stateCard);
 		appealLbl->setObjectName(QStringLiteral("XenonMuted"));
 		appealDaysSpin = new QSpinBox(stateCard);
@@ -1376,10 +1376,9 @@ void LocalProfileBox::buildUi() {
 		freezeOptsRow->addWidget(appealLbl);
 		freezeOptsRow->addWidget(appealDaysSpin);
 		freezeOptsRow->addWidget(previewFreezeBoxBtn);
-		freezeOptsRow->addStretch(1);
 		stateLayout->addLayout(freezeOptsRow);
 	}
-	stateLayout->addWidget(deletedCheck);
+	stateLayout->addWidget(deletedWrap);
 	stateLayout->addLayout(badgesGrid);
 	page0Layout->addWidget(stateCard);
 
@@ -1392,8 +1391,7 @@ void LocalProfileBox::buildUi() {
 		QStringLiteral("Берёт настоящие иконки верификации с серверов Telegram (@monk, @cold или любой @username / ID). Вместо «Hold» можно вписать любое название."));
 	auto *verifyLayout = qobject_cast<QVBoxLayout*>(verifyCard->layout());
 
-	auto *verifyPresetsRow = new QHBoxLayout();
-	verifyPresetsRow->setSpacing(6);
+	auto *verifyPresetsRow = new Xenongram::XenonFlowLayout(6, 6);
 	auto *tgOfficialBtn = new QPushButton(QStringLiteral("Telegram Official (@monk)"), verifyCard);
 	tgOfficialBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 	tgOfficialBtn->setCursor(Qt::PointingHandCursor);
@@ -1403,8 +1401,8 @@ void LocalProfileBox::buildUi() {
 	auto *clearVerifyBtn = new QPushButton(QStringLiteral("✕ Снять"), verifyCard);
 	clearVerifyBtn->setObjectName(QStringLiteral("XenonBtn"));
 	clearVerifyBtn->setCursor(Qt::PointingHandCursor);
-	verifyPresetsRow->addWidget(tgOfficialBtn, 1);
-	verifyPresetsRow->addWidget(orgPresetBtn, 1);
+	verifyPresetsRow->addWidget(tgOfficialBtn);
+	verifyPresetsRow->addWidget(orgPresetBtn);
 	verifyPresetsRow->addWidget(clearVerifyBtn);
 	verifyLayout->addLayout(verifyPresetsRow);
 
@@ -1473,6 +1471,9 @@ void LocalProfileBox::buildUi() {
 	const auto updateBadgeChecksEnabled = crl::guard(this, [=] {
 		const bool hidden = deletedCheck->isChecked()
 			|| (frozenCheck->isChecked() && (!keepSelfCheck || !keepSelfCheck->isChecked()));
+		if (keepSelfWrap) {
+			keepSelfWrap->setEnabled(frozenCheck->isChecked());
+		}
 		if (keepSelfCheck) {
 			keepSelfCheck->setEnabled(frozenCheck->isChecked());
 		}
@@ -1978,9 +1979,8 @@ void LocalProfileBox::buildUi() {
 	unameLayout->addLayout(unameRow);
 
 	_chipsHost = new QWidget(unameCard);
-	_chipsGrid = new QGridLayout(_chipsHost);
+	_chipsGrid = new Xenongram::XenonFlowLayout(_chipsHost, 6, 6);
 	_chipsGrid->setContentsMargins(0, 2, 0, 0);
-	_chipsGrid->setSpacing(6);
 	unameLayout->addWidget(_chipsHost);
 	page1Layout->addWidget(unameCard);
 	page1Layout->addStretch(1);
@@ -2068,8 +2068,7 @@ void LocalProfileBox::buildUi() {
 		QStringLiteral("Эмодзи-статус возле имени"));
 	auto *emojiLayout = qobject_cast<QVBoxLayout*>(emojiCard->layout());
 
-	auto *emojiRow = new QHBoxLayout();
-	emojiRow->setSpacing(6);
+	auto *emojiRow = new Xenongram::XenonFlowLayout(6, 6);
 	struct PendingEmojiThumb {
 		QPointer<QPushButton> btn;
 		std::shared_ptr<Data::DocumentMedia> media;
@@ -2183,7 +2182,6 @@ void LocalProfileBox::buildUi() {
 	}
 	auto *clearEmojiBtn = new QPushButton(QStringLiteral("Сброс"), emojiCard);
 	clearEmojiBtn->setObjectName(QStringLiteral("XenonBtn"));
-	emojiRow->addStretch(1);
 	emojiRow->addWidget(clearEmojiBtn);
 	emojiLayout->addLayout(emojiRow);
 

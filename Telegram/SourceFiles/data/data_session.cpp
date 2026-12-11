@@ -2742,6 +2742,15 @@ void Session::unloadHeavyViewParts(
 	}
 }
 
+void Session::unloadAllHeavyViewParts() {
+	if (_heavyViewParts.empty()) {
+		return;
+	}
+	for (const auto &view : base::take(_heavyViewParts)) {
+		view->unloadHeavyPart();
+	}
+}
+
 void Session::reloadViewsForOverriddenEmoji(
 		not_null<const DocumentData*> document) {
 	if (_heavyViewParts.empty()) {

@@ -615,6 +615,10 @@ void MainWindow::handleStateChanged(Qt::WindowState state) {
 	} else {
 		controller().updateIsActiveFocus();
 	}
+	Core::App().updateMinimizedState();
+	if (state != Qt::WindowMinimized && isVisible()) {
+		update();
+	}
 	Core::App().updateNonIdle();
 	using WorkMode = Core::Settings::WorkMode;
 	if (state == Qt::WindowMinimized
@@ -653,6 +657,10 @@ void MainWindow::handleVisibleChanged(bool visible) {
 	}
 
 	handleVisibleChangedHook(visible);
+	Core::App().updateMinimizedState();
+	if (visible && !(windowState() & Qt::WindowMinimized)) {
+		update();
+	}
 }
 
 void MainWindow::showFromTray() {
@@ -676,6 +684,8 @@ void MainWindow::activate() {
 	raise();
 	activateWindow();
 	controller().updateIsActiveFocus();
+	Core::App().updateMinimizedState();
+	update();
 	if (wasHidden) {
 		if (const auto session = sessionController()) {
 			session->content()->windowShown();

@@ -36,6 +36,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_message_reactions.h"
 #include "data/data_peer.h"
 #include "data/data_peer_values.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "data/data_photo.h"
@@ -1793,6 +1794,9 @@ void ListWidget::visibleTopBottomUpdated(
 
 	const auto initializing = !(_visibleTop < _visibleBottom);
 	const auto scrolledUp = (visibleTop < _visibleTop);
+	if (visibleTop != _visibleTop && !initializing) {
+		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
+	}
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
 	markReadMetricsStale();
@@ -1802,10 +1806,11 @@ void ListWidget::visibleTopBottomUpdated(
 		_userpicsCache = std::move(_userpics);
 	}
 	const auto visibleHeight = visibleBottom - visibleTop;
+	const auto keepMargin = visibleHeight / 2;
 	session().data().unloadHeavyViewParts(
 		this,
-		_visibleTop - visibleHeight,
-		_visibleBottom + visibleHeight);
+		_visibleTop - keepMargin,
+		_visibleBottom + keepMargin);
 
 	if (initializing) {
 		checkUnreadBarCreation();

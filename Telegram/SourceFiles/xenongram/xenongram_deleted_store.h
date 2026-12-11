@@ -69,4 +69,6 @@ void PaintDeletedComposite(
 	qreal opacity,
 	Fn<void(Painter&, const QRect&)> drawContent);
 
+void TrimDeletedCompositeScratch();
+
 } // namespace Xenongram

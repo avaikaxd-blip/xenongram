@@ -360,6 +360,7 @@ public:
 
 	void handleAppActivated();
 	void handleAppDeactivated();
+	void updateMinimizedState();
 	[[nodiscard]] rpl::producer<bool> appDeactivatedValue() const;
 	[[nodiscard]] rpl::producer<> inAppKeyPressed() const;
 

@@ -35,6 +35,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_batch_panel.h"
 #include "xenongram/xenongram_fake_store.h"
@@ -1206,7 +1207,7 @@ private:
 
 	QWidget *_multiPanel = nullptr;
 	QWidget *_multiChipsWidget = nullptr;
-	QGridLayout *_multiChipsGrid = nullptr;
+	Xenongram::XenonFlowLayout *_multiChipsGrid = nullptr;
 	QPushButton *_addMultiColorBtn = nullptr;
 	QPushButton *_patWaveBtn = nullptr;
 	QPushButton *_patGradientBtn = nullptr;
@@ -1899,12 +1900,12 @@ void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	dirRow->addWidget(_dirOutgoingBtn, 1);
 	layout->addLayout(dirRow);
 
-	_localCustomBubbleCheck = new QCheckBox(
+	auto *customBubbleWrap = new Xenongram::XenonWrapCheck(
 		QStringLiteral("Стиль квоты на пузыре (фон / Paint / свечение ника)"),
 		card);
-	_localCustomBubbleCheck->setObjectName(QStringLiteral("XenonCheck"));
+	_localCustomBubbleCheck = customBubbleWrap->check();
 	_localCustomBubbleCheck->setChecked(_localUseCustomBubble);
-	layout->addWidget(_localCustomBubbleCheck);
+	layout->addWidget(customBubbleWrap);
 
 	_localBubbleHint = new QLabel(
 		QStringLiteral("Выкл. — обычный пузырь Telegram без кастомного фона"),
@@ -1921,9 +1922,8 @@ void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
 		rebuildPreviewNow();
 	});
 
-	auto *flagsRow = new QHBoxLayout();
+	auto *flagsRow = new Xenongram::XenonFlowLayout(10, 6);
 	flagsRow->setContentsMargins(0, 0, 0, 0);
-	flagsRow->setSpacing(12);
 
 	_localReadCheck = new QCheckBox(QStringLiteral("Прочитано ✓✓"), card);
 	_localReadCheck->setObjectName(QStringLiteral("XenonCheck"));
@@ -1958,7 +1958,6 @@ void QuoteBox::buildLocalFakeSection(not_null<QVBoxLayout*> parentLayout) {
 		_localShowSenderNameInPm = checked;
 	});
 	flagsRow->addWidget(_localShowNameInPmCheck);
-	flagsRow->addStretch(1);
 	layout->addLayout(flagsRow);
 
 	auto *timeRow = new QHBoxLayout();
@@ -2092,9 +2091,8 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 	header->setObjectName(QStringLiteral("XenonSectionTitle"));
 	layout->addWidget(header);
 
-	auto *modesRow = new QHBoxLayout();
+	auto *modesRow = new Xenongram::XenonFlowLayout(6, 6);
 	modesRow->setContentsMargins(0, 0, 0, 0);
-	modesRow->setSpacing(6);
 
 	auto *modeGroup = new QButtonGroup(card);
 	modeGroup->setExclusive(true);
@@ -2106,7 +2104,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		btn->setCursor(Qt::PointingHandCursor);
 		btn->setChecked(_nameEffect.mode == mode);
 		modeGroup->addButton(btn);
-		modesRow->addWidget(btn, 1);
+		modesRow->addWidget(btn);
 		QObject::connect(btn, &QPushButton::clicked, this, [=] {
 			_nameEffect.mode = mode;
 			updateNickEffectVisibility();
@@ -2269,15 +2267,12 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 	multiLayout->setSpacing(8);
 
 	_multiChipsWidget = new QWidget(_multiPanel);
-	_multiChipsGrid = new QGridLayout(_multiChipsWidget);
+	_multiChipsGrid = new Xenongram::XenonFlowLayout(_multiChipsWidget, 6, 6);
 	_multiChipsGrid->setContentsMargins(0, 0, 0, 0);
-	_multiChipsGrid->setHorizontalSpacing(6);
-	_multiChipsGrid->setVerticalSpacing(6);
 	multiLayout->addWidget(_multiChipsWidget);
 
-	auto *multiBottomRow = new QHBoxLayout();
+	auto *multiBottomRow = new Xenongram::XenonFlowLayout(6, 6);
 	multiBottomRow->setContentsMargins(0, 0, 0, 0);
-	multiBottomRow->setSpacing(6);
 
 	_addMultiColorBtn = new QPushButton(QStringLiteral("+ Добавить цвет"), _multiPanel);
 	_addMultiColorBtn->setObjectName(QStringLiteral("XenonBtn"));
@@ -2300,7 +2295,6 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 			});
 	});
 	multiBottomRow->addWidget(_addMultiColorBtn);
-	multiBottomRow->addStretch(1);
 
 	auto *patternGroup = new QButtonGroup(_multiPanel);
 	patternGroup->setExclusive(true);
@@ -2681,7 +2675,7 @@ void QuoteBox::reloadStyleButtons() {
 		_styleId = styles.front().id;
 	}
 
-	constexpr int kColumns = 3;
+	constexpr int kColumns = 2;
 	for (int i = 0; i < int(styles.size()); ++i) {
 		const auto &style = styles[i];
 		const bool isActive = (style.id == _styleId);
@@ -2773,7 +2767,6 @@ void QuoteBox::rebuildMultiColorChips() {
 		delete child;
 	}
 
-	constexpr int kChipCols = 3;
 	const int count = int(_nameEffect.multiColors.size());
 	for (int i = 0; i < count; ++i) {
 		auto *chip = new QFrame(_multiChipsWidget);
@@ -2827,7 +2820,7 @@ void QuoteBox::rebuildMultiColorChips() {
 			});
 			chipLayout->addWidget(removeBtn);
 		}
-		_multiChipsGrid->addWidget(chip, i / kChipCols, i % kChipCols);
+		_multiChipsGrid->addWidget(chip);
 	}
 
 	if (_addMultiColorBtn) {
