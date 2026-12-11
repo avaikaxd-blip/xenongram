@@ -69,19 +69,58 @@ enum class TextAnimKind {
 	Pulse,
 };
 
+enum class TextWarpKind {
+	None,
+	ArcUp,
+	ArcDown,
+	Wave,
+};
+
 struct TextOverlaySpec {
 	QString text;
 	QFont font;
 	double fontSize = 84.0;
+	double letterSpacing = 0.0;
 	QColor fillColor = QColor(255, 255, 255);
 	QColor strokeColor = QColor(12, 12, 18);
 	double strokeWidth = 0.0;
+	bool hasBgPill = false;
+	QColor bgPillColor = QColor(16, 17, 26, 224);
+	TextWarpKind warp = TextWarpKind::None;
 	double offsetX = 0.0;
 	double offsetY = 0.0;
 	int parentScopeIdx = -1; // -1 = root comp, >= 0 = assets[idx]
 	int parentLayerInd = -1; // -1 = independent center layer
 	TextAnimKind anim = TextAnimKind::None;
 	QString layerName;
+};
+
+enum class VectorShapeKind {
+	Circle,
+	RoundedRect,
+	Star,
+	Heart,
+	Diamond,
+	Ring,
+};
+
+enum class LayerMotionKind {
+	Pulse,
+	Spin,
+	Bounce,
+	FloatY,
+	PopIn,
+	Shake,
+};
+
+enum class ColorPresetKind {
+	Accent,
+	GoldWarm,
+	CyberCyan,
+	CrimsonNeon,
+	EmeraldMint,
+	VioletGlow,
+	Monochrome,
 };
 
 enum class EmojiTemplateKind {
@@ -147,10 +186,32 @@ int ReplaceColor(
 	const QColor &replacement,
 	ColorChannelFilter filter = ColorChannelFilter::All,
 	int scopeIdx = -2,
+	int layerArrayIdx = -1,
+	int tolerance = 26);
+
+int ShiftDocumentHsv(
+	QJsonObject &root,
+	double hueDeltaDegrees,
+	double satScale = 1.0,
+	double valScale = 1.0,
+	bool tintNeutrals = false,
+	ColorChannelFilter filter = ColorChannelFilter::All,
+	int scopeIdx = -2,
 	int layerArrayIdx = -1);
 
 int ShiftDocumentHue(QJsonObject &root, double hueDeltaDegrees);
-int RecolorToAccent(QJsonObject &root, const QColor &accentColor);
+int RecolorToAccent(
+	QJsonObject &root,
+	const QColor &accentColor,
+	int scopeIdx = -2,
+	int layerArrayIdx = -1);
+int ApplyColorPreset(
+	QJsonObject &root,
+	ColorPresetKind preset,
+	const QColor &accentColor,
+	ColorChannelFilter filter = ColorChannelFilter::All,
+	int scopeIdx = -2,
+	int layerArrayIdx = -1);
 int ScaleStrokeWidths(
 	QJsonObject &root,
 	double scaleFactor,
@@ -159,6 +220,23 @@ int ScaleStrokeWidths(
 
 // Native Qt glyph vectorization -> Lottie cubic Bezier shapes attached to target parent layer
 bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec);
+
+// Full Lottie Creator layer helpers (shapes, flip, center, keyframe motion, Telegram .tgs normalizer)
+bool FlipLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx, bool horizontal, bool vertical);
+bool CenterLayerInComp(QJsonObject &root, int scopeIdx, int layerArrayIdx);
+bool AddVectorShapeLayer(
+	QJsonObject &root,
+	VectorShapeKind kind,
+	const QColor &fillColor,
+	const QColor &strokeColor,
+	double strokeWidth = 4.0,
+	double sizePx = 150.0);
+bool ApplyLayerMotionPreset(
+	QJsonObject &root,
+	int scopeIdx,
+	int layerArrayIdx,
+	LayerMotionKind kind);
+[[nodiscard]] QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root);
 
 // Procedural crisp vector emoji presets ready for further Studio customization
 [[nodiscard]] QJsonObject BuildTemplateEmojiDoc(

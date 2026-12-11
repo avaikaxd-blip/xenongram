@@ -6,6 +6,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "base/random.h"
 #include "base/weak_ptr.h"
 #include "chat_helpers/message_field.h"
+#include "core/file_utilities.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_document.h"
@@ -49,7 +50,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QPixmap>
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
-#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -1854,24 +1854,27 @@ void LocalProfileBox::buildUi() {
 	}));
 	QObject::connect(pickAvatarBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		const QPointer<LocalProfileBox> guard(this);
-		const auto path = QFileDialog::getOpenFileName(
+		FileDialog::GetOpenPath(
 			window(),
 			QStringLiteral("Выберите аватарку"),
-			QString(),
-			QStringLiteral("Images (*.png *.jpg *.jpeg *.webp *.bmp)"));
-		if (!guard || path.isEmpty()) {
-			return;
-		}
-		QImage img(path);
-		if (img.isNull()) {
-			showStatus(QStringLiteral("Не удалось открыть изображение."));
-			return;
-		}
-		if (const auto u = resolveUser()) {
-			SetCustomAvatar(u, std::move(img));
-			refreshAvatarThumb();
-			showStatus(QStringLiteral("Аватарка установлена."));
-		}
+			FileDialog::ImagesFilter(),
+			[=](FileDialog::OpenResult &&res) {
+				if (!guard || (res.paths.isEmpty() && res.remoteContent.isEmpty())) {
+					return;
+				}
+				const QImage img = !res.paths.isEmpty()
+					? QImage(res.paths.front())
+					: QImage::fromData(res.remoteContent);
+				if (img.isNull()) {
+					guard->showStatus(QStringLiteral("Не удалось открыть изображение."));
+					return;
+				}
+				if (const auto u = guard->resolveUser()) {
+					SetCustomAvatar(u, std::move(img));
+					guard->refreshAvatarThumb();
+					guard->showStatus(QStringLiteral("Аватарка установлена."));
+				}
+			});
 	}));
 	QObject::connect(paintAvatarBtn, &QPushButton::clicked, this, crl::guard(this, [=] {
 		QImage initial;

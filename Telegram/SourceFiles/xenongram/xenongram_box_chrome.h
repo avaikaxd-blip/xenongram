@@ -12,8 +12,75 @@ This file is part of Xenongram (based on Telegram Desktop).
 
 #include <QtCore/QString>
 #include <QtGui/QPainter>
+#include <QtGui/QPalette>
+#include <QtWidgets/QFrame>
+#include <QtWidgets/QScrollArea>
+#include <QtWidgets/QWidget>
 
 namespace Xenongram {
+
+inline void ApplyObsidianDarkPalette(QWidget *w) {
+	if (!w) {
+		return;
+	}
+	const auto palTheme = Theme::CurrentAccentPalette();
+	QPalette p = w->palette();
+	const QColor winBg(0x12, 0x12, 0x17);
+	const QColor baseBg(0x0E, 0x0E, 0x13);
+	const QColor altBg(0x18, 0x18, 0x1F);
+	const QColor fg(0xF4, 0xF4, 0xF6);
+	const QColor dimFg(0x78, 0x7A, 0x8C);
+
+	for (const auto group : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
+		const bool disabled = (group == QPalette::Disabled);
+		p.setColor(group, QPalette::Window, winBg);
+		p.setColor(group, QPalette::WindowText, disabled ? dimFg : fg);
+		p.setColor(group, QPalette::Base, baseBg);
+		p.setColor(group, QPalette::AlternateBase, altBg);
+		p.setColor(group, QPalette::Text, disabled ? dimFg : fg);
+		p.setColor(group, QPalette::Button, altBg);
+		p.setColor(group, QPalette::ButtonText, disabled ? dimFg : QColor(0xE8, 0xE8, 0xEE));
+		p.setColor(group, QPalette::BrightText, Qt::white);
+		p.setColor(group, QPalette::Highlight, palTheme.primary);
+		p.setColor(group, QPalette::HighlightedText, palTheme.contrastFg);
+		p.setColor(group, QPalette::ToolTipBase, altBg);
+		p.setColor(group, QPalette::ToolTipText, fg);
+		p.setColor(group, QPalette::PlaceholderText, dimFg);
+	}
+	w->setPalette(p);
+	if (auto *sa = qobject_cast<QScrollArea*>(w)) {
+		if (auto *vp = sa->viewport()) {
+			vp->setPalette(p);
+			vp->setAutoFillBackground(true);
+			vp->setStyleSheet(QStringLiteral("background-color: #121217; color: #F4F4F6;"));
+		}
+		if (auto *inner = sa->widget()) {
+			ApplyObsidianDarkPalette(inner);
+		}
+	}
+}
+
+[[nodiscard]] inline QScrollArea *CreateDarkScrollArea(
+		QWidget *parent,
+		QWidget **outBody = nullptr) {
+	auto *scroll = new QScrollArea(parent);
+	scroll->setObjectName(QStringLiteral("XenonScrollArea"));
+	scroll->setWidgetResizable(true);
+	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setAutoFillBackground(false);
+
+	auto *box = new QWidget(scroll);
+	box->setObjectName(QStringLiteral("XenonScrollContent"));
+	box->setAutoFillBackground(true);
+	box->setAttribute(Qt::WA_StyledBackground, true);
+	scroll->setWidget(box);
+
+	ApplyObsidianDarkPalette(scroll);
+	if (outBody) {
+		*outBody = box;
+	}
+	return scroll;
+}
 
 inline const QColor kModalBg(0x09, 0x09, 0x0B);
 inline const QColor kModalSurface(0x12, 0x12, 0x17);
@@ -128,6 +195,10 @@ QWidget#XenonStudioRoot {
 	color: #F4F4F6;
 	font-size: 13px;
 }
+QWidget#XenonStudioRoot QLabel {
+	color: #E2E4EE;
+	background-color: transparent;
+}
 QFrame#XenonCard {
 	background-color: #121217;
 	border: 1px solid #262630;
@@ -162,11 +233,14 @@ QLabel#XenonAccentBadge {
 	font-weight: 600;
 }
 QScrollArea#XenonScrollArea {
-	background-color: transparent;
+	background-color: #121217;
 	border: none;
 }
-QWidget#XenonScrollContent {
-	background-color: transparent;
+QWidget#qt_scrollarea_viewport,
+QWidget#XenonScrollContent,
+QStackedWidget {
+	background-color: #121217;
+	color: #F4F4F6;
 }
 QScrollBar:vertical {
 	background: #09090B;

@@ -6,13 +6,16 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonValue>
+#include <QtGui/QFontMetricsF>
 #include <QtGui/QPainterPath>
+#include <QtGui/QTransform>
 
 #include <zlib.h>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -213,16 +216,18 @@ struct ColorVisitContext {
 	ColorChannelFilter filter = ColorChannelFilter::All;
 	QRgb targetRgb = 0;
 	QColor replacement;
+	int tolerance = 26;
+	std::function<QColor(const QColor &)> transformFn;
 	bool replace = false;
 	int changed = 0;
 };
 
-[[nodiscard]] bool ColorMatchesTarget(const QColor &c, QRgb targetRgb) {
-	// Allow tiny quantization tolerance from float<->uint8 roundtrip.
+[[nodiscard]] bool ColorMatchesTarget(const QColor &c, QRgb targetRgb, int tolerance) {
 	const int dr = std::abs(c.red() - qRed(targetRgb));
 	const int dg = std::abs(c.green() - qGreen(targetRgb));
 	const int db = std::abs(c.blue() - qBlue(targetRgb));
-	return (dr <= 2 && dg <= 2 && db <= 2);
+	const int tol = std::max(0, tolerance);
+	return (dr <= tol && dg <= tol && db <= tol);
 }
 
 void RecordOrReplaceRgbArray(
@@ -248,11 +253,19 @@ void RecordOrReplaceRgbArray(
 			entry.inGradient = true;
 		}
 	}
-	if (ctx.replace && ColorMatchesTarget(c, ctx.targetRgb)) {
-		arr[0] = Round3(ctx.replacement.redF());
-		arr[1] = Round3(ctx.replacement.greenF());
-		arr[2] = Round3(ctx.replacement.blueF());
-		++ctx.changed;
+	if (ctx.replace) {
+		QColor outCol;
+		if (ctx.transformFn) {
+			outCol = ctx.transformFn(c);
+		} else if (ColorMatchesTarget(c, ctx.targetRgb, ctx.tolerance)) {
+			outCol = ctx.replacement;
+		}
+		if (outCol.isValid() && outCol.rgb() != c.rgb()) {
+			arr[0] = Round3(outCol.redF());
+			arr[1] = Round3(outCol.greenF());
+			arr[2] = Round3(outCol.blueF());
+			++ctx.changed;
+		}
 	}
 }
 
@@ -399,11 +412,19 @@ void VisitLayerForColors(QJsonObject &layer, ColorVisitContext &ctx) {
 				entry.occurrences += 1;
 				entry.inFill = true;
 			}
-			if (ctx.replace && ColorMatchesTarget(solid, ctx.targetRgb)) {
-				layer.insert(
-					QStringLiteral("sc"),
-					ctx.replacement.name(QColor::HexRgb));
-				++ctx.changed;
+			if (ctx.replace) {
+				QColor outCol;
+				if (ctx.transformFn) {
+					outCol = ctx.transformFn(solid);
+				} else if (ColorMatchesTarget(solid, ctx.targetRgb, ctx.tolerance)) {
+					outCol = ctx.replacement;
+				}
+				if (outCol.isValid() && outCol.rgb() != solid.rgb()) {
+					layer.insert(
+						QStringLiteral("sc"),
+						outCol.name(QColor::HexRgb));
+					++ctx.changed;
+				}
 			}
 		}
 	}
@@ -888,17 +909,7 @@ std::vector<ColorSwatch> ExtractPalette(
 	ColorVisitContext ctx;
 	ctx.palette = &map;
 	ctx.replace = false;
-	VisitLayerScopes(copy, scopeIdx, [&](int sIdx, QJsonArray &layers) -> bool {
-		(void)sIdx;
-		for (int i = 0; i < layers.size(); ++i) {
-			if (layerArrayIdx >= 0 && i != layerArrayIdx) {
-				continue;
-			}
-			QJsonObject l = layers[i].toObject();
-			VisitLayerForColors(l, ctx);
-		}
-		return false;
-	});
+	VisitTargetColorsRecursive(copy, scopeIdx, layerArrayIdx, ctx);
 
 	std::vector<ColorSwatch> out;
 	out.reserve(map.size());
@@ -1163,13 +1174,77 @@ bool ApplyLayerTransformDelta(
 	return updated;
 }
 
+void VisitTargetColorsRecursive(
+		QJsonObject &root,
+		int scopeIdx,
+		int layerArrayIdx,
+		ColorVisitContext &ctx) {
+	if (layerArrayIdx < 0) {
+		VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+			const int before = ctx.changed;
+			for (int i = 0; i < layers.size(); ++i) {
+				QJsonObject l = layers[i].toObject();
+				VisitLayerForColors(l, ctx);
+				layers[i] = l;
+			}
+			return ctx.changed != before;
+		});
+		return;
+	}
+
+	std::set<QString> precompRefIds;
+	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+		if (layerArrayIdx >= layers.size()) {
+			return false;
+		}
+		const int before = ctx.changed;
+		QJsonObject l = layers[layerArrayIdx].toObject();
+		if (l.value(QStringLiteral("ty")).toInt() == 0) {
+			const QString ref = l.value(QStringLiteral("refId")).toString();
+			if (!ref.isEmpty()) {
+				precompRefIds.insert(ref);
+			}
+		}
+		VisitLayerForColors(l, ctx);
+		layers[layerArrayIdx] = l;
+		return ctx.changed != before;
+	});
+
+	if (!precompRefIds.empty()) {
+		QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
+		bool assetsDirty = false;
+		for (int a = 0; a < assets.size(); ++a) {
+			QJsonObject asset = assets[a].toObject();
+			if (precompRefIds.count(asset.value(QStringLiteral("id")).toString())
+				&& asset.contains(QStringLiteral("layers"))) {
+				const int before = ctx.changed;
+				QJsonArray sub = asset.value(QStringLiteral("layers")).toArray();
+				for (int j = 0; j < sub.size(); ++j) {
+					QJsonObject sl = sub[j].toObject();
+					VisitLayerForColors(sl, ctx);
+					sub[j] = sl;
+				}
+				if (ctx.changed != before) {
+					asset.insert(QStringLiteral("layers"), sub);
+					assets[a] = asset;
+					assetsDirty = true;
+				}
+			}
+		}
+		if (assetsDirty) {
+			root.insert(QStringLiteral("assets"), assets);
+		}
+	}
+}
+
 int ReplaceColor(
 		QJsonObject &root,
 		QRgb targetRgb,
 		const QColor &replacement,
 		ColorChannelFilter filter,
 		int scopeIdx,
-		int layerArrayIdx) {
+		int layerArrayIdx,
+		int tolerance) {
 	if (!replacement.isValid()) {
 		return 0;
 	}
@@ -1177,68 +1252,135 @@ int ReplaceColor(
 	ctx.filter = filter;
 	ctx.targetRgb = targetRgb;
 	ctx.replacement = replacement;
+	ctx.tolerance = tolerance;
 	ctx.replace = true;
-	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
-		const int before = ctx.changed;
-		for (int i = 0; i < layers.size(); ++i) {
-			if (layerArrayIdx >= 0 && i != layerArrayIdx) {
-				continue;
-			}
-			QJsonObject l = layers[i].toObject();
-			VisitLayerForColors(l, ctx);
-			layers[i] = l;
+	VisitTargetColorsRecursive(root, scopeIdx, layerArrayIdx, ctx);
+	return ctx.changed;
+}
+
+int ShiftDocumentHsv(
+		QJsonObject &root,
+		double hueDeltaDegrees,
+		double satScale,
+		double valScale,
+		bool tintNeutrals,
+		ColorChannelFilter filter,
+		int scopeIdx,
+		int layerArrayIdx) {
+	ColorVisitContext ctx;
+	ctx.filter = filter;
+	ctx.replace = true;
+	ctx.transformFn = [=](const QColor &c) -> QColor {
+		int h = 0, s = 0, v = 0;
+		c.getHsv(&h, &s, &v);
+		const bool isNeutral = (h < 0 || s < 14);
+		if (isNeutral && !tintNeutrals && std::abs(valScale - 1.0) < 0.01) {
+			return c;
 		}
-		return ctx.changed != before;
-	});
+		int newH = isNeutral ? 0 : (int(std::lround(h + hueDeltaDegrees)) % 360);
+		if (newH < 0) {
+			newH += 360;
+		}
+		const int newS = isNeutral && !tintNeutrals
+			? s
+			: std::clamp(int(std::lround((isNeutral ? 96.0 : double(s)) * satScale)), 0, 255);
+		const int newV = std::clamp(int(std::lround(v * valScale)), 0, 255);
+		return QColor::fromHsv(newH, newS, newV).toRgb();
+	};
+	VisitTargetColorsRecursive(root, scopeIdx, layerArrayIdx, ctx);
 	return ctx.changed;
 }
 
 int ShiftDocumentHue(QJsonObject &root, double hueDeltaDegrees) {
-	const auto palette = ExtractPalette(root);
-	int total = 0;
-	for (const auto &sw : palette) {
-		int h = 0, s = 0, v = 0;
-		sw.color.getHsv(&h, &s, &v);
-		if (h < 0 || s < 18) {
-			continue; // preserve neutral blacks/whites/grays cleanly
-		}
-		int newH = int(std::lround(h + hueDeltaDegrees)) % 360;
-		if (newH < 0) {
-			newH += 360;
-		}
-		total += ReplaceColor(
-			root,
-			sw.rgb,
-			QColor::fromHsv(newH, s, v).toRgb(),
-			ColorChannelFilter::All);
-	}
-	return total;
+	return ShiftDocumentHsv(root, hueDeltaDegrees, 1.0, 1.0, false);
 }
 
-int RecolorToAccent(QJsonObject &root, const QColor &accentColor) {
+int RecolorToAccent(
+		QJsonObject &root,
+		const QColor &accentColor,
+		int scopeIdx,
+		int layerArrayIdx) {
 	if (!accentColor.isValid()) {
 		return 0;
 	}
-	const auto palette = ExtractPalette(root);
 	int th = 0, ts = 0, tv = 0;
 	accentColor.getHsv(&th, &ts, &tv);
 	if (th < 0) {
 		th = 0;
 	}
-	int total = 0;
-	for (const auto &sw : palette) {
+	ColorVisitContext ctx;
+	ctx.replace = true;
+	ctx.transformFn = [=](const QColor &c) -> QColor {
 		int h = 0, s = 0, v = 0;
-		sw.color.getHsv(&h, &s, &v);
-		if (h < 0 || s < 22) {
-			continue; // Keep crisp white/black highlights/outlines intact
+		c.getHsv(&h, &s, &v);
+		if (h < 0 || s < 16) {
+			return c;
 		}
-		const QColor shifted = QColor::fromHsv(
+		return QColor::fromHsv(
 			th,
-			std::clamp(int(std::lround(ts * 0.55 + s * 0.45)), 24, 255),
+			std::clamp(int(std::lround(ts * 0.62 + s * 0.38)), 28, 255),
 			std::clamp(int(std::lround(v * 0.72 + tv * 0.28)), 28, 255)).toRgb();
-		total += ReplaceColor(root, sw.rgb, shifted, ColorChannelFilter::All);
+	};
+	VisitTargetColorsRecursive(root, scopeIdx, layerArrayIdx, ctx);
+	return ctx.changed;
+}
+
+int ApplyColorPreset(
+		QJsonObject &root,
+		ColorPresetKind preset,
+		const QColor &accentColor,
+		ColorChannelFilter filter,
+		int scopeIdx,
+		int layerArrayIdx) {
+	if (preset == ColorPresetKind::Accent) {
+		ColorVisitContext ctx;
+		ctx.filter = filter;
+		ctx.replace = true;
+		int th = 0, ts = 0, tv = 0;
+		accentColor.getHsv(&th, &ts, &tv);
+		if (th < 0) th = 0;
+		ctx.transformFn = [=](const QColor &c) -> QColor {
+			int h = 0, s = 0, v = 0;
+			c.getHsv(&h, &s, &v);
+			if (h < 0 || s < 16) return c;
+			return QColor::fromHsv(
+				th,
+				std::clamp(int(std::lround(ts * 0.65 + s * 0.35)), 32, 255),
+				std::clamp(int(std::lround(v * 0.72 + tv * 0.28)), 30, 255)).toRgb();
+		};
+		VisitTargetColorsRecursive(root, scopeIdx, layerArrayIdx, ctx);
+		return ctx.changed;
 	}
-	return total;
+	if (preset == ColorPresetKind::Monochrome) {
+		return ShiftDocumentHsv(root, 0.0, 0.0, 1.0, false, filter, scopeIdx, layerArrayIdx);
+	}
+	QColor target;
+	switch (preset) {
+	case ColorPresetKind::GoldWarm: target = QColor(246, 186, 54); break;
+	case ColorPresetKind::CyberCyan: target = QColor(34, 211, 238); break;
+	case ColorPresetKind::CrimsonNeon: target = QColor(244, 63, 94); break;
+	case ColorPresetKind::EmeraldMint: target = QColor(34, 211, 136); break;
+	case ColorPresetKind::VioletGlow: target = QColor(168, 85, 247); break;
+	default: target = accentColor; break;
+	}
+	int th = 0, ts = 0, tv = 0;
+	target.getHsv(&th, &ts, &tv);
+	ColorVisitContext ctx;
+	ctx.filter = filter;
+	ctx.replace = true;
+	ctx.transformFn = [=](const QColor &c) -> QColor {
+		int h = 0, s = 0, v = 0;
+		c.getHsv(&h, &s, &v);
+		if (h < 0 || s < 14) {
+			return c;
+		}
+		return QColor::fromHsv(
+			th,
+			std::clamp(int(std::lround(ts * 0.72 + s * 0.28)), 40, 255),
+			std::clamp(int(std::lround(v * 0.75 + tv * 0.25)), 35, 255)).toRgb();
+	};
+	VisitTargetColorsRecursive(root, scopeIdx, layerArrayIdx, ctx);
+	return ctx.changed;
 }
 
 bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec) {
@@ -1253,8 +1395,49 @@ bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec) {
 
 	QFont font = spec.font;
 	font.setPixelSize(std::clamp(int(std::lround(spec.fontSize)), 10, 320));
+	if (std::abs(spec.letterSpacing) > 0.1) {
+		font.setLetterSpacing(QFont::AbsoluteSpacing, spec.letterSpacing);
+	}
+
 	QPainterPath textPath;
-	textPath.addText(0.0, 0.0, font, clean);
+	if (spec.warp == TextWarpKind::None || clean.size() <= 1) {
+		textPath.addText(0.0, 0.0, font, clean);
+	} else {
+		const QFontMetricsF fm(font);
+		std::vector<double> advances;
+		double totalW = 0.0;
+		for (int idx = 0; idx < clean.size(); ++idx) {
+			const double adv = fm.horizontalAdvance(clean.mid(idx, 1)) + spec.letterSpacing;
+			advances.push_back(adv);
+			totalW += adv;
+		}
+		totalW = std::max(1.0, totalW);
+		double cursorX = -totalW * 0.5;
+		for (int idx = 0; idx < clean.size(); ++idx) {
+			const QString ch = clean.mid(idx, 1);
+			const double adv = advances[idx];
+			const double midX = cursorX + adv * 0.5;
+			const double tNorm = midX / (totalW * 0.5); // -1 .. +1
+			QPainterPath glyph;
+			glyph.addText(-adv * 0.5, 0.0, font, ch);
+			QTransform tr;
+			if (spec.warp == TextWarpKind::Wave) {
+				const double dy = std::sin(tNorm * 3.14159265) * (spec.fontSize * 0.24);
+				const double slopeDeg = std::cos(tNorm * 3.14159265) * 18.0;
+				tr.translate(midX, dy);
+				tr.rotate(slopeDeg);
+			} else {
+				const double sign = (spec.warp == TextWarpKind::ArcUp) ? 1.0 : -1.0;
+				const double dy = sign * (tNorm * tNorm - 0.35) * (spec.fontSize * 0.36);
+				const double rotDeg = sign * tNorm * 22.0;
+				tr.translate(midX, dy);
+				tr.rotate(rotDeg);
+			}
+			textPath.addPath(tr.map(glyph));
+			cursorX += adv;
+		}
+	}
+
 	const QRectF bounds = textPath.boundingRect();
 	if (bounds.isEmpty()) {
 		return false;
@@ -1262,6 +1445,41 @@ bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec) {
 	const QJsonArray glyphShapes = VectorizeTextPathToShapes(textPath, bounds.center());
 	if (glyphShapes.isEmpty()) {
 		return false;
+	}
+
+	QJsonArray shapesArr;
+	if (spec.hasBgPill) {
+		const double padX = std::max(14.0, spec.fontSize * 0.28);
+		const double padY = std::max(10.0, spec.fontSize * 0.18);
+		const double pillW = bounds.width() + padX * 2.0;
+		const double pillH = bounds.height() + padY * 2.0;
+		QJsonObject rc;
+		rc.insert(QStringLiteral("ty"), QStringLiteral("rc"));
+		rc.insert(QStringLiteral("d"), 1);
+		rc.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(pillW, pillH)));
+		rc.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(0, 0)));
+		rc.insert(QStringLiteral("r"), MakeStaticProp(Round3(std::min(pillW, pillH) * 0.34)));
+
+		QJsonObject bgFl;
+		bgFl.insert(QStringLiteral("ty"), QStringLiteral("fl"));
+		bgFl.insert(QStringLiteral("nm"), QStringLiteral("PillFill"));
+		bgFl.insert(QStringLiteral("c"), MakeStaticProp(MakeRgbArray(spec.bgPillColor)));
+		bgFl.insert(QStringLiteral("o"), MakeStaticProp(std::clamp(int(std::lround(spec.bgPillColor.alphaF() * 100.0)), 15, 100)));
+		bgFl.insert(QStringLiteral("r"), 1);
+
+		QJsonObject pillTr;
+		pillTr.insert(QStringLiteral("ty"), QStringLiteral("tr"));
+		pillTr.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(0, 0)));
+		pillTr.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(0, 0)));
+		pillTr.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(100, 100)));
+		pillTr.insert(QStringLiteral("r"), MakeStaticProp(0));
+		pillTr.insert(QStringLiteral("o"), MakeStaticProp(100));
+
+		QJsonObject pillGrp;
+		pillGrp.insert(QStringLiteral("ty"), QStringLiteral("gr"));
+		pillGrp.insert(QStringLiteral("nm"), QStringLiteral("TextPill"));
+		pillGrp.insert(QStringLiteral("it"), QJsonArray{ rc, bgFl, pillTr });
+		shapesArr.append(pillGrp);
 	}
 
 	QJsonArray groupItems = glyphShapes;
@@ -1299,7 +1517,6 @@ bool AddVectorTextLayer(QJsonObject &root, const TextOverlaySpec &spec) {
 	group.insert(QStringLiteral("nm"), QStringLiteral("TextGroup"));
 	group.insert(QStringLiteral("it"), groupItems);
 
-	QJsonArray shapesArr;
 	shapesArr.append(group);
 
 	// Anchor relative to parent layer's local anchor pivot when attached, else canvas center + offset.
@@ -2413,6 +2630,369 @@ QJsonObject BuildIsolatedLayerJson(
 	}
 
 	copy.insert(QStringLiteral("layers"), topLayers);
+	return copy;
+}
+
+bool FlipLayer(QJsonObject &root, int scopeIdx, int layerArrayIdx, bool horizontal, bool vertical) {
+	if (!horizontal && !vertical) {
+		return false;
+	}
+	bool updated = false;
+	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
+			return false;
+		}
+		QJsonObject l = layers[layerArrayIdx].toObject();
+		QJsonObject ks = l.value(QStringLiteral("ks")).toObject();
+		QJsonObject s = ks.value(QStringLiteral("s")).toObject();
+		if (s.isEmpty()) {
+			s = MakeStaticProp(QJsonArray{
+				horizontal ? -100.0 : 100.0,
+				vertical ? -100.0 : 100.0,
+				100.0,
+			});
+		} else {
+			if (horizontal) ShiftAnimatableVector(s, 0, -1.0, true);
+			if (vertical) ShiftAnimatableVector(s, 1, -1.0, true);
+		}
+		ks.insert(QStringLiteral("s"), s);
+		l.insert(QStringLiteral("ks"), ks);
+		layers[layerArrayIdx] = l;
+		updated = true;
+		return true;
+	});
+	return updated;
+}
+
+bool CenterLayerInComp(QJsonObject &root, int scopeIdx, int layerArrayIdx) {
+	const double cx = std::max(16, root.value(QStringLiteral("w")).toInt(512)) * 0.5;
+	const double cy = std::max(16, root.value(QStringLiteral("h")).toInt(512)) * 0.5;
+	bool updated = false;
+	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
+			return false;
+		}
+		QJsonObject l = layers[layerArrayIdx].toObject();
+		QJsonObject ks = l.value(QStringLiteral("ks")).toObject();
+		ks.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(cx, cy)));
+		l.insert(QStringLiteral("ks"), ks);
+		layers[layerArrayIdx] = l;
+		updated = true;
+		return true;
+	});
+	return updated;
+}
+
+bool AddVectorShapeLayer(
+		QJsonObject &root,
+		VectorShapeKind kind,
+		const QColor &fillColor,
+		const QColor &strokeColor,
+		double strokeWidth,
+		double sizePx) {
+	const int docW = std::max(32, root.value(QStringLiteral("w")).toInt(512));
+	const int docH = std::max(32, root.value(QStringLiteral("h")).toInt(512));
+	const double ip = root.value(QStringLiteral("ip")).toDouble(0.0);
+	const double op = root.value(QStringLiteral("op")).toDouble(180.0);
+	const double sz = std::clamp(sizePx, 24.0, 440.0);
+	const double r = sz * 0.5;
+
+	QJsonArray groupItems;
+	QString nm = QStringLiteral("Фигура");
+	bool isRing = (kind == VectorShapeKind::Ring);
+
+	if (kind == VectorShapeKind::Circle || kind == VectorShapeKind::Ring) {
+		nm = isRing ? QStringLiteral("Кольцо") : QStringLiteral("Круг");
+		QJsonObject el;
+		el.insert(QStringLiteral("ty"), QStringLiteral("el"));
+		el.insert(QStringLiteral("d"), 1);
+		el.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(sz, sz)));
+		el.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(0, 0)));
+		groupItems.append(el);
+	} else if (kind == VectorShapeKind::RoundedRect) {
+		nm = QStringLiteral("Скругл. блок");
+		QJsonObject rc;
+		rc.insert(QStringLiteral("ty"), QStringLiteral("rc"));
+		rc.insert(QStringLiteral("d"), 1);
+		rc.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(sz, sz * 0.78)));
+		rc.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(0, 0)));
+		rc.insert(QStringLiteral("r"), MakeStaticProp(Round3(sz * 0.2)));
+		groupItems.append(rc);
+	} else if (kind == VectorShapeKind::Diamond) {
+		nm = QStringLiteral("Ромб");
+		QPainterPath path;
+		path.moveTo(0.0, -r);
+		path.lineTo(r * 0.85, 0.0);
+		path.lineTo(0.0, r);
+		path.lineTo(-r * 0.85, 0.0);
+		path.closeSubpath();
+		for (const auto &v : VectorizeTextPathToShapes(path, QPointF(0, 0))) {
+			groupItems.append(v);
+		}
+	} else if (kind == VectorShapeKind::Star) {
+		nm = QStringLiteral("Звезда");
+		QPainterPath path;
+		const double inner = r * 0.44;
+		for (int i = 0; i < 10; ++i) {
+			const double rad = (i % 2 == 0) ? r : inner;
+			const double ang = (-90.0 + i * 36.0) * 3.141592653589793 / 180.0;
+			const QPointF pt(std::cos(ang) * rad, std::sin(ang) * rad);
+			if (i == 0) path.moveTo(pt);
+			else path.lineTo(pt);
+		}
+		path.closeSubpath();
+		for (const auto &v : VectorizeTextPathToShapes(path, QPointF(0, 0))) {
+			groupItems.append(v);
+		}
+	} else if (kind == VectorShapeKind::Heart) {
+		nm = QStringLiteral("Сердце");
+		QPainterPath path;
+		path.moveTo(0.0, r * 0.82);
+		path.cubicTo(-r * 1.15, r * 0.12, -r * 0.98, -r * 0.85, 0.0, -r * 0.30);
+		path.cubicTo(r * 0.98, -r * 0.85, r * 1.15, r * 0.12, 0.0, r * 0.82);
+		path.closeSubpath();
+		for (const auto &v : VectorizeTextPathToShapes(path, QPointF(0, 0))) {
+			groupItems.append(v);
+		}
+	}
+
+	if (!isRing && fillColor.isValid()) {
+		QJsonObject fl;
+		fl.insert(QStringLiteral("ty"), QStringLiteral("fl"));
+		fl.insert(QStringLiteral("nm"), QStringLiteral("ShapeFill"));
+		fl.insert(QStringLiteral("c"), MakeStaticProp(MakeRgbArray(fillColor)));
+		fl.insert(QStringLiteral("o"), MakeStaticProp(100));
+		fl.insert(QStringLiteral("r"), 1);
+		groupItems.append(fl);
+	}
+	const double effectiveStroke = isRing ? std::max(8.0, strokeWidth) : strokeWidth;
+	if (effectiveStroke > 0.1 && (isRing ? fillColor.isValid() : strokeColor.isValid())) {
+		QJsonObject st;
+		st.insert(QStringLiteral("ty"), QStringLiteral("st"));
+		st.insert(QStringLiteral("nm"), QStringLiteral("ShapeStroke"));
+		st.insert(QStringLiteral("c"), MakeStaticProp(MakeRgbArray(isRing ? fillColor : strokeColor)));
+		st.insert(QStringLiteral("o"), MakeStaticProp(100));
+		st.insert(QStringLiteral("w"), MakeStaticProp(Round3(effectiveStroke)));
+		st.insert(QStringLiteral("lc"), 2);
+		st.insert(QStringLiteral("lj"), 2);
+		groupItems.append(st);
+	}
+
+	QJsonObject gTr;
+	gTr.insert(QStringLiteral("ty"), QStringLiteral("tr"));
+	gTr.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(0, 0)));
+	gTr.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(0, 0)));
+	gTr.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(100, 100)));
+	gTr.insert(QStringLiteral("r"), MakeStaticProp(0));
+	gTr.insert(QStringLiteral("o"), MakeStaticProp(100));
+	groupItems.append(gTr);
+
+	QJsonObject group;
+	group.insert(QStringLiteral("ty"), QStringLiteral("gr"));
+	group.insert(QStringLiteral("nm"), nm);
+	group.insert(QStringLiteral("it"), groupItems);
+
+	QJsonObject ks;
+	ks.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(0, 0)));
+	ks.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(docW * 0.5, docH * 0.5)));
+	ks.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(100, 100)));
+	ks.insert(QStringLiteral("r"), MakeStaticProp(0));
+	ks.insert(QStringLiteral("o"), MakeStaticProp(100));
+
+	QJsonObject layer;
+	layer.insert(QStringLiteral("ddd"), 0);
+	layer.insert(QStringLiteral("ind"), NextUniqueLayerInd(root));
+	layer.insert(QStringLiteral("ty"), 4);
+	layer.insert(QStringLiteral("nm"), nm);
+	layer.insert(QStringLiteral("sr"), 1);
+	layer.insert(QStringLiteral("ks"), ks);
+	layer.insert(QStringLiteral("ao"), 0);
+	layer.insert(QStringLiteral("shapes"), QJsonArray{ group });
+	layer.insert(QStringLiteral("ip"), Round3(ip));
+	layer.insert(QStringLiteral("op"), Round3(op));
+	layer.insert(QStringLiteral("st"), 0);
+	layer.insert(QStringLiteral("bm"), 0);
+
+	QJsonArray layers = root.value(QStringLiteral("layers")).toArray();
+	layers.prepend(layer);
+	root.insert(QStringLiteral("layers"), layers);
+	return true;
+}
+
+bool ApplyLayerMotionPreset(
+		QJsonObject &root,
+		int scopeIdx,
+		int layerArrayIdx,
+		LayerMotionKind kind) {
+	const double rootIp = root.value(QStringLiteral("ip")).toDouble(0.0);
+	const double rootOp = root.value(QStringLiteral("op")).toDouble(60.0);
+	const auto cur = ReadLayerTransform(root, scopeIdx, layerArrayIdx);
+	const double ip = std::min(cur.ip, rootIp);
+	const double op = std::max(ip + 16.0, std::max(cur.op, rootOp));
+	const double span = op - ip;
+
+	bool updated = false;
+	VisitLayerScopes(root, scopeIdx, [&](int, QJsonArray &layers) -> bool {
+		if (layerArrayIdx < 0 || layerArrayIdx >= layers.size()) {
+			return false;
+		}
+		QJsonObject l = layers[layerArrayIdx].toObject();
+		QJsonObject ks = l.value(QStringLiteral("ks")).toObject();
+
+		const auto makeKf = [](double t, const QJsonValue &s, const QJsonValue &e) {
+			QJsonObject k;
+			k.insert(QStringLiteral("t"), Round3(t));
+			if (!s.isUndefined() && !s.isNull()) k.insert(QStringLiteral("s"), s);
+			if (!e.isUndefined() && !e.isNull()) k.insert(QStringLiteral("e"), e);
+			k.insert(QStringLiteral("i"), QJsonObject{
+				{ QStringLiteral("x"), QJsonArray{ 0.42 } },
+				{ QStringLiteral("y"), QJsonArray{ 1.0 } },
+			});
+			k.insert(QStringLiteral("o"), QJsonObject{
+				{ QStringLiteral("x"), QJsonArray{ 0.58 } },
+				{ QStringLiteral("y"), QJsonArray{ 0.0 } },
+			});
+			return k;
+		};
+
+		switch (kind) {
+		case LayerMotionKind::Pulse: {
+			const auto s0 = MakeVec2(cur.scaleX, cur.scaleY);
+			const auto s1 = MakeVec2(cur.scaleX * 1.18, cur.scaleY * 1.18);
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, s0, s1),
+				makeKf(ip + span * 0.5, s1, s0),
+				QJsonObject{ { QStringLiteral("t"), Round3(op) } },
+			});
+			ks.insert(QStringLiteral("s"), prop);
+			break;
+		}
+		case LayerMotionKind::PopIn: {
+			const auto s0 = MakeVec2(cur.scaleX * 0.08, cur.scaleY * 0.08);
+			const auto s1 = MakeVec2(cur.scaleX * 1.14, cur.scaleY * 1.14);
+			const auto s2 = MakeVec2(cur.scaleX, cur.scaleY);
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, s0, s1),
+				makeKf(ip + std::min(12.0, span * 0.25), s1, s2),
+				QJsonObject{ { QStringLiteral("t"), Round3(ip + std::min(20.0, span * 0.40)) } },
+			});
+			ks.insert(QStringLiteral("s"), prop);
+			break;
+		}
+		case LayerMotionKind::Spin: {
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, QJsonArray{ Round3(cur.rotation) }, QJsonArray{ Round3(cur.rotation + 360.0) }),
+				QJsonObject{ { QStringLiteral("t"), Round3(op) } },
+			});
+			ks.insert(QStringLiteral("r"), prop);
+			break;
+		}
+		case LayerMotionKind::FloatY: {
+			const auto p0 = MakeVec2(cur.x, cur.y - 14.0);
+			const auto p1 = MakeVec2(cur.x, cur.y + 14.0);
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, p0, p1),
+				makeKf(ip + span * 0.5, p1, p0),
+				QJsonObject{ { QStringLiteral("t"), Round3(op) } },
+			});
+			ks.insert(QStringLiteral("p"), prop);
+			break;
+		}
+		case LayerMotionKind::Bounce: {
+			const auto p0 = MakeVec2(cur.x, cur.y);
+			const auto pUp = MakeVec2(cur.x, cur.y - 26.0);
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, p0, pUp),
+				makeKf(ip + span * 0.35, pUp, p0),
+				makeKf(ip + span * 0.65, p0, pUp),
+				makeKf(ip + span * 0.85, pUp, p0),
+				QJsonObject{ { QStringLiteral("t"), Round3(op) } },
+			});
+			ks.insert(QStringLiteral("p"), prop);
+			break;
+		}
+		case LayerMotionKind::Shake: {
+			QJsonObject prop;
+			prop.insert(QStringLiteral("a"), 1);
+			prop.insert(QStringLiteral("k"), QJsonArray{
+				makeKf(ip, QJsonArray{ Round3(cur.rotation) }, QJsonArray{ Round3(cur.rotation - 10.0) }),
+				makeKf(ip + span * 0.25, QJsonArray{ Round3(cur.rotation - 10.0) }, QJsonArray{ Round3(cur.rotation + 10.0) }),
+				makeKf(ip + span * 0.50, QJsonArray{ Round3(cur.rotation + 10.0) }, QJsonArray{ Round3(cur.rotation - 6.0) }),
+				makeKf(ip + span * 0.75, QJsonArray{ Round3(cur.rotation - 6.0) }, QJsonArray{ Round3(cur.rotation) }),
+				QJsonObject{ { QStringLiteral("t"), Round3(op) } },
+			});
+			ks.insert(QStringLiteral("r"), prop);
+			break;
+		}
+		}
+
+		l.insert(QStringLiteral("ks"), ks);
+		layers[layerArrayIdx] = l;
+		updated = true;
+		return true;
+	});
+	return updated;
+}
+
+QJsonObject EnsureValidTelegramTgsDoc(const QJsonObject &root) {
+	QJsonObject copy = root;
+	const int w = std::max(16, copy.value(QStringLiteral("w")).toInt(512));
+	const int h = std::max(16, copy.value(QStringLiteral("h")).toInt(512));
+	if (w != 512 || h != 512) {
+		const double scale = std::min(512.0 / w, 512.0 / h) * 100.0;
+		const int scalerInd = NextUniqueLayerInd(copy);
+		QJsonObject scalerKs;
+		scalerKs.insert(QStringLiteral("a"), MakeStaticProp(MakeVec2(w * 0.5, h * 0.5)));
+		scalerKs.insert(QStringLiteral("p"), MakeStaticProp(MakeVec2(256.0, 256.0)));
+		scalerKs.insert(QStringLiteral("s"), MakeStaticProp(MakeVec2(scale, scale)));
+		scalerKs.insert(QStringLiteral("r"), MakeStaticProp(0));
+		scalerKs.insert(QStringLiteral("o"), MakeStaticProp(100));
+		QJsonObject nullParent;
+		nullParent.insert(QStringLiteral("ddd"), 0);
+		nullParent.insert(QStringLiteral("ind"), scalerInd);
+		nullParent.insert(QStringLiteral("ty"), 3);
+		nullParent.insert(QStringLiteral("nm"), QStringLiteral("TGS512Root"));
+		nullParent.insert(QStringLiteral("sr"), 1);
+		nullParent.insert(QStringLiteral("ks"), scalerKs);
+		nullParent.insert(QStringLiteral("ip"), copy.value(QStringLiteral("ip")).toDouble(0.0));
+		nullParent.insert(QStringLiteral("op"), copy.value(QStringLiteral("op")).toDouble(180.0));
+		nullParent.insert(QStringLiteral("st"), 0);
+
+		QJsonArray layers = copy.value(QStringLiteral("layers")).toArray();
+		for (int i = 0; i < layers.size(); ++i) {
+			QJsonObject l = layers[i].toObject();
+			if (!l.contains(QStringLiteral("parent"))) {
+				l.insert(QStringLiteral("parent"), scalerInd);
+				layers[i] = l;
+			}
+		}
+		layers.append(nullParent);
+		copy.insert(QStringLiteral("layers"), layers);
+		copy.insert(QStringLiteral("w"), 512);
+		copy.insert(QStringLiteral("h"), 512);
+	}
+	copy.insert(QStringLiteral("tgs"), 1);
+	const double fr = copy.value(QStringLiteral("fr")).toDouble(60.0);
+	const double ip = copy.value(QStringLiteral("ip")).toDouble(0.0);
+	const double op = copy.value(QStringLiteral("op")).toDouble(60.0);
+	if (std::abs(fr - 60.0) > 0.1 && std::abs(fr - 30.0) > 0.1) {
+		copy.insert(QStringLiteral("fr"), 60);
+	}
+	const double effFr = (copy.value(QStringLiteral("fr")).toDouble(60.0) <= 35.0) ? 30.0 : 60.0;
+	const double maxSpan = effFr * 3.0;
+	if (op - ip > maxSpan) {
+		copy.insert(QStringLiteral("op"), Round3(ip + maxSpan));
+	}
 	return copy;
 }
 

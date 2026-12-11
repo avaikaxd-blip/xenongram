@@ -6,10 +6,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QColor>
 #include <QtCore/QString>
 
-#include <optional>
-#include <utility>
-
-class QWidget;
+#include <functional>
 
 namespace Xenongram {
 
@@ -19,17 +16,17 @@ struct DualColorPickResult {
 	bool editedSecondary = false;
 };
 
-[[nodiscard]] QColor PickObsidianColor(
+void PickObsidianColorAsync(
 	const QColor &initial,
-	QWidget *parent = nullptr,
-	const QString &title = QString(),
-	bool withAlpha = false);
+	const QString &title,
+	bool withAlpha,
+	std::function<void(QColor)> done);
 
-[[nodiscard]] std::optional<DualColorPickResult> PickObsidianDualColors(
+void PickObsidianDualColorsAsync(
 	const QColor &color1,
 	const QColor &color2,
 	bool editSecondaryInitially,
-	QWidget *parent = nullptr,
-	const QString &title = QString());
+	const QString &title,
+	std::function<void(DualColorPickResult)> done);
 
 } // namespace Xenongram

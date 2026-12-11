@@ -41,7 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace HistoryView {
 namespace {
 
-constexpr auto kDeletedTrashWidth = 16;
+constexpr auto kDeletedTrashWidth = 22;
 
 [[nodiscard]] QString SchedulePeriodText(TimeId period) {
 	struct Entry {
@@ -332,14 +332,14 @@ void BottomInfo::paint(
 	if (_data.flags & Data::Flag::Deleted) {
 		right -= kDeletedTrashWidth;
 		const bool mirrorRtl = style::RightToLeft() && !leftToRight;
-		const qreal iconSize = 11.0;
+		const qreal iconSize = 15.5;
 		const qreal iconX = mirrorRtl
-			? qreal(outerWidth - right - kDeletedTrashWidth + 2)
-			: qreal(right + 2);
+			? qreal(outerWidth - right - kDeletedTrashWidth + 2.5)
+			: qreal(right + 2.5);
 		const qreal iconY = position.y()
 			+ std::max<qreal>(
-				1.0,
-				qreal(st::msgDateFont->ascent) - iconSize + 0.5);
+				0.0,
+				(qreal(st::msgDateFont->height) - iconSize) * 0.5 + 0.5);
 		Xenongram::PaintDeletedTrashIcon(
 			p,
 			QRectF(iconX, iconY, iconSize, iconSize),

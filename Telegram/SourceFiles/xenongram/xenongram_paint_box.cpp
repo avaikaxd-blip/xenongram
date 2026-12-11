@@ -2,6 +2,14 @@
 This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_paint_box.h"
+
+#include "boxes/abstract_box.h"
+#include "core/file_utilities.h"
+#include "ui/boxes/confirm_box.h"
+#include "ui/layers/box_content.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/buttons.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_color_picker.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_theme.h"
@@ -31,8 +39,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
-#include <QtWidgets/QDialog>
-#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -62,55 +68,11 @@ void ShowObsidianNotice(
 		const QString &title,
 		const QString &text,
 		bool isError) {
-	const auto pal = Xenongram::Theme::CurrentAccentPalette();
-	auto *dlg = new QDialog(parent);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-	dlg->setWindowTitle(title);
-	dlg->setMinimumWidth(340);
-	const QString borderCol = isError
-		? QStringLiteral("rgba(235, 84, 108, 120)")
-		: QStringLiteral("rgba(%1, %2, %3, 120)")
-			.arg(pal.bright.red())
-			.arg(pal.bright.green())
-			.arg(pal.bright.blue());
-	const QString btnBg = isError
-		? QStringLiteral("#C9324E")
-		: pal.primary.name(QColor::HexRgb);
-	const QString btnHover = isError
-		? QStringLiteral("#E24664")
-		: pal.bright.name(QColor::HexRgb);
-
-	dlg->setStyleSheet(QStringLiteral(
-		"QDialog { background: #0B0C12; color: #F2F4F8; border: 1px solid %1; border-radius: 14px; }"
-		"QLabel#NoticeTitle { color: #FFFFFF; font-size: 14px; font-weight: 700; }"
-		"QLabel#NoticeBody { color: #B4BCCE; font-size: 12px; }"
-		"QPushButton { background: %2; color: #FFFFFF; border: 1px solid rgba(255,255,255,36);"
-		"  border-radius: 9px; padding: 7px 18px; font-size: 12px; font-weight: 600; }"
-		"QPushButton:hover { background: %3; }")
-		.arg(borderCol, btnBg, btnHover));
-
-	auto *lay = new QVBoxLayout(dlg);
-	lay->setContentsMargins(18, 16, 18, 16);
-	lay->setSpacing(10);
-
-	auto *ttl = new QLabel(title, dlg);
-	ttl->setObjectName(QStringLiteral("NoticeTitle"));
-	lay->addWidget(ttl);
-
-	auto *msg = new QLabel(text, dlg);
-	msg->setObjectName(QStringLiteral("NoticeBody"));
-	msg->setWordWrap(true);
-	lay->addWidget(msg);
-
-	auto *btnRow = new QHBoxLayout();
-	btnRow->addStretch(1);
-	auto *okBtn = new QPushButton(QStringLiteral("Понятно"), dlg);
-	okBtn->setCursor(Qt::PointingHandCursor);
-	QObject::connect(okBtn, &QPushButton::clicked, dlg, &QDialog::accept);
-	btnRow->addWidget(okBtn);
-	lay->addLayout(btnRow);
-
-	dlg->exec();
+	(void)parent;
+	(void)isError;
+	Ui::show(
+		Ui::MakeInformBox(title + QStringLiteral("\n\n") + text),
+		Ui::LayerOption::KeepOther);
 }
 
 enum class PaintTool {
@@ -1745,40 +1707,56 @@ private:
 	bool m_textBold = false;
 };
 
-class PaintDialog final : public QDialog {
+class PaintBox final : public Ui::BoxContent {
 public:
-	PaintDialog(
+	PaintBox(
+			QWidget *parent,
 			QSize canvasSize,
 			const QImage &initialImage,
 			bool allowSaveForever,
 			std::function<void(QImage)> onSaveOnce,
 			std::function<void(QString, QImage)> onSaveForever,
-			QWidget *parent = nullptr)
-		: QDialog(parent)
+			QSize hostWindowSize)
+		: Ui::BoxContent()
+		, m_canvasSize(canvasSize)
+		, m_initialImage(initialImage)
 		, m_allowSaveForever(allowSaveForever)
 		, m_onSaveOnce(std::move(onSaveOnce))
-		, m_onSaveForever(std::move(onSaveForever)) {
-		const QSize safeSize(
-			(canvasSize.width() > 0) ? std::min(canvasSize.width(), 4096) : 680,
-			(canvasSize.height() > 0) ? std::min(canvasSize.height(), 4096) : 320);
+		, m_onSaveForever(std::move(onSaveForever))
+		, m_hostWindowSize(hostWindowSize) {
+	}
 
-		setWindowTitle(
-			QStringLiteral("Paint — Редактор (%1 × %2)")
+	~PaintBox() override {
+		Xenongram::ScheduleMemoryTrim(true);
+	}
+
+protected:
+	void prepare() override {
+		const QSize safeSize(
+			(m_canvasSize.width() > 0) ? std::min(m_canvasSize.width(), 4096) : 680,
+			(m_canvasSize.height() > 0) ? std::min(m_canvasSize.height(), 4096) : 320);
+
+		setStyle(m_styles.box);
+		setNoContentMargin(true);
+		setTitle(rpl::single(
+			QStringLiteral("Xenongram · Paint (%1 × %2)")
 				.arg(safeSize.width())
-				.arg(safeSize.height()));
-		setModal(true);
-		setWindowModality(Qt::ApplicationModal);
-		resize(960, 640);
-		setMinimumSize(780, 560);
+				.arg(safeSize.height())));
+
+		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
+		closeBtn->setClickedCallback([=] {
+			closeBox();
+		});
+		addTopButton(std::move(closeBtn));
 
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QString accHex = pal.primary.name(QColor::HexRgb);
-		const QString hovHex = pal.hover.name(QColor::HexRgb);
-		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
 
-		setStyleSheet(QStringLiteral(
-			"QDialog { background: #09090E; color: #F0F2FA; }"
-			"QLabel { color: #C9CDE0; font-size: 12px; }"
+		m_root = new QWidget(this);
+		m_root->setObjectName(QStringLiteral("XenonStudioRoot"));
+		Xenongram::ApplyObsidianDarkPalette(m_root);
+		m_root->setStyleSheet(Xenongram::StudioModalStyleSheet() + QStringLiteral(
+			"QLabel { color: #C9CDE0; font-size: 12px; background: transparent; }"
 			"QCheckBox { color: #E2E4F0; font-size: 11px; spacing: 6px; }"
 			"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #4C5066; background: #0D0E15; }"
 			"QCheckBox::indicator:checked { border-color: %1; background: %1; }"
@@ -1789,8 +1767,8 @@ public:
 			"border-radius: 6px; padding: 3px 6px; font-size: 11px; }"
 			"QComboBox:focus, QSpinBox:focus { border-color: %1; }").arg(accHex));
 
-		auto *mainLayout = new QVBoxLayout(this);
-		mainLayout->setContentsMargins(10, 10, 10, 10);
+		auto *mainLayout = new QVBoxLayout(m_root);
+		mainLayout->setContentsMargins(10, 4, 10, 8);
 		mainLayout->setSpacing(8);
 
 		mainLayout->addWidget(buildTopBar());
@@ -1801,9 +1779,10 @@ public:
 
 		workspaceRow->addWidget(buildLeftToolbox());
 
-		auto *scrollArea = new QScrollArea(this);
+		auto *scrollArea = new QScrollArea(m_root);
 		scrollArea->setWidgetResizable(false);
 		scrollArea->setAlignment(Qt::AlignCenter);
+		Xenongram::ApplyObsidianDarkPalette(scrollArea);
 		scrollArea->setStyleSheet(QStringLiteral(
 			"QScrollArea { background: #0C0D14; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; }"));
 
@@ -1827,7 +1806,7 @@ public:
 			updateZoomLabel(z);
 		};
 
-		m_canvas = new PaintCanvas(safeSize, initialImage, std::move(callbacks), scrollArea);
+		m_canvas = new PaintCanvas(safeSize, m_initialImage, std::move(callbacks), scrollArea);
 		scrollArea->setWidget(m_canvas);
 		workspaceRow->addWidget(scrollArea, 1);
 
@@ -1836,6 +1815,10 @@ public:
 		mainLayout->addWidget(buildStatusBar());
 		mainLayout->addWidget(buildBottomSaveBar());
 
+		auto *wrap = new QVBoxLayout(this);
+		wrap->setContentsMargins(0, 0, 0, 0);
+		wrap->addWidget(m_root);
+
 		setupShortcuts();
 		selectTool(PaintTool::Brush);
 		setPrimaryColor(Qt::black);
@@ -1843,12 +1826,18 @@ public:
 		updateHistoryButtons();
 		updateZoomLabel(m_canvas->zoom());
 		updateStatusBar();
+
+		const int winW = (m_hostWindowSize.width() > 400) ? m_hostWindowSize.width() : 1100;
+		const int winH = (m_hostWindowSize.height() > 360) ? m_hostWindowSize.height() : 760;
+		setDimensions(
+			std::clamp(winW - 44, 780, 1060),
+			std::clamp(winH - 76, 520, 680),
+			true);
 	}
 
-protected:
 	void keyPressEvent(QKeyEvent *event) override {
 		if (event->key() == Qt::Key_Escape) {
-			if (m_canvas->hasActiveTextEditor()) {
+			if (m_canvas && m_canvas->hasActiveTextEditor()) {
 				m_canvas->cancelActiveText();
 				event->accept();
 				return;
@@ -1858,13 +1847,13 @@ protected:
 				event->accept();
 				return;
 			}
-			reject();
+			closeBox();
 			return;
 		}
 
 		QWidget *focused = QApplication::focusWidget();
 		if (qobject_cast<QLineEdit *>(focused) || qobject_cast<QAbstractSpinBox *>(focused)) {
-			QDialog::keyPressEvent(event);
+			Ui::BoxContent::keyPressEvent(event);
 			return;
 		}
 
@@ -1920,7 +1909,7 @@ protected:
 		default:
 			break;
 		}
-		QDialog::keyPressEvent(event);
+		Ui::BoxContent::keyPressEvent(event);
 	}
 
 	bool eventFilter(QObject *watched, QEvent *event) override {
@@ -1931,7 +1920,7 @@ protected:
 				return true;
 			}
 		}
-		return QDialog::eventFilter(watched, event);
+		return Ui::BoxContent::eventFilter(watched, event);
 	}
 
 private:
@@ -2427,7 +2416,7 @@ private:
 		auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), bar);
 		cancelBtn->setAutoDefault(false);
 		cancelBtn->setDefault(false);
-		connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
+		connect(cancelBtn, &QPushButton::clicked, this, [this]() { closeBox(); });
 
 		auto *saveOnceBtn = new QPushButton(QStringLiteral("Сохранить на один раз"), bar);
 		saveOnceBtn->setAutoDefault(false);
@@ -2438,8 +2427,8 @@ private:
 			"QPushButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 		connect(saveOnceBtn, &QPushButton::clicked, this, [this]() {
 			const QImage result = m_canvas->finalizeResultImage();
-			auto cb = m_onSaveOnce;
-			accept();
+			auto cb = std::move(m_onSaveOnce);
+			closeBox();
 			if (cb) {
 				cb(result);
 			}
@@ -2653,33 +2642,34 @@ private:
 	}
 
 	void openCustomColorPicker(bool startWithSecondary) {
-		QPointer<PaintDialog> self(this);
-		const auto picked = Xenongram::PickObsidianDualColors(
+		QPointer<PaintBox> self(this);
+		Xenongram::PickObsidianDualColorsAsync(
 			m_primaryColor,
 			m_secondaryColor,
 			startWithSecondary,
-			this,
-			QStringLiteral("Палитра цветов Paint"));
-		if (!picked || !self) {
-			return;
-		}
-		const QColor picked1 = picked->color1;
-		const QColor picked2 = picked->color2;
-		const bool changed1 = (picked1 != m_primaryColor);
-		const bool changed2 = (picked2 != m_secondaryColor);
+			QStringLiteral("Палитра цветов Paint"),
+			[self](Xenongram::DualColorPickResult picked) {
+				if (!self) {
+					return;
+				}
+				const QColor picked1 = picked.color1;
+				const QColor picked2 = picked.color2;
+				const bool changed1 = (picked1 != self->m_primaryColor);
+				const bool changed2 = (picked2 != self->m_secondaryColor);
 
-		setPrimaryColor(picked1);
-		setSecondaryColor(picked2);
+				self->setPrimaryColor(picked1);
+				self->setSecondaryColor(picked2);
 
-		if (changed1) {
-			addCustomSwatch(picked1);
-		}
-		if (changed2) {
-			addCustomSwatch(picked2);
-		}
-		if (!changed1 && !changed2) {
-			addCustomSwatch(picked->editedSecondary ? picked2 : picked1);
-		}
+				if (changed1) {
+					self->addCustomSwatch(picked1);
+				}
+				if (changed2) {
+					self->addCustomSwatch(picked2);
+				}
+				if (!changed1 && !changed2) {
+					self->addCustomSwatch(picked.editedSecondary ? picked2 : picked1);
+				}
+			});
 	}
 
 	void addCustomSwatch(const QColor &c) {
@@ -2707,25 +2697,28 @@ private:
 	}
 
 	void openImageFromDisk() {
-		QPointer<PaintDialog> self(this);
-		const QString path = QFileDialog::getOpenFileName(
+		QPointer<PaintBox> self(this);
+		FileDialog::GetOpenPath(
 			this,
 			QStringLiteral("Открыть изображение на холст"),
-			QString(),
-			QStringLiteral("Изображения (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Все файлы (*)"));
-		if (!self || path.isEmpty()) {
-			return;
-		}
-		const QImage loaded(path);
-		if (loaded.isNull()) {
-			ShowObsidianNotice(
-				this,
-				QStringLiteral("Ошибка загрузки"),
-				QStringLiteral("Не удалось прочитать выбранное изображение."),
-				true);
-			return;
-		}
-		m_canvas->loadImageFitted(loaded);
+			FileDialog::ImagesFilter(),
+			[self](FileDialog::OpenResult &&res) {
+				if (!self || (res.paths.isEmpty() && res.remoteContent.isEmpty())) {
+					return;
+				}
+				const QImage loaded = !res.paths.isEmpty()
+					? QImage(res.paths.front())
+					: QImage::fromData(res.remoteContent);
+				if (loaded.isNull()) {
+					ShowObsidianNotice(
+						self,
+						QStringLiteral("Ошибка загрузки"),
+						QStringLiteral("Не удалось прочитать выбранное изображение."),
+						true);
+					return;
+				}
+				self->m_canvas->loadImageFitted(loaded);
+			});
 	}
 
 	void showSaveForeverNaming() {
@@ -2765,16 +2758,21 @@ private:
 			return;
 		}
 		const QImage result = m_canvas->finalizeResultImage();
-		auto cb = m_onSaveForever;
-		accept();
+		auto cb = std::move(m_onSaveForever);
+		closeBox();
 		if (cb) {
 			cb(name, result);
 		}
 	}
 
+	QSize m_canvasSize;
+	QImage m_initialImage;
 	bool m_allowSaveForever = false;
 	std::function<void(QImage)> m_onSaveOnce;
 	std::function<void(QString, QImage)> m_onSaveForever;
+	QSize m_hostWindowSize;
+	Xenongram::XenonModalStyles m_styles;
+	QWidget *m_root = nullptr;
 
 	PaintCanvas *m_canvas = nullptr;
 	QButtonGroup *m_toolGroup = nullptr;
@@ -2829,21 +2827,19 @@ void ShowPaintDialog(
 		bool allowSaveForever,
 		std::function<void(QImage)> onSaveOnce,
 		std::function<void(QString, QImage)> onSaveForever) {
-	QWidget *topParent = parent ? parent->window() : nullptr;
-	auto *dialog = new PaintDialog(
-		canvasSize,
-		initialImage,
-		allowSaveForever,
-		std::move(onSaveOnce),
-		std::move(onSaveForever),
-		topParent);
-	dialog->setAttribute(Qt::WA_DeleteOnClose);
-	QObject::connect(dialog, &QObject::destroyed, [] {
-		Xenongram::ScheduleMemoryTrim(true);
-	});
-	dialog->open();
-	dialog->raise();
-	dialog->activateWindow();
+	QSize hostSize(1100, 760);
+	if (QWidget *topParent = parent ? parent->window() : nullptr) {
+		hostSize = topParent->size();
+	}
+	Ui::show(
+		Box<PaintBox>(
+			canvasSize,
+			initialImage,
+			allowSaveForever,
+			std::move(onSaveOnce),
+			std::move(onSaveForever),
+			hostSize),
+		Ui::LayerOption::KeepOther);
 }
 
 } // namespace Xenongram

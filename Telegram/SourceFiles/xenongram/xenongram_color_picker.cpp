@@ -3,6 +3,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_color_picker.h"
 
+#include "boxes/abstract_box.h"
+#include "ui/layers/box_content.h"
+#include "ui/widgets/buttons.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QPointer>
@@ -16,7 +20,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QPixmap>
 #include <QtGui/QRegularExpressionValidator>
 #include <QtWidgets/QButtonGroup>
-#include <QtWidgets/QDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
 #include <QtWidgets/QHBoxLayout>
@@ -291,56 +294,62 @@ private:
 	QColor _color = QColor(200, 30, 58, 255);
 };
 
-class ObsidianColorDialog final : public QDialog {
+class ObsidianColorBox final : public Ui::BoxContent {
 public:
-	ObsidianColorDialog(
+	ObsidianColorBox(
+		QWidget *parent,
 		const QColor &color1,
 		const QColor &color2,
 		bool dualMode,
 		bool editSecondary,
 		bool withAlpha,
 		const QString &title,
-		QWidget *parent)
-	: QDialog(parent)
+		std::function<void(DualColorPickResult)> onAccepted)
+	: Ui::BoxContent()
 	, _c1(color1.isValid() ? color1 : Xenongram::Theme::CurrentAccentPalette().primary)
 	, _c2(color2.isValid() ? color2 : Qt::white)
 	, _dualMode(dualMode)
 	, _editingSecondary(dualMode && editSecondary)
-	, _withAlpha(dualMode || withAlpha) {
-		setWindowTitle(title.isEmpty() ? QStringLiteral("Палитра Xenongram") : title);
-		setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
-		setModal(true);
+	, _withAlpha(dualMode || withAlpha)
+	, _title(title.isEmpty() ? QStringLiteral("Палитра Xenongram") : title)
+	, _onAccepted(std::move(onAccepted)) {
+	}
+
+protected:
+	void prepare() override {
+		setStyle(_styles.box);
+		setNoContentMargin(true);
+		setTitle(rpl::single(_title));
+
+		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
+		closeBtn->setClickedCallback([=] {
+			closeBox();
+		});
+		addTopButton(std::move(closeBtn));
 
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QString accHex = pal.primary.name(QColor::HexRgb);
 		const QString hovHex = pal.hover.name(QColor::HexRgb);
 		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
 
-		setStyleSheet(QStringLiteral(
-			"QDialog { background-color: #09090D; color: #F4F4F8; }"
-			"QFrame#XgPickerCard { background-color: #11121A; border: 1px solid rgba(255,255,255,0.12); border-radius: 14px; }"
-			"QLabel { color: #D4D6E4; font-size: 12px; }"
+		auto *content = new QWidget(this);
+		content->setObjectName(QStringLiteral("XenonStudioRoot"));
+		ApplyObsidianDarkPalette(content);
+		content->setStyleSheet(StudioModalStyleSheet() + QStringLiteral(
+			"QFrame#XgPickerCard { background-color: #121217; border: 1px solid #262630; border-radius: 10px; }"
+			"QLabel { color: #D4D6E4; font-size: 12px; background: transparent; }"
 			"QRadioButton { color: #E8EAF4; font-size: 12px; spacing: 6px; }"
 			"QRadioButton::indicator { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid #52566A; background: #0C0D12; }"
 			"QRadioButton::indicator:checked { border-color: %1; background: %1; }"
-			"QLineEdit, QSpinBox { background-color: #0A0B10; color: #F5F6FA; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; padding: 4px 7px; font-size: 12px; }"
-			"QLineEdit:focus, QSpinBox:focus { border-color: %1; }"
-			"QSlider::groove:horizontal { height: 5px; background: #232635; border-radius: 2px; }"
-			"QSlider::sub-page:horizontal { background: %1; border-radius: 2px; }"
-			"QSlider::handle:horizontal { background: #F5F6FA; border: 2px solid %1; width: 13px; height: 13px; margin: -4px 0; border-radius: 7px; }"
-			"QPushButton { background-color: #1A1C26; color: #EBEBF4; border: 1px solid rgba(255,255,255,0.12); border-radius: 8px; padding: 6px 14px; font-size: 12px; font-weight: 600; }"
-			"QPushButton:hover { background-color: #242736; border-color: rgba(255,255,255,0.22); }"
-			"QPushButton#XgPickerApply { background-color: %1; color: %3; border-color: %2; }"
-			"QPushButton#XgPickerApply:hover { background-color: %2; }"
-		).arg(accHex, hovHex, fgHex));
+		).arg(accHex));
 
-		auto *outer = new QVBoxLayout(this);
-		outer->setContentsMargins(12, 12, 12, 12);
+		auto *outer = new QVBoxLayout(content);
+		outer->setContentsMargins(12, 4, 12, 8);
 
-		auto *card = new QFrame(this);
+		auto *card = new QFrame(content);
 		card->setObjectName(QStringLiteral("XgPickerCard"));
 		auto *root = new QVBoxLayout(card);
-		root->setContentsMargins(14, 14, 14, 14);
+		root->setContentsMargins(14, 12, 14, 12);
 		root->setSpacing(10);
 
 		if (_dualMode) {
@@ -378,7 +387,8 @@ public:
 		hexCol->setSpacing(4);
 		auto *hexLbl = new QLabel(QStringLiteral("HEX"), card);
 		_hexEdit = new QLineEdit(card);
-		_hexEdit->setFixedWidth(104);
+		_hexEdit->setObjectName(QStringLiteral("XenonInput"));
+		_hexEdit->setFixedWidth(108);
 		_hexEdit->setMaxLength(9);
 		_hexEdit->setValidator(new QRegularExpressionValidator(
 			QRegularExpression(QStringLiteral("^#?[0-9A-Fa-f]{0,8}$")),
@@ -395,9 +405,10 @@ public:
 
 		const auto makeSpin = [&](int minV, int maxV) {
 			auto *s = new QSpinBox(card);
+			s->setObjectName(QStringLiteral("XenonSpin"));
 			s->setRange(minV, maxV);
 			s->setButtonSymbols(QAbstractSpinBox::NoButtons);
-			s->setFixedWidth(54);
+			s->setFixedWidth(56);
 			return s;
 		};
 		_spinR = makeSpin(0, 255);
@@ -426,6 +437,7 @@ public:
 			alphaRow->setSpacing(6);
 			alphaRow->addWidget(new QLabel(QStringLiteral("A"), card));
 			_alphaSlider = new QSlider(Qt::Horizontal, card);
+			_alphaSlider->setObjectName(QStringLiteral("XenonSlider"));
 			_alphaSlider->setRange(0, 255);
 			_spinA = makeSpin(0, 255);
 			alphaRow->addWidget(_alphaSlider, 1);
@@ -451,7 +463,7 @@ public:
 			qb->setFixedSize(20, 20);
 			qb->setCursor(Qt::PointingHandCursor);
 			qb->setStyleSheet(QStringLiteral(
-				"QPushButton { background: %1; border-radius: 5px; padding: 0; border: 1px solid rgba(255,255,255,0.22); }"
+				"QPushButton { background: %1; border-radius: 5px; padding: 0; border: 1px solid rgba(255,255,255,0.24); }"
 				"QPushButton:hover { border-color: #FFFFFF; }")
 				.arg(qc.name(QColor::HexRgb)));
 			QObject::connect(qb, &QPushButton::clicked, this, [this, qc] {
@@ -468,18 +480,11 @@ public:
 		mainRow->addLayout(sideCol);
 		root->addLayout(mainRow);
 
-		auto *btnRow = new QHBoxLayout();
-		btnRow->setSpacing(8);
-		btnRow->addStretch();
-		auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), card);
-		auto *okBtn = new QPushButton(QStringLiteral("Применить"), card);
-		okBtn->setObjectName(QStringLiteral("XgPickerApply"));
-		okBtn->setDefault(true);
-		btnRow->addWidget(cancelBtn);
-		btnRow->addWidget(okBtn);
-		root->addLayout(btnRow);
-
 		outer->addWidget(card);
+
+		auto *wrap = new QVBoxLayout(this);
+		wrap->setContentsMargins(0, 0, 0, 0);
+		wrap->addWidget(content);
 
 		// Wiring
 		_svPlane->setChangedCallback([this](int s, int v) {
@@ -565,22 +570,30 @@ public:
 				syncWidgetsFromState(true);
 			}
 		});
-		QObject::connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
-		QObject::connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
+
+		addButton(
+			rpl::single(QStringLiteral("Отмена")),
+			[=] { closeBox(); },
+			_styles.cancelButton);
+		addButton(
+			rpl::single(QStringLiteral("Применить")),
+			[=] {
+				auto cb = std::move(_onAccepted);
+				const DualColorPickResult res{
+					.color1 = _c1,
+					.color2 = _c2,
+					.editedSecondary = _editingSecondary,
+				};
+				closeBox();
+				if (cb) {
+					cb(res);
+				}
+			},
+			_styles.primaryButton);
 
 		loadActiveSlot();
-		adjustSize();
-		setFixedSize(sizeHint());
-	}
-
-	[[nodiscard]] QColor color1() const {
-		return _c1;
-	}
-	[[nodiscard]] QColor color2() const {
-		return _c2;
-	}
-	[[nodiscard]] bool editedSecondary() const {
-		return _editingSecondary;
+		const int h = 256 + (_withAlpha ? 28 : 0) + (_dualMode ? 32 : 0);
+		setDimensions(492, h, true);
 	}
 
 private:
@@ -646,6 +659,9 @@ private:
 	bool _dualMode = false;
 	bool _editingSecondary = false;
 	bool _withAlpha = false;
+	QString _title;
+	std::function<void(DualColorPickResult)> _onAccepted;
+	XenonModalStyles _styles;
 	int _hue = 0;
 	int _sat = 255;
 	int _val = 255;
@@ -670,47 +686,43 @@ private:
 
 } // namespace
 
-QColor PickObsidianColor(
+void PickObsidianColorAsync(
 		const QColor &initial,
-		QWidget *parent,
 		const QString &title,
-		bool withAlpha) {
-	ObsidianColorDialog dlg(
-		initial,
-		initial,
-		false,
-		false,
-		withAlpha,
-		title,
-		parent);
-	if (dlg.exec() == QDialog::Accepted) {
-		return dlg.color1();
-	}
-	return {};
+		bool withAlpha,
+		std::function<void(QColor)> done) {
+	Ui::show(
+		Box<ObsidianColorBox>(
+			initial,
+			initial,
+			false,
+			false,
+			withAlpha,
+			title,
+			[done = std::move(done)](DualColorPickResult res) {
+				if (done && res.color1.isValid()) {
+					done(res.color1);
+				}
+			}),
+		Ui::LayerOption::KeepOther);
 }
 
-std::optional<DualColorPickResult> PickObsidianDualColors(
+void PickObsidianDualColorsAsync(
 		const QColor &color1,
 		const QColor &color2,
 		bool editSecondaryInitially,
-		QWidget *parent,
-		const QString &title) {
-	ObsidianColorDialog dlg(
-		color1,
-		color2,
-		true,
-		editSecondaryInitially,
-		true,
-		title,
-		parent);
-	if (dlg.exec() == QDialog::Accepted) {
-		return DualColorPickResult{
-			.color1 = dlg.color1(),
-			.color2 = dlg.color2(),
-			.editedSecondary = dlg.editedSecondary(),
-		};
-	}
-	return std::nullopt;
+		const QString &title,
+		std::function<void(DualColorPickResult)> done) {
+	Ui::show(
+		Box<ObsidianColorBox>(
+			color1,
+			color2,
+			true,
+			editSecondaryInitially,
+			true,
+			title,
+			std::move(done)),
+		Ui::LayerOption::KeepOther);
 }
 
 } // namespace Xenongram

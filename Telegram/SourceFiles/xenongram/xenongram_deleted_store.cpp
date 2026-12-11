@@ -664,27 +664,27 @@ void PaintDeletedTrashIcon(
 	const qreal oy = rect.y() + (rect.height() - side) * 0.5;
 	const qreal u = side / 12.0;
 
-	QPen pen(col, std::max(1.0, 1.1 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+	QPen pen(col, std::max(1.25, 1.32 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
 	p.setPen(pen);
 	p.setBrush(Qt::NoBrush);
 
-	// Top handle + lid bar
-	p.drawLine(QPointF(ox + 4.3 * u, oy + 2.0 * u), QPointF(ox + 7.7 * u, oy + 2.0 * u));
-	p.drawLine(QPointF(ox + 2.2 * u, oy + 3.4 * u), QPointF(ox + 9.8 * u, oy + 3.4 * u));
+	// Top handle + lid bar (expanded silhouette for high legibility)
+	p.drawLine(QPointF(ox + 4.1 * u, oy + 1.5 * u), QPointF(ox + 7.9 * u, oy + 1.5 * u));
+	p.drawLine(QPointF(ox + 1.8 * u, oy + 3.0 * u), QPointF(ox + 10.2 * u, oy + 3.0 * u));
 
 	// Tapered bin body
 	QPainterPath bin;
-	bin.moveTo(ox + 3.1 * u, oy + 3.6 * u);
-	bin.lineTo(ox + 3.7 * u, oy + 9.8 * u);
-	bin.quadTo(ox + 3.8 * u, oy + 10.6 * u, ox + 4.6 * u, oy + 10.6 * u);
-	bin.lineTo(ox + 7.4 * u, oy + 10.6 * u);
-	bin.quadTo(ox + 8.2 * u, oy + 10.6 * u, ox + 8.3 * u, oy + 9.8 * u);
-	bin.lineTo(ox + 8.9 * u, oy + 3.6 * u);
+	bin.moveTo(ox + 2.7 * u, oy + 3.2 * u);
+	bin.lineTo(ox + 3.4 * u, oy + 10.1 * u);
+	bin.quadTo(ox + 3.5 * u, oy + 11.0 * u, ox + 4.5 * u, oy + 11.0 * u);
+	bin.lineTo(ox + 7.5 * u, oy + 11.0 * u);
+	bin.quadTo(ox + 8.5 * u, oy + 11.0 * u, ox + 8.6 * u, oy + 10.1 * u);
+	bin.lineTo(ox + 9.3 * u, oy + 3.2 * u);
 	p.drawPath(bin);
 
 	// Vertical inner ribs
-	p.drawLine(QPointF(ox + 5.1 * u, oy + 5.4 * u), QPointF(ox + 5.3 * u, oy + 8.9 * u));
-	p.drawLine(QPointF(ox + 6.9 * u, oy + 5.4 * u), QPointF(ox + 6.7 * u, oy + 8.9 * u));
+	p.drawLine(QPointF(ox + 4.9 * u, oy + 5.0 * u), QPointF(ox + 5.1 * u, oy + 9.2 * u));
+	p.drawLine(QPointF(ox + 7.1 * u, oy + 5.0 * u), QPointF(ox + 6.9 * u, oy + 9.2 * u));
 
 	p.restore();
 }
@@ -875,10 +875,10 @@ protected:
 				QStringLiteral("Видимо с прозрачностью %1%").arg(_transparencyPct));
 
 			const QRectF trashRect(
-				localBubble.right() - 56.0,
-				localBubble.bottom() - 20.0,
-				11.0,
-				11.0);
+				localBubble.right() - 62.0,
+				localBubble.bottom() - 22.0,
+				15.0,
+				15.0);
 			PaintDeletedTrashIcon(gp, trashRect, QColor(242, 108, 126));
 
 			gp.setFont(timeFont);

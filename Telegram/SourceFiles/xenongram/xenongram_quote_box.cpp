@@ -9,6 +9,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "base/flat_set.h"
 #include "base/random.h"
 #include "base/unixtime.h"
+#include "core/file_utilities.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -66,7 +67,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
-#include <QtWidgets/QFileDialog>
 #include "xenongram/xenongram_color_picker.h"
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QGridLayout>
@@ -492,7 +492,8 @@ protected:
 				if (_deletedPreview) {
 					// Draw bottom-right trash icon + clock badge inside the faded bubble preview.
 					const int pillW = 68;
-					const int pillH = 18;
+					const int pillW = std::max(54, timeW + 30);
+					const int pillH = 22;
 					const QRect pillRect(
 						drawRect.right() - pillW - 8,
 						drawRect.bottom() - pillH - 6,
@@ -503,14 +504,14 @@ protected:
 					p.drawRoundedRect(pillRect, 7.0, 7.0);
 					Xenongram::PaintDeletedTrashIcon(
 						p,
-						QRectF(pillRect.left() + 5, pillRect.top() + 3.5, 11.0, 11.0),
+						QRectF(pillRect.left() + 5, pillRect.top() + 3.5, 14.5, 14.5),
 						QColor(242, 108, 124));
 					QFont tf = font();
 					tf.setPixelSize(11);
 					p.setFont(tf);
 					p.setPen(QColor(232, 234, 242));
 					p.drawText(
-						pillRect.adjusted(18, 0, -5, 0),
+						pillRect.adjusted(22, 0, -5, 0),
 						Qt::AlignRight | Qt::AlignVCenter,
 						_previewTimeText);
 				}
@@ -2144,17 +2145,22 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		_solidHexEdit));
 
 	QObject::connect(_solidSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
-		const QColor picked = Xenongram::PickObsidianColor(
-			_nameEffect.solidColor,
-			window(),
-			QStringLiteral("Цвет ника"));
-		if (weak && picked.isValid()) {
-			weak->_nameEffect.solidColor = picked;
-			UpdateColorButtonSwatch(weak->_solidSwatchBtn, picked, true);
-			QSignalBlocker blocker(weak->_solidHexEdit);
-			weak->_solidHexEdit->setText(HexString(picked));
-			weak->schedulePreviewRebuild();
+		if (!weak) {
+			return;
 		}
+		Xenongram::PickObsidianColorAsync(
+			weak->_nameEffect.solidColor,
+			QStringLiteral("Цвет ника"),
+			false,
+			[weak](QColor picked) {
+				if (weak && picked.isValid()) {
+					weak->_nameEffect.solidColor = picked;
+					UpdateColorButtonSwatch(weak->_solidSwatchBtn, picked, true);
+					QSignalBlocker blocker(weak->_solidHexEdit);
+					weak->_solidHexEdit->setText(HexString(picked));
+					weak->schedulePreviewRebuild();
+				}
+			});
 	});
 	QObject::connect(_solidHexEdit, &QLineEdit::textEdited, this, [=](const QString &text) {
 		if (const auto parsed = ParseHexColor(text)) {
@@ -2197,15 +2203,20 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		schedulePreviewRebuild();
 	});
 	QObject::connect(_glowSwatchBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
-		const QColor picked = Xenongram::PickObsidianColor(
-			_nameEffect.glowColor,
-			window(),
-			QStringLiteral("Цвет свечения"));
-		if (weak && picked.isValid()) {
-			weak->_nameEffect.glowColor = picked;
-			UpdateColorButtonSwatch(weak->_glowSwatchBtn, picked, true);
-			weak->schedulePreviewRebuild();
+		if (!weak) {
+			return;
 		}
+		Xenongram::PickObsidianColorAsync(
+			weak->_nameEffect.glowColor,
+			QStringLiteral("Цвет свечения"),
+			false,
+			[weak](QColor picked) {
+				if (weak && picked.isValid()) {
+					weak->_nameEffect.glowColor = picked;
+					UpdateColorButtonSwatch(weak->_glowSwatchBtn, picked, true);
+					weak->schedulePreviewRebuild();
+				}
+			});
 	});
 
 	rgbModeRow->addWidget(_rgbCycleRadio);
@@ -2269,19 +2280,21 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 	_addMultiColorBtn->setObjectName(QStringLiteral("XenonBtn"));
 	_addMultiColorBtn->setCursor(Qt::PointingHandCursor);
 	QObject::connect(_addMultiColorBtn, &QPushButton::clicked, this, [=, weak = QPointer<QuoteBox>(this)] {
-		if (int(_nameEffect.multiColors.size()) >= kMaxMultiColors) {
+		if (!weak || int(weak->_nameEffect.multiColors.size()) >= kMaxMultiColors) {
 			return;
 		}
-		const QColor picked = Xenongram::PickObsidianColor(
+		Xenongram::PickObsidianColorAsync(
 			kXenonCrimsonHover,
-			window(),
-			QStringLiteral("Добавить цвет"));
-		if (weak && picked.isValid()
-				&& int(weak->_nameEffect.multiColors.size()) < kMaxMultiColors) {
-			weak->_nameEffect.multiColors.push_back(picked);
-			weak->rebuildMultiColorChips();
-			weak->schedulePreviewRebuild();
-		}
+			QStringLiteral("Добавить цвет"),
+			false,
+			[weak](QColor picked) {
+				if (weak && picked.isValid()
+						&& int(weak->_nameEffect.multiColors.size()) < kMaxMultiColors) {
+					weak->_nameEffect.multiColors.push_back(picked);
+					weak->rebuildMultiColorChips();
+					weak->schedulePreviewRebuild();
+				}
+			});
 	});
 	multiBottomRow->addWidget(_addMultiColorBtn);
 	multiBottomRow->addStretch(1);
@@ -2775,20 +2788,22 @@ void QuoteBox::rebuildMultiColorChips() {
 				=,
 				weak = QPointer<QuoteBox>(this),
 				weakBtn = QPointer<QPushButton>(swatchBtn)] {
-			if (i >= int(_nameEffect.multiColors.size())) {
+			if (!weak || i >= int(weak->_nameEffect.multiColors.size())) {
 				return;
 			}
-			const QColor picked = Xenongram::PickObsidianColor(
-				_nameEffect.multiColors[i],
-				window(),
-				QStringLiteral("Цвет текста"));
-			if (weak && picked.isValid() && i < int(weak->_nameEffect.multiColors.size())) {
-				weak->_nameEffect.multiColors[i] = picked;
-				if (weakBtn) {
-					UpdateColorButtonSwatch(weakBtn, picked, true);
-				}
-				weak->schedulePreviewRebuild();
-			}
+			Xenongram::PickObsidianColorAsync(
+				weak->_nameEffect.multiColors[i],
+				QStringLiteral("Цвет текста"),
+				false,
+				[weak, weakBtn, i](QColor picked) {
+					if (weak && picked.isValid() && i < int(weak->_nameEffect.multiColors.size())) {
+						weak->_nameEffect.multiColors[i] = picked;
+						if (weakBtn) {
+							UpdateColorButtonSwatch(weakBtn, picked, true);
+						}
+						weak->schedulePreviewRebuild();
+					}
+				});
 		});
 		chipLayout->addWidget(swatchBtn, 1);
 
@@ -3507,23 +3522,26 @@ void QuoteBox::openAvatarPaint() {
 
 void QuoteBox::chooseAvatarFile() {
 	QPointer<QuoteBox> weak(this);
-	const QString path = QFileDialog::getOpenFileName(
+	FileDialog::GetOpenPath(
 		window(),
 		QStringLiteral("Выбрать аватарку"),
-		QString(),
-		QStringLiteral("Изображения (*.png *.jpg *.jpeg *.webp *.bmp)"));
-	if (!weak || path.isEmpty()) {
-		return;
-	}
-	QImage loaded(path);
-	if (loaded.isNull()) {
-		weak->showToast(QStringLiteral("Не удалось открыть изображение"));
-		return;
-	}
-	weak->_customAvatar = MakeCircularAvatar(loaded, kAvatarRenderSize);
-	weak->_avatarMode = AvatarMode::Custom;
-	weak->updateAvatarPreview();
-	weak->schedulePreviewRebuild();
+		FileDialog::ImagesFilter(),
+		[weak](FileDialog::OpenResult &&res) {
+			if (!weak || (res.paths.isEmpty() && res.remoteContent.isEmpty())) {
+				return;
+			}
+			const QImage loaded = !res.paths.isEmpty()
+				? QImage(res.paths.front())
+				: QImage::fromData(res.remoteContent);
+			if (loaded.isNull()) {
+				weak->showToast(QStringLiteral("Не удалось открыть изображение"));
+				return;
+			}
+			weak->_customAvatar = MakeCircularAvatar(loaded, kAvatarRenderSize);
+			weak->_avatarMode = AvatarMode::Custom;
+			weak->updateAvatarPreview();
+			weak->schedulePreviewRebuild();
+		});
 }
 
 void QuoteBox::addNextMessage() {
