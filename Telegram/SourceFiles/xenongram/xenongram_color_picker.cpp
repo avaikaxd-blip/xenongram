@@ -472,7 +472,6 @@ protected:
 			});
 			quickRow->addWidget(qb);
 		}
-		quickRow->addStretch();
 		sideCol->addLayout(quickRow);
 		sideCol->addStretch();
 
