@@ -900,6 +900,12 @@ LottieMeta InspectDocument(const QJsonObject &root) {
 	return meta;
 }
 
+void VisitTargetColorsRecursive(
+	QJsonObject &root,
+	int scopeIdx,
+	int layerArrayIdx,
+	ColorVisitContext &ctx);
+
 std::vector<ColorSwatch> ExtractPalette(
 		const QJsonObject &root,
 		int scopeIdx,

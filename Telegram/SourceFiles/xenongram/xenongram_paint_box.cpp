@@ -1743,7 +1743,7 @@ protected:
 				.arg(safeSize.width())
 				.arg(safeSize.height())));
 
-		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
+		auto closeBtn = object_ptr<Xenongram::XenonModalCloseButton>(this);
 		closeBtn->setClickedCallback([=] {
 			closeBox();
 		});
