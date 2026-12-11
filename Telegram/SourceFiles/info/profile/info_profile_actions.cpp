@@ -1820,9 +1820,7 @@ BlockPart DetailsFiller::makeInfo() {
 				if (button == Qt::LeftButton || button == Qt::MiddleButton) {
 					TextUtilities::SetClipboardText({ idText });
 					if (const auto strong = weak.get()) {
-						strong->showToast({
-							.text = { u"ID скопирован: "_q + idText },
-						});
+						strong->showToast(u"ID скопирован: "_q + idText);
 					}
 				}
 				return false;
@@ -1968,9 +1966,7 @@ BlockPart DetailsFiller::makeInfo() {
 				if (button == Qt::LeftButton || button == Qt::MiddleButton) {
 					TextUtilities::SetClipboardText({ idText });
 					if (const auto strong = weak.get()) {
-						strong->showToast({
-							.text = { u"ID скопирован: "_q + idText },
-						});
+						strong->showToast(u"ID скопирован: "_q + idText);
 					}
 				}
 				return false;
