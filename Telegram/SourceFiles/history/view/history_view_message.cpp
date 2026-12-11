@@ -4175,7 +4175,10 @@ bool Message::hasFromPhoto() const {
 			if (xenFake->meta.hideAvatar) {
 				return false;
 			}
-			if (xenFake->meta.hasCustomAvatar && !hasOutLayout()) {
+			if (!hasOutLayout()
+				&& (xenFake->meta.hasCustomAvatar
+					|| (xenFake->meta.authorPeerId != 0
+						&& xenFake->meta.authorPeerId != item->history()->peer->id.value))) {
 				return true;
 			}
 		}
@@ -6045,7 +6048,10 @@ bool Message::hasFromName() const {
 		const auto item = data();
 		const auto peer = item->history()->peer;
 		if (const auto xenFake = Xenongram::FindFakeEntry(item)) {
-			if (xenFake->meta.showSenderNameInPm && !hasOutLayout()) {
+			if (!hasOutLayout()
+				&& (xenFake->meta.showSenderNameInPm
+					|| (xenFake->meta.authorPeerId != 0
+						&& xenFake->meta.authorPeerId != peer->id.value))) {
 				return true;
 			}
 		}
@@ -6096,6 +6102,11 @@ bool Message::hasOutLayout() const {
 		return false;
 	}
 	const auto item = data();
+	if (const auto xenFake = Xenongram::FindFakeEntry(item)) {
+		if (!xenFake->meta.outgoing && !item->isPost()) {
+			return false;
+		}
+	}
 	if (item->history()->peer->isSelf()) {
 		if (const auto forwarded = item->Get<HistoryMessageForwarded>()) {
 			if (context() == Context::ShortcutMessages) {

@@ -3,6 +3,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_fake_store.h"
 
+#include "apiwrap.h"
 #include "base/flat_map.h"
 #include "base/flat_set.h"
 #include "base/unixtime.h"
@@ -154,6 +155,15 @@ void PrepareEntryCache(FakeEntry &entry) {
 		}
 	}
 	const auto cleanAuthor = meta.authorName.trimmed();
+	if (!cleanAuthor.isEmpty() && LooksLikeExplicitUsername(cleanAuthor)) {
+		const auto uname = ExtractLookupUsername(cleanAuthor);
+		if (!uname.isEmpty()) {
+			if (const auto resolved = session.data().peerByUsername(uname)) {
+				resolved->loadUserpic();
+				return resolved->id;
+			}
+		}
+	}
 	if (!cleanAuthor.isEmpty()
 		&& (!history->peer->isUser() || cleanAuthor != history->peer->name())) {
 		const auto fakeId = Data::FakePeerIdForJustName(cleanAuthor);
@@ -206,6 +216,17 @@ HistoryItem *InstantiateLocalItem(
 	PrepareEntryCache(entry);
 
 	const auto fromId = ResolveSenderPeerId(history, meta);
+	if (!meta.outgoing && fromId) {
+		meta.authorPeerId = fromId.value;
+		if (LooksLikeExplicitUsername(meta.authorName)) {
+			if (const auto resolved = session.data().peerLoaded(fromId)) {
+				const auto realName = resolved->name().trimmed();
+				if (!realName.isEmpty()) {
+					meta.authorName = realName;
+				}
+			}
+		}
+	}
 	const auto msgId = overrideMsgId ? overrideMsgId : session.data().nextLocalMessageId();
 	HistoryItemCommonFields fields;
 	fields.id = msgId;
@@ -469,6 +490,189 @@ void CreateLocalFakeBatch(
 
 		const auto created = CreateLocalFakeMessage(history, std::move(meta));
 		createdIds.push_back(created ? created->id : MsgId(0));
+	}
+}
+
+bool LooksLikeExplicitUsername(const QString &input) {
+	const QString t = input.trimmed();
+	if (t.startsWith(QLatin1Char('@'))) {
+		return !ExtractLookupUsername(t).isEmpty();
+	}
+	return (t.contains(QStringLiteral("t.me/"), Qt::CaseInsensitive)
+		|| t.contains(QStringLiteral("telegram.me/"), Qt::CaseInsensitive))
+		&& !ExtractLookupUsername(t).isEmpty();
+}
+
+QString ExtractLookupUsername(const QString &input) {
+	QString s = input.trimmed();
+	if (s.isEmpty()) {
+		return {};
+	}
+	const auto tmeIdx = s.indexOf(QStringLiteral("t.me/"), 0, Qt::CaseInsensitive);
+	const auto tgmeIdx = s.indexOf(QStringLiteral("telegram.me/"), 0, Qt::CaseInsensitive);
+	if (tmeIdx >= 0) {
+		s = s.mid(tmeIdx + 5);
+	} else if (tgmeIdx >= 0) {
+		s = s.mid(tgmeIdx + 12);
+	}
+	while (s.startsWith(QLatin1Char('@')) || s.startsWith(QLatin1Char('/'))) {
+		s.remove(0, 1);
+	}
+	const int qIdx = s.indexOf(QLatin1Char('?'));
+	if (qIdx >= 0) {
+		s = s.left(qIdx);
+	}
+	const int slashIdx = s.indexOf(QLatin1Char('/'));
+	if (slashIdx >= 0) {
+		s = s.left(slashIdx);
+	}
+	s = s.trimmed();
+	if (s.size() < 4 || s.size() > 32) {
+		return {};
+	}
+	for (const QChar ch : s) {
+		if (!(ch.isLetterOrNumber() || ch == QLatin1Char('_'))) {
+			return {};
+		}
+	}
+	return s;
+}
+
+void ResolvePeerByUsername(
+		not_null<Main::Session*> session,
+		const QString &rawUsername,
+		Fn<void(PeerData*, QString)> done) {
+	const QString clean = ExtractLookupUsername(rawUsername);
+	if (clean.isEmpty()) {
+		if (done) {
+			done(nullptr, QStringLiteral("Укажите корректный @username (минимум 4 символа латиницы/цифр)."));
+		}
+		return;
+	}
+	if (const auto cached = session->data().peerByUsername(clean)) {
+		cached->loadUserpic();
+		if (done) {
+			done(cached, QString());
+		}
+		return;
+	}
+	const auto weak = base::make_weak(session.get());
+	session->api().request(MTPcontacts_ResolveUsername(
+		MTP_flags(0),
+		MTP_string(clean),
+		MTP_string(QString())
+	)).done([weak, clean, done](const MTPcontacts_ResolvedPeer &result) {
+		const auto strong = weak.get();
+		if (!strong) {
+			return;
+		}
+		const auto &data = result.data();
+		strong->data().processUsers(data.vusers());
+		strong->data().processChats(data.vchats());
+		const auto peer = strong->data().peerLoaded(peerFromMTP(data.vpeer()));
+		if (!peer) {
+			if (done) {
+				done(nullptr, QStringLiteral("Пользователь @%1 не найден.").arg(clean));
+			}
+			return;
+		}
+		peer->loadUserpic();
+		if (done) {
+			done(peer, QString());
+		}
+	}).fail([clean, done](const MTP::Error &err) {
+		if (done) {
+			done(nullptr, QStringLiteral("Не удалось найти @%1: %2").arg(clean, err.type()));
+		}
+	}).send();
+}
+
+void CreateLocalFakeBatchAsync(
+		not_null<History*> history,
+		std::vector<FakeTemplateMessage> messages,
+		FullMsgId chatReplyTarget,
+		Fn<void(int createdCount)> done) {
+	auto &session = history->session();
+	std::vector<QString> toResolve;
+	for (auto &msg : messages) {
+		if (msg.senderKind == FakeSenderKind::CustomName
+			&& LooksLikeExplicitUsername(msg.customAuthorName)) {
+			const QString uname = ExtractLookupUsername(msg.customAuthorName);
+			if (!uname.isEmpty()) {
+				if (const auto cached = session.data().peerByUsername(uname)) {
+					cached->loadUserpic();
+					msg.senderKind = FakeSenderKind::ChatPeer;
+					msg.senderPeerId = cached->id.value;
+					msg.customAuthorName = cached->name();
+					if (history->peer->isUser() && cached->id != history->peer->id) {
+						msg.showSenderNameInPm = true;
+					}
+				} else if (std::find_if(
+						toResolve.begin(),
+						toResolve.end(),
+						[&](const QString &u) { return u.compare(uname, Qt::CaseInsensitive) == 0; })
+						== toResolve.end()) {
+					toResolve.push_back(uname);
+				}
+			}
+		}
+	}
+
+	if (toResolve.empty()) {
+		CreateLocalFakeBatch(history, messages, chatReplyTarget);
+		if (done) {
+			done(int(messages.size()));
+		}
+		return;
+	}
+
+	struct BatchResolveState {
+		std::vector<FakeTemplateMessage> messages;
+		FullMsgId replyTarget;
+		base::weak_ptr<Main::Session> sessionWeak;
+		PeerId historyPeerId;
+		Fn<void(int)> done;
+		int pending = 0;
+	};
+	auto state = std::make_shared<BatchResolveState>();
+	state->messages = std::move(messages);
+	state->replyTarget = chatReplyTarget;
+	state->sessionWeak = base::make_weak(&session);
+	state->historyPeerId = history->peer->id;
+	state->done = std::move(done);
+	state->pending = int(toResolve.size());
+
+	for (const auto &uname : toResolve) {
+		ResolvePeerByUsername(&session, uname, [state, uname](PeerData *peer, QString) {
+			const auto strong = state->sessionWeak.get();
+			if (strong && peer) {
+				for (auto &msg : state->messages) {
+					if (msg.senderKind == FakeSenderKind::CustomName
+						&& ExtractLookupUsername(msg.customAuthorName).compare(
+							uname,
+							Qt::CaseInsensitive) == 0) {
+						msg.senderKind = FakeSenderKind::ChatPeer;
+						msg.senderPeerId = peer->id.value;
+						msg.customAuthorName = peer->name();
+						if (const auto hp = strong->data().peerLoaded(state->historyPeerId)) {
+							if (hp->isUser() && peer->id != hp->id) {
+								msg.showSenderNameInPm = true;
+							}
+						}
+					}
+				}
+			}
+			if (--state->pending == 0) {
+				if (strong) {
+					if (const auto h = strong->data().historyLoaded(state->historyPeerId)) {
+						CreateLocalFakeBatch(h, state->messages, state->replyTarget);
+						if (state->done) {
+							state->done(int(state->messages.size()));
+						}
+					}
+				}
+			}
+		});
 	}
 }
 

@@ -150,6 +150,7 @@ void NotifySessionEmojiChanged(Main::Session *session, DocumentId documentId) {
 		session->data().requestDocumentViewRepaint(doc);
 	}
 	session->data().stickers().notifyUpdated(Data::StickersType::Emoji);
+	session->data().stickers().notifyUpdated(Data::StickersType::Stickers);
 }
 
 } // namespace

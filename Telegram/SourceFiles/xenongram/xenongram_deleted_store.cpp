@@ -18,11 +18,15 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "history/history_item_helpers.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
+#include "ui/layers/box_content.h"
 #include "ui/painter.h"
 #include "ui/style/style_core_scale.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/buttons.h"
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QDir>
@@ -40,11 +44,11 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QPainterPath>
 #include <QtGui/QPen>
 #include <QtWidgets/QCheckBox>
-#include <QtWidgets/QDialog>
 #include <QtWidgets/QFrame>
 #include <QtWidgets/QHBoxLayout>
 #include <QtWidgets/QLabel>
 #include <QtWidgets/QPushButton>
+#include <QtWidgets/QScrollArea>
 #include <QtWidgets/QSlider>
 #include <QtWidgets/QVBoxLayout>
 
@@ -769,7 +773,8 @@ public:
 	: QWidget(parent)
 	, _transparencyPct(DeletedTransparencyPercent()) {
 		setFixedHeight(148);
-		setMinimumWidth(420);
+		setMinimumWidth(280);
+		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
 	}
 
 	void setTransparencyPercent(int pct) {
@@ -789,7 +794,6 @@ protected:
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QRectF frameRect = rect().adjusted(1, 1, -1, -1);
 
-		// Obsidian backdrop matching chat area
 		QLinearGradient bg(frameRect.topLeft(), frameRect.bottomRight());
 		bg.setColorAt(0.0, QColor(9, 10, 16, 245));
 		bg.setColorAt(0.6, QColor(14, 15, 24, 245));
@@ -800,23 +804,23 @@ protected:
 			245));
 		p.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
 		p.setBrush(bg);
-		p.drawRoundedRect(frameRect, 14.0, 14.0);
+		p.drawRoundedRect(frameRect, 12.0, 12.0);
 
-		// Normal reference message bubble (100% opaque)
-		const QRectF refBubble(16.0, 14.0, 224.0, 42.0);
+		const qreal refW = std::clamp(frameRect.width() * 0.56, 190.0, 238.0);
+		const QRectF refBubble(16.0, 14.0, refW, 42.0);
 		p.setPen(QPen(QColor(255, 255, 255, 22), 1.0));
 		p.setBrush(QColor(26, 28, 39, 232));
 		p.drawRoundedRect(refBubble, 12.0, 12.0);
 		p.setPen(QColor(228, 232, 244, 235));
 		QFont refFont = font();
-		refFont.setPointSize(9);
+		refFont.setPixelSize(12);
 		p.setFont(refFont);
 		p.drawText(
-			refBubble.adjusted(12.0, 7.0, -56.0, -7.0),
+			refBubble.adjusted(12.0, 6.0, -54.0, -6.0),
 			Qt::AlignVCenter | Qt::AlignLeft,
 			QStringLiteral("Обычное сообщение"));
 		QFont timeFont = font();
-		timeFont.setPointSize(8);
+		timeFont.setPixelSize(10);
 		p.setFont(timeFont);
 		p.setPen(QColor(170, 178, 198, 200));
 		p.drawText(
@@ -824,12 +828,12 @@ protected:
 			Qt::AlignBottom | Qt::AlignRight,
 			QStringLiteral("19:41"));
 
-		// Single-pass ghost composite for deleted message preview
 		const qreal dpr = std::clamp(devicePixelRatioF(), 1.0, 3.0);
+		const qreal ghostW = std::clamp(frameRect.width() - 32.0, 240.0, 316.0);
 		const QRectF ghostRect(
-			std::max(16.0, width() - 322.0),
+			std::max(16.0, frameRect.right() - ghostW - 14.0),
 			68.0,
-			304.0,
+			ghostW,
 			64.0);
 		const int bufW = std::max(1, int(std::ceil(ghostRect.width() * dpr)));
 		const int bufH = std::max(1, int(std::ceil(ghostRect.height() * dpr)));
@@ -851,10 +855,10 @@ protected:
 			bGrad.setColorAt(1.0, QColor(24, 24, 38, 240));
 			gp.setPen(QPen(QColor(pal.bright.red(), pal.bright.green(), pal.bright.blue(), 110), 1.0));
 			gp.setBrush(bGrad);
-			gp.drawRoundedRect(localBubble, 13.0, 13.0);
+			gp.drawRoundedRect(localBubble, 12.0, 12.0);
 
 			QFont titleFont = font();
-			titleFont.setPointSize(9);
+			titleFont.setPixelSize(12);
 			titleFont.setWeight(QFont::DemiBold);
 			gp.setFont(titleFont);
 			gp.setPen(QColor(244, 246, 252));
@@ -880,7 +884,7 @@ protected:
 			gp.setFont(timeFont);
 			gp.setPen(QColor(210, 216, 232));
 			gp.drawText(
-				QRectF(localBubble.right() - 42.0, localBubble.bottom() - 21.0, 32.0, 13.0),
+				QRectF(localBubble.right() - 41.0, localBubble.bottom() - 21.0, 32.0, 13.0),
 				Qt::AlignVCenter | Qt::AlignLeft,
 				QStringLiteral("19:42"));
 		}
@@ -898,203 +902,212 @@ private:
 	int _transparencyPct = kDefaultDeletedTransparencyPct;
 };
 
+class AntiDeleteSettingsBox final : public Ui::BoxContent {
+public:
+	AntiDeleteSettingsBox(
+		QWidget *parent,
+		not_null<Window::SessionController*> controller)
+	: Ui::BoxContent()
+	, _controller(controller) {
+	}
+
+protected:
+	void prepare() override {
+		setStyle(_styles.box);
+		setNoContentMargin(true);
+		setTitle(rpl::single(QStringLiteral("Xenongram · Удалённые сообщения")));
+
+		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
+		closeBtn->setClickedCallback([=] {
+			closeBox();
+		});
+		addTopButton(std::move(closeBtn));
+
+		auto *content = new QWidget(this);
+		content->setObjectName(QStringLiteral("XenonStudioRoot"));
+		content->setStyleSheet(StudioModalStyleSheet());
+
+		auto *outerLayout = new QVBoxLayout(content);
+		outerLayout->setContentsMargins(14, 6, 14, 8);
+		outerLayout->setSpacing(0);
+
+		auto *scroll = new QScrollArea(content);
+		scroll->setObjectName(QStringLiteral("XenonScrollArea"));
+		scroll->setWidgetResizable(true);
+		scroll->setFrameShape(QFrame::NoFrame);
+		outerLayout->addWidget(scroll, 1);
+
+		auto *scrollInner = new QWidget(scroll);
+		scrollInner->setObjectName(QStringLiteral("XenonScrollContent"));
+		auto *body = new QVBoxLayout(scrollInner);
+		body->setContentsMargins(2, 2, 6, 4);
+		body->setSpacing(10);
+
+		auto *subtitle = new QLabel(
+			QStringLiteral("Перехваченные удаления остаются в чате с заданной прозрачностью и иконкой корзины рядом с временем."),
+			scrollInner);
+		subtitle->setObjectName(QStringLiteral("XenonMuted"));
+		subtitle->setWordWrap(true);
+		body->addWidget(subtitle);
+
+		auto *previewCard = new QFrame(scrollInner);
+		previewCard->setObjectName(QStringLiteral("XenonCard"));
+		auto *previewLayout = new QVBoxLayout(previewCard);
+		previewLayout->setContentsMargins(12, 10, 12, 12);
+		previewLayout->setSpacing(8);
+
+		auto *previewHdr = new QHBoxLayout();
+		auto *previewTitle = new QLabel(QStringLiteral("ПРЕВЬЮ В ЧАТЕ"), previewCard);
+		previewTitle->setObjectName(QStringLiteral("XenonSectionTitle"));
+		previewHdr->addWidget(previewTitle);
+		previewHdr->addStretch(1);
+
+		auto *pctBadge = new QLabel(previewCard);
+		pctBadge->setObjectName(QStringLiteral("XenonAccentBadge"));
+		previewHdr->addWidget(pctBadge);
+		previewLayout->addLayout(previewHdr);
+
+		auto *previewCanvas = new AntiDeletePreviewWidget(previewCard);
+		previewLayout->addWidget(previewCanvas);
+		body->addWidget(previewCard);
+
+		auto *controlsCard = new QFrame(scrollInner);
+		controlsCard->setObjectName(QStringLiteral("XenonCard"));
+		auto *controlsLayout = new QVBoxLayout(controlsCard);
+		controlsLayout->setContentsMargins(12, 10, 12, 12);
+		controlsLayout->setSpacing(9);
+
+		auto *controlsTitle = new QLabel(QStringLiteral("ПЕРЕХВАТ И ВИД"), controlsCard);
+		controlsTitle->setObjectName(QStringLiteral("XenonSectionTitle"));
+		controlsLayout->addWidget(controlsTitle);
+
+		auto *enableCheck = new QCheckBox(
+			QStringLiteral("Сохранять сообщения, удалённые собеседником или сервером"),
+			controlsCard);
+		enableCheck->setObjectName(QStringLiteral("XenonCheck"));
+		enableCheck->setChecked(AntiDeleteEnabled());
+		controlsLayout->addWidget(enableCheck);
+
+		auto *selfCheck = new QCheckBox(
+			QStringLiteral("Сохранять также мои собственные удаления («Удалить у всех»)"),
+			controlsCard);
+		selfCheck->setObjectName(QStringLiteral("XenonCheck"));
+		selfCheck->setChecked(AntiDeleteSelfEnabled());
+		selfCheck->setEnabled(AntiDeleteEnabled());
+		controlsLayout->addWidget(selfCheck);
+
+		auto *sliderTitle = new QLabel(QStringLiteral("ПРОЗРАЧНОСТЬ УДАЛЁННЫХ"), controlsCard);
+		sliderTitle->setObjectName(QStringLiteral("XenonMuted"));
+		controlsLayout->addWidget(sliderTitle);
+
+		auto *slider = new QSlider(Qt::Horizontal, controlsCard);
+		slider->setObjectName(QStringLiteral("XenonSlider"));
+		slider->setRange(15, 90);
+		slider->setValue(DeletedTransparencyPercent());
+		controlsLayout->addWidget(slider);
+
+		const auto weakCtrl = base::make_weak(_controller);
+		auto updatePctBadge = [pctBadge, previewCanvas](int pct) {
+			const int alphaPct = std::clamp(100 - pct, 10, 85);
+			pctBadge->setText(
+				QStringLiteral("Прозрачность %1% · видимость %2%").arg(pct).arg(alphaPct));
+			previewCanvas->setTransparencyPercent(pct);
+		};
+		updatePctBadge(DeletedTransparencyPercent());
+
+		QObject::connect(enableCheck, &QCheckBox::toggled, this, [selfCheck](bool checked) {
+			SetAntiDeleteEnabled(checked);
+			selfCheck->setEnabled(checked);
+		});
+		QObject::connect(selfCheck, &QCheckBox::toggled, this, [](bool checked) {
+			SetAntiDeleteSelfEnabled(checked);
+		});
+		QObject::connect(slider, &QSlider::valueChanged, this, [updatePctBadge, weakCtrl](int val) {
+			SetDeletedTransparencyPercent(val);
+			updatePctBadge(val);
+			if (const auto ctrl = weakCtrl.get()) {
+				if (const auto w = ctrl->widget().get()) {
+					w->update();
+				}
+			}
+		});
+		body->addWidget(controlsCard);
+
+		auto *archiveCard = new QFrame(scrollInner);
+		archiveCard->setObjectName(QStringLiteral("XenonCard"));
+		auto *archiveRow = new QHBoxLayout(archiveCard);
+		archiveRow->setContentsMargins(12, 10, 12, 10);
+		archiveRow->setSpacing(10);
+
+		auto *countLabel = new QLabel(archiveCard);
+		countLabel->setObjectName(QStringLiteral("XenonMuted"));
+		auto *clearBtn = new QPushButton(QStringLiteral("Очистить архив"), archiveCard);
+		clearBtn->setObjectName(QStringLiteral("XenonDangerBtn"));
+		clearBtn->setCursor(Qt::PointingHandCursor);
+
+		auto refreshArchiveUi = [countLabel, clearBtn] {
+			const int cnt = PreservedDeletedCount();
+			countLabel->setText(QStringLiteral("Сохранённых снимков на диске: %1").arg(cnt));
+			clearBtn->setEnabled(cnt > 0);
+		};
+		refreshArchiveUi();
+
+		QObject::connect(clearBtn, &QPushButton::clicked, this, [refreshArchiveUi, weakCtrl] {
+			ClearAllPreservedDeleted();
+			refreshArchiveUi();
+			if (const auto ctrl = weakCtrl.get()) {
+				ctrl->showToast(QStringLiteral("Архив удалённых сообщений очищен"));
+			}
+		});
+
+		archiveRow->addWidget(countLabel, 1);
+		archiveRow->addWidget(clearBtn);
+		body->addWidget(archiveCard);
+		body->addStretch(1);
+
+		scroll->setWidget(scrollInner);
+		content->resize(560, 490);
+
+		auto *layoutWrap = new QVBoxLayout(this);
+		layoutWrap->setContentsMargins(0, 0, 0, 0);
+		layoutWrap->addWidget(content);
+
+		addLeftButton(
+			rpl::single(QStringLiteral("По умолчанию (75%)")),
+			[slider] {
+				slider->setValue(kDefaultDeletedTransparencyPct);
+			},
+			_styles.cancelButton);
+		addButton(
+			rpl::single(QStringLiteral("Готово")),
+			[=] {
+				closeBox();
+			},
+			_styles.primaryButton);
+
+		int winW = 1040;
+		int winH = 740;
+		if (const auto w = _controller->widget().get()) {
+			const auto sz = w->size();
+			if (sz.width() > 320 && sz.height() > 240) {
+				winW = sz.width();
+				winH = sz.height();
+			}
+		}
+		const int targetW = std::clamp(winW - 48, 520, 620);
+		const int targetH = std::clamp(winH - 110, 460, 560);
+		setDimensions(targetW, targetH, true);
+	}
+
+private:
+	const not_null<Window::SessionController*> _controller;
+	XenonModalStyles _styles;
+};
+
 } // namespace
 
 void ShowAntiDeleteSettingsBox(not_null<Window::SessionController*> controller) {
-	static QPointer<QDialog> activeDialog;
-	if (activeDialog) {
-		activeDialog->raise();
-		activeDialog->activateWindow();
-		return;
-	}
-
-	QWidget *parent = controller->widget().get();
-	auto *dialog = new QDialog(parent);
-	activeDialog = dialog;
-	dialog->setAttribute(Qt::WA_DeleteOnClose);
-	dialog->setWindowTitle(QStringLiteral("Анти-удаление сообщений — Xenongram"));
-	dialog->setMinimumSize(500, 460);
-
-	const auto pal = Xenongram::Theme::CurrentAccentPalette();
-	const QString accentHex = pal.primary.name(QColor::HexRgb);
-	const QString brightHex = pal.bright.name(QColor::HexRgb);
-	const QString deepHex = pal.deep.name(QColor::HexRgb);
-
-	dialog->setStyleSheet(QStringLiteral(
-		"QDialog { background: #09090D; color: #F2F4F8; }"
-		"QFrame#XenonGlassCard {"
-		"  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(22,23,33,238), stop:1 rgba(13,14,21,242));"
-		"  border: 1px solid rgba(255,255,255,24);"
-		"  border-radius: 14px;"
-		"}"
-		"QLabel#XenonTitle { color: #FFFFFF; font-size: 16px; font-weight: 700; }"
-		"QLabel#XenonSubtitle { color: #9EA6BA; font-size: 12px; }"
-		"QLabel#XenonSection { color: #B4BCCE; font-size: 11px; font-weight: 700; letter-spacing: 0.6px; }"
-		"QLabel#XenonAccentBadge {"
-		"  background: rgba(%1,%2,%3,44); color: %4;"
-		"  border: 1px solid rgba(%1,%2,%3,115); border-radius: 9px;"
-		"  padding: 3px 9px; font-size: 11px; font-weight: 600;"
-		"}"
-		"QCheckBox { color: #ECEFF6; font-size: 13px; spacing: 8px; }"
-		"QCheckBox::indicator { width: 17px; height: 17px; border-radius: 5px; border: 1px solid rgba(255,255,255,55); background: #141620; }"
-		"QCheckBox::indicator:checked { background: %5; border-color: %4; }"
-		"QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: rgba(255,255,255,26); }"
-		"QSlider::sub-page:horizontal { border-radius: 3px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %6, stop:1 %4); }"
-		"QSlider::handle:horizontal { width: 16px; height: 16px; margin: -5px 0; border-radius: 8px; background: #FFFFFF; border: 2px solid %4; }"
-		"QPushButton {"
-		"  background: rgba(255,255,255,14); color: #F0F3F8;"
-		"  border: 1px solid rgba(255,255,255,28); border-radius: 10px;"
-		"  padding: 8px 14px; font-size: 12px; font-weight: 600;"
-		"}"
-		"QPushButton:hover { background: rgba(255,255,255,24); border-color: rgba(255,255,255,48); }"
-		"QPushButton#XenonPrimary { background: %5; border-color: %4; color: #FFFFFF; }"
-		"QPushButton#XenonPrimary:hover { background: %4; }"
-		"QPushButton#XenonDanger { background: rgba(220,45,75,38); border-color: rgba(240,80,108,115); color: #FFBAC4; }"
-		"QPushButton#XenonDanger:hover { background: rgba(220,45,75,65); }"
-		"QPushButton:disabled { opacity: 0.45; }")
-		.arg(pal.primary.red())
-		.arg(pal.primary.green())
-		.arg(pal.primary.blue())
-		.arg(brightHex)
-		.arg(accentHex)
-		.arg(deepHex));
-
-	auto *root = new QVBoxLayout(dialog);
-	root->setContentsMargins(18, 18, 18, 18);
-	root->setSpacing(12);
-
-	auto *title = new QLabel(QStringLiteral("Анти-удаление сообщений"), dialog);
-	title->setObjectName(QStringLiteral("XenonTitle"));
-	root->addWidget(title);
-
-	auto *subtitle = new QLabel(
-		QStringLiteral("Перехваченные удаления остаются в чате с полупрозрачностью и иконкой корзины рядом с часами."),
-		dialog);
-	subtitle->setObjectName(QStringLiteral("XenonSubtitle"));
-	subtitle->setWordWrap(true);
-	root->addWidget(subtitle);
-
-	auto *previewCard = new QFrame(dialog);
-	previewCard->setObjectName(QStringLiteral("XenonGlassCard"));
-	auto *previewLayout = new QVBoxLayout(previewCard);
-	previewLayout->setContentsMargins(12, 10, 12, 12);
-	previewLayout->setSpacing(8);
-
-	auto *previewHdr = new QHBoxLayout();
-	auto *previewTitle = new QLabel(QStringLiteral("ПРЕВЬЮ В ЧАТЕ"), previewCard);
-	previewTitle->setObjectName(QStringLiteral("XenonSection"));
-	previewHdr->addWidget(previewTitle);
-	previewHdr->addStretch(1);
-
-	auto *pctBadge = new QLabel(previewCard);
-	pctBadge->setObjectName(QStringLiteral("XenonAccentBadge"));
-	previewHdr->addWidget(pctBadge);
-	previewLayout->addLayout(previewHdr);
-
-	auto *previewCanvas = new AntiDeletePreviewWidget(previewCard);
-	previewLayout->addWidget(previewCanvas);
-	root->addWidget(previewCard);
-
-	auto *controlsCard = new QFrame(dialog);
-	controlsCard->setObjectName(QStringLiteral("XenonGlassCard"));
-	auto *controlsLayout = new QVBoxLayout(controlsCard);
-	controlsLayout->setContentsMargins(14, 12, 14, 12);
-	controlsLayout->setSpacing(10);
-
-	auto *enableCheck = new QCheckBox(
-		QStringLiteral("Сохранять сообщения, удалённые собеседником / сервером"),
-		controlsCard);
-	enableCheck->setChecked(AntiDeleteEnabled());
-	controlsLayout->addWidget(enableCheck);
-
-	auto *selfCheck = new QCheckBox(
-		QStringLiteral("Сохранять также мои собственные удаления («Удалить у всех»)"),
-		controlsCard);
-	selfCheck->setChecked(AntiDeleteSelfEnabled());
-	selfCheck->setEnabled(AntiDeleteEnabled());
-	controlsLayout->addWidget(selfCheck);
-
-	auto *sliderLabelRow = new QHBoxLayout();
-	auto *sliderTitle = new QLabel(QStringLiteral("ПРОЗРАЧНОСТЬ УДАЛЁННЫХ"), controlsCard);
-	sliderTitle->setObjectName(QStringLiteral("XenonSection"));
-	sliderLabelRow->addWidget(sliderTitle);
-	sliderLabelRow->addStretch(1);
-	controlsLayout->addLayout(sliderLabelRow);
-
-	auto *slider = new QSlider(Qt::Horizontal, controlsCard);
-	slider->setRange(15, 90);
-	slider->setValue(DeletedTransparencyPercent());
-	controlsLayout->addWidget(slider);
-
-	auto updatePctBadge = [pctBadge, previewCanvas](int pct) {
-		const int alphaPct = std::clamp(100 - pct, 10, 85);
-		pctBadge->setText(QStringLiteral("Прозрачность %1% · видимость %2%").arg(pct).arg(alphaPct));
-		previewCanvas->setTransparencyPercent(pct);
-	};
-	updatePctBadge(DeletedTransparencyPercent());
-
-	QObject::connect(enableCheck, &QCheckBox::toggled, dialog, [selfCheck](bool checked) {
-		SetAntiDeleteEnabled(checked);
-		selfCheck->setEnabled(checked);
-	});
-	QObject::connect(selfCheck, &QCheckBox::toggled, dialog, [](bool checked) {
-		SetAntiDeleteSelfEnabled(checked);
-	});
-	QObject::connect(slider, &QSlider::valueChanged, dialog, [updatePctBadge](int val) {
-		SetDeletedTransparencyPercent(val);
-		updatePctBadge(val);
-	});
-
-	root->addWidget(controlsCard);
-
-	auto *archiveCard = new QFrame(dialog);
-	archiveCard->setObjectName(QStringLiteral("XenonGlassCard"));
-	auto *archiveRow = new QHBoxLayout(archiveCard);
-	archiveRow->setContentsMargins(14, 10, 14, 10);
-	archiveRow->setSpacing(10);
-
-	auto *countLabel = new QLabel(archiveCard);
-	countLabel->setObjectName(QStringLiteral("XenonSubtitle"));
-	auto *clearBtn = new QPushButton(QStringLiteral("Очистить архив"), archiveCard);
-	clearBtn->setObjectName(QStringLiteral("XenonDanger"));
-	clearBtn->setCursor(Qt::PointingHandCursor);
-
-	auto refreshArchiveUi = [countLabel, clearBtn] {
-		const int cnt = PreservedDeletedCount();
-		countLabel->setText(QStringLiteral("Сохранённых снимков на диске: %1").arg(cnt));
-		clearBtn->setEnabled(cnt > 0);
-	};
-	refreshArchiveUi();
-
-	QObject::connect(clearBtn, &QPushButton::clicked, dialog, [refreshArchiveUi] {
-		ClearAllPreservedDeleted();
-		refreshArchiveUi();
-	});
-
-	archiveRow->addWidget(countLabel, 1);
-	archiveRow->addWidget(clearBtn);
-	root->addWidget(archiveCard);
-
-	auto *btnRow = new QHBoxLayout();
-	btnRow->setSpacing(8);
-	auto *resetBtn = new QPushButton(QStringLiteral("По умолчанию (75%)"), dialog);
-	resetBtn->setCursor(Qt::PointingHandCursor);
-	QObject::connect(resetBtn, &QPushButton::clicked, dialog, [slider] {
-		slider->setValue(kDefaultDeletedTransparencyPct);
-	});
-	btnRow->addWidget(resetBtn);
-	btnRow->addStretch(1);
-
-	auto *closeBtn = new QPushButton(QStringLiteral("Готово"), dialog);
-	closeBtn->setObjectName(QStringLiteral("XenonPrimary"));
-	closeBtn->setCursor(Qt::PointingHandCursor);
-	QObject::connect(closeBtn, &QPushButton::clicked, dialog, &QDialog::accept);
-	btnRow->addWidget(closeBtn);
-	root->addLayout(btnRow);
-
-	dialog->open();
-	dialog->raise();
-	dialog->activateWindow();
+	controller->show(Box<AntiDeleteSettingsBox>(controller));
 }
 
 } // namespace Xenongram

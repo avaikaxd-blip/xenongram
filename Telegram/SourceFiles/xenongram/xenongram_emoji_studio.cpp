@@ -17,10 +17,15 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "lottie/lottie_single_player.h"
 #include "main/main_session.h"
 #include "mainwindow.h"
+#include "ui/boxes/confirm_box.h"
 #include "ui/image/image.h"
+#include "ui/layers/box_content.h"
 #include "ui/style/style_core_scale.h"
+#include "ui/toast/toast.h"
+#include "ui/widgets/buttons.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_color_picker.h"
 #include "xenongram/xenongram_emoji_overrides.h"
 #include "xenongram/xenongram_lottie_editor.h"
@@ -41,10 +46,12 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QTimer>
 #include <QtCore/QVariant>
 #include <QtGui/QFont>
+#include <QtGui/QFontMetrics>
 #include <QtGui/QIcon>
 #include <QtGui/QImage>
 #include <QtGui/QKeySequence>
 #include <QtGui/QLinearGradient>
+#include <QtGui/QMouseEvent>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainter>
 #include <QtGui/QPainterPath>
@@ -55,7 +62,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtWidgets/QButtonGroup>
 #include <QtWidgets/QCheckBox>
 #include <QtWidgets/QComboBox>
-#include <QtWidgets/QDialog>
 #include <QtWidgets/QDoubleSpinBox>
 #include <QtWidgets/QFileDialog>
 #include <QtWidgets/QFontComboBox>
@@ -78,8 +84,11 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <rpl/lifetime.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
+#include <optional>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -88,19 +97,107 @@ namespace {
 
 constexpr int kMaxUndoHistory = 40;
 constexpr int kPreviewRenderBox = 240;
+constexpr int kHitProbeBox = 96;
+constexpr int kMaxBBoxCacheEntries = 256;
+
+[[nodiscard]] QRectF ComputeTightAlphaNormRect(const QImage &raw) {
+	if (raw.isNull() || raw.width() <= 0 || raw.height() <= 0) {
+		return QRectF();
+	}
+	const QImage img = (raw.format() == QImage::Format_ARGB32_Premultiplied)
+		? raw
+		: raw.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	const int w = img.width();
+	const int h = img.height();
+	int minX = w;
+	int minY = h;
+	int maxX = -1;
+	int maxY = -1;
+	for (int y = 0; y < h; ++y) {
+		const auto *line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+		for (int x = 0; x < w; ++x) {
+			if (qAlpha(line[x]) >= 12) {
+				if (x < minX) minX = x;
+				if (x > maxX) maxX = x;
+				if (y < minY) minY = y;
+				if (y > maxY) maxY = y;
+			}
+		}
+	}
+	if (maxX < minX || maxY < minY) {
+		return QRectF();
+	}
+	return QRectF(
+		qreal(minX) / qreal(w),
+		qreal(minY) / qreal(h),
+		qreal(maxX - minX + 1) / qreal(w),
+		qreal(maxY - minY + 1) / qreal(h));
+}
+
+[[nodiscard]] bool HitTestProbePixel(const QImage &raw, qreal nx, qreal ny) {
+	if (raw.isNull() || raw.width() <= 0 || raw.height() <= 0) {
+		return false;
+	}
+	const QImage img = (raw.format() == QImage::Format_ARGB32_Premultiplied)
+		? raw
+		: raw.convertToFormat(QImage::Format_ARGB32_Premultiplied);
+	const int w = img.width();
+	const int h = img.height();
+	const int cx = std::clamp(int(std::floor(nx * w)), 0, w - 1);
+	const int cy = std::clamp(int(std::floor(ny * h)), 0, h - 1);
+	for (int dy = -2; dy <= 2; ++dy) {
+		const int y = cy + dy;
+		if (y < 0 || y >= h) {
+			continue;
+		}
+		const auto *line = reinterpret_cast<const QRgb*>(img.constScanLine(y));
+		for (int dx = -2; dx <= 2; ++dx) {
+			const int x = cx + dx;
+			if (x >= 0 && x < w && qAlpha(line[x]) >= 14) {
+				return true;
+			}
+		}
+	}
+	return false;
+}
 
 class LottiePreviewCanvas final : public QWidget {
 public:
 	explicit LottiePreviewCanvas(QWidget *parent = nullptr)
 	: QWidget(parent)
 	, _renderer(Lottie::MakeFrameRenderer()) {
-		setMinimumSize(276, 276);
+		setMinimumSize(252, 240);
 		setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-		setFixedHeight(284);
+		setFixedHeight(252);
+		setMouseTracking(true);
 	}
 
 	std::function<void(int currentFrame, int totalFrames)> onFrameUpdated;
 	std::function<void(const QString &error)> onLoadError;
+	std::function<void(int scopeIdx, int arrayIndex)> onLayerClicked;
+
+	void setEditableDocument(const QJsonObject &doc, const QByteArray &plainJson) {
+		_docJson = doc;
+		++_docRevision;
+		_bboxCache.clear();
+		_selProvider.reset();
+		_selToken.reset();
+		setDocumentJson(plainJson);
+		rebuildSelectedLayerProvider();
+	}
+
+	void setSelectedLayer(int scopeIdx, int arrayIndex, const QString &name) {
+		const bool changed = (_selectedScopeIdx != scopeIdx)
+			|| (_selectedArrayIdx != arrayIndex)
+			|| (_selectedName != name);
+		_selectedScopeIdx = scopeIdx;
+		_selectedArrayIdx = arrayIndex;
+		_selectedName = name;
+		if (changed) {
+			rebuildSelectedLayerProvider();
+			update();
+		}
+	}
 
 	void setDocumentJson(const QByteArray &plainJson) {
 		_player.reset();
@@ -204,6 +301,26 @@ public:
 	}
 
 protected:
+	void mouseMoveEvent(QMouseEvent *event) override {
+		if (!_lastRenderRect.isEmpty() && _lastRenderRect.contains(event->position())) {
+			setCursor(Qt::PointingHandCursor);
+		} else {
+			unsetCursor();
+		}
+		QWidget::mouseMoveEvent(event);
+	}
+
+	void mousePressEvent(QMouseEvent *event) override {
+		if (event->button() == Qt::LeftButton && onLayerClicked) {
+			if (const auto hit = hitTestLayerAt(event->position())) {
+				onLayerClicked(hit->first, hit->second);
+				event->accept();
+				return;
+			}
+		}
+		QWidget::mousePressEvent(event);
+	}
+
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing, true);
@@ -214,7 +331,7 @@ protected:
 
 		// Obsidian backdrop + soft radial accent aura
 		QPainterPath clipPath;
-		clipPath.addRoundedRect(r, 14.0, 14.0);
+		clipPath.addRoundedRect(r, 12.0, 12.0);
 		p.setClipPath(clipPath);
 
 		if (_darkChecker) {
@@ -240,9 +357,9 @@ protected:
 		p.setClipping(false);
 		p.setPen(QPen(QColor(255, 255, 255, 28), 1.0));
 		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(r, 14.0, 14.0);
+		p.drawRoundedRect(r, 12.0, 12.0);
 
-		const int side = std::min(width() - 32, height() - 32);
+		const int side = std::max(32, std::min(width() - 28, height() - 28));
 		const QRectF dst(
 			(width() - side) * 0.5,
 			(height() - side) * 0.5,
@@ -271,17 +388,265 @@ protected:
 		}
 
 		if (!frameImg.isNull()) {
-			p.drawImage(dst, frameImg);
+			const QSizeF scaledSz = QSizeF(frameImg.size()).scaled(dst.size(), Qt::KeepAspectRatio);
+			const QRectF targetRect(
+				dst.left() + (dst.width() - scaledSz.width()) * 0.5,
+				dst.top() + (dst.height() - scaledSz.height()) * 0.5,
+				scaledSz.width(),
+				scaledSz.height());
+			_lastRenderRect = targetRect;
+			p.drawImage(targetRect, frameImg);
+
+			paintSelectedLayerOverlay(p, r, targetRect, pal);
 		} else if (_hasError) {
+			_lastRenderRect = QRectF();
 			p.setPen(QColor(245, 90, 114));
 			p.drawText(r, Qt::AlignCenter, QStringLiteral("Ошибка рендера кадра"));
 		} else {
+			_lastRenderRect = QRectF();
 			p.setPen(QColor(152, 160, 182));
 			p.drawText(r, Qt::AlignCenter, QStringLiteral("Выберите эмодзи или шаблон слева"));
 		}
 	}
 
 private:
+	struct BBoxCacheEntry {
+		quint64 rev = 0;
+		int scopeIdx = -2;
+		int arrayIdx = -1;
+		int frameIdx = 0;
+		QRectF normRect;
+	};
+
+	void rebuildSelectedLayerProvider() {
+		_selProvider.reset();
+		_selToken.reset();
+		if (_selectedArrayIdx < 0 || _docJson.isEmpty()) {
+			return;
+		}
+		const QJsonObject isolated = LottieEdit::BuildIsolatedLayerJson(
+			_docJson,
+			_selectedScopeIdx,
+			_selectedArrayIdx,
+			true);
+		const QByteArray bytes = LottieEdit::ExportCompactJsonBytes(isolated, false);
+		if (bytes.isEmpty()) {
+			return;
+		}
+		auto prov = std::make_unique<Lottie::FrameProviderDirect>(Lottie::Quality::High);
+		if (prov->load(bytes, nullptr)) {
+			QImage warmup = prov->construct(_selToken, Lottie::FrameRequest{ QSize(kHitProbeBox, kHitProbeBox) });
+			(void)warmup;
+			_selProvider = std::move(prov);
+		}
+	}
+
+	void storeCachedNormBBox(int scopeIdx, int arrayIdx, int frameIdx, const QRectF &norm) {
+		for (auto &e : _bboxCache) {
+			if (e.rev == _docRevision
+				&& e.scopeIdx == scopeIdx
+				&& e.arrayIdx == arrayIdx
+				&& e.frameIdx == frameIdx) {
+				e.normRect = norm;
+				return;
+			}
+		}
+		if (int(_bboxCache.size()) >= kMaxBBoxCacheEntries) {
+			_bboxCache.erase(_bboxCache.begin());
+		}
+		_bboxCache.push_back({ _docRevision, scopeIdx, arrayIdx, frameIdx, norm });
+	}
+
+	[[nodiscard]] std::optional<QRectF> lookupCachedNormBBox(
+			int scopeIdx,
+			int arrayIdx,
+			int frameIdx) const {
+		for (const auto &e : _bboxCache) {
+			if (e.rev == _docRevision
+				&& e.scopeIdx == scopeIdx
+				&& e.arrayIdx == arrayIdx
+				&& e.frameIdx == frameIdx) {
+				return e.normRect;
+			}
+		}
+		return std::nullopt;
+	}
+
+	[[nodiscard]] QRectF selectedLayerNormBBox(int frameIdx) {
+		if (_selectedArrayIdx < 0) {
+			return QRectF();
+		}
+		const int idx = std::clamp(frameIdx, 0, std::max(0, _totalFrames - 1));
+		if (const auto cached = lookupCachedNormBBox(_selectedScopeIdx, _selectedArrayIdx, idx)) {
+			return *cached;
+		}
+		if (!_selProvider || !_selProvider->valid()) {
+			return QRectF();
+		}
+		const int selMax = std::max(0, _selProvider->information().framesCount - 1);
+		const int selIdx = std::clamp(idx, 0, selMax);
+		QImage probe;
+		_selProvider->render(
+			_selToken,
+			probe,
+			Lottie::FrameRequest{ QSize(kHitProbeBox, kHitProbeBox) },
+			selIdx);
+		const QRectF norm = ComputeTightAlphaNormRect(probe);
+		storeCachedNormBBox(_selectedScopeIdx, _selectedArrayIdx, idx, norm);
+		return norm;
+	}
+
+	void paintSelectedLayerOverlay(
+			QPainter &p,
+			const QRectF &bounds,
+			const QRectF &renderRect,
+			const Theme::AccentPalette &pal) {
+		if (_selectedArrayIdx < 0) {
+			return;
+		}
+		const int frameIdx = std::clamp(_currentFrame, 0, std::max(0, _totalFrames - 1));
+		const QRectF norm = selectedLayerNormBBox(frameIdx);
+		if (norm.isEmpty()) {
+			return;
+		}
+
+		QRectF selRect(
+			renderRect.left() + norm.left() * renderRect.width(),
+			renderRect.top() + norm.top() * renderRect.height(),
+			std::max(10.0, norm.width() * renderRect.width()),
+			std::max(10.0, norm.height() * renderRect.height()));
+		selRect = selRect.adjusted(-4.0, -4.0, 4.0, 4.0)
+			.intersected(bounds.adjusted(4.0, 4.0, -4.0, -4.0));
+		if (selRect.width() < 6.0 || selRect.height() < 6.0) {
+			return;
+		}
+
+		p.save();
+
+		// Subtle tinted interior highlight + crisp outer glow + Obsidian dashed stroke
+		QColor fillCol = pal.primary;
+		fillCol.setAlpha(20);
+		p.setPen(Qt::NoPen);
+		p.setBrush(fillCol);
+		p.drawRoundedRect(selRect, 5.0, 5.0);
+
+		QColor haloCol = pal.bright;
+		haloCol.setAlpha(90);
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(haloCol, 3.0));
+		p.drawRoundedRect(selRect, 5.0, 5.0);
+
+		QPen dashPen(pal.bright, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+		p.setPen(dashPen);
+		p.drawRoundedRect(selRect, 5.0, 5.0);
+
+		// 4 crisp corner handles
+		const std::array<QPointF, 4> corners = {
+			selRect.topLeft(),
+			selRect.topRight(),
+			selRect.bottomLeft(),
+			selRect.bottomRight(),
+		};
+		for (const auto &pt : corners) {
+			const QRectF hRect(pt.x() - 3.5, pt.y() - 3.5, 7.0, 7.0);
+			p.setBrush(QColor(250, 250, 255));
+			p.setPen(QPen(pal.primary, 1.5));
+			p.drawRoundedRect(hRect, 2.0, 2.0);
+		}
+
+		// Compact layer name chip
+		const QString chipText = _selectedName.isEmpty()
+			? QStringLiteral("Слой #%1").arg(_selectedArrayIdx + 1)
+			: _selectedName;
+		QFont chipFont = font();
+		chipFont.setPixelSize(10);
+		chipFont.setWeight(QFont::DemiBold);
+		p.setFont(chipFont);
+		const QFontMetrics fm(chipFont);
+		const int textW = std::min(150, fm.horizontalAdvance(chipText));
+		const QString elided = fm.elidedText(chipText, Qt::ElideRight, textW);
+		const qreal chipW = textW + 14.0;
+		const qreal chipH = 18.0;
+		qreal chipX = std::clamp(
+			selRect.left(),
+			bounds.left() + 6.0,
+			std::max(bounds.left() + 6.0, bounds.right() - chipW - 6.0));
+		qreal chipY = (selRect.top() - chipH - 4.0 >= bounds.top() + 5.0)
+			? (selRect.top() - chipH - 4.0)
+			: std::min(bounds.bottom() - chipH - 5.0, selRect.bottom() + 4.0);
+		const QRectF chipRect(chipX, chipY, chipW, chipH);
+		p.setPen(QPen(pal.bright, 1.0));
+		p.setBrush(QColor(11, 12, 18, 224));
+		p.drawRoundedRect(chipRect, 5.0, 5.0);
+		p.setPen(QColor(246, 247, 252));
+		p.drawText(chipRect.adjusted(6.0, 0.0, -6.0, 0.0), Qt::AlignCenter, elided);
+
+		p.restore();
+	}
+
+	[[nodiscard]] std::optional<std::pair<int, int>> hitTestLayerAt(const QPointF &pos) {
+		if (_lastRenderRect.isEmpty() || !_lastRenderRect.contains(pos) || _docJson.isEmpty()) {
+			return std::nullopt;
+		}
+		const qreal nx = (pos.x() - _lastRenderRect.left()) / _lastRenderRect.width();
+		const qreal ny = (pos.y() - _lastRenderRect.top()) / _lastRenderRect.height();
+		const int idx = std::clamp(_currentFrame, 0, std::max(0, _totalFrames - 1));
+		const auto candidates = LottieEdit::CollectHitCandidates(_docJson);
+		if (candidates.empty()) {
+			return std::nullopt;
+		}
+
+		struct BBoxFallback {
+			int scopeIdx = -1;
+			int arrayIdx = -1;
+			qreal area = 1e9;
+		};
+		std::optional<BBoxFallback> bboxHit;
+
+		for (const auto &c : candidates) {
+			const QJsonObject isolated = LottieEdit::BuildIsolatedLayerJson(
+				_docJson,
+				c.scopeIdx,
+				c.arrayIndex,
+				false);
+			const QByteArray bytes = LottieEdit::ExportCompactJsonBytes(isolated, false);
+			if (bytes.isEmpty()) {
+				continue;
+			}
+			Lottie::FrameProviderDirect prov(Lottie::Quality::High);
+			if (!prov.load(bytes, nullptr) || !prov.valid()) {
+				continue;
+			}
+			const int maxCand = std::max(0, prov.information().framesCount - 1);
+			const int candIdx = std::clamp(idx, 0, maxCand);
+			std::unique_ptr<Lottie::FrameProviderToken> tok;
+			QImage probe = prov.construct(tok, Lottie::FrameRequest{ QSize(kHitProbeBox, kHitProbeBox) });
+			if (candIdx > 0) {
+				prov.render(tok, probe, Lottie::FrameRequest{ QSize(kHitProbeBox, kHitProbeBox) }, candIdx);
+			}
+			const QRectF norm = ComputeTightAlphaNormRect(probe);
+			if (norm.isEmpty()) {
+				storeCachedNormBBox(c.scopeIdx, c.arrayIndex, idx, QRectF());
+				continue;
+			}
+			storeCachedNormBBox(c.scopeIdx, c.arrayIndex, idx, norm);
+			if (HitTestProbePixel(probe, nx, ny)) {
+				return std::make_pair(c.scopeIdx, c.arrayIndex);
+			}
+			if (norm.adjusted(-0.025, -0.025, 0.025, 0.025).contains(QPointF(nx, ny))) {
+				const qreal area = norm.width() * norm.height();
+				if (!bboxHit || area < bboxHit->area) {
+					bboxHit = BBoxFallback{ c.scopeIdx, c.arrayIndex, area };
+				}
+			}
+		}
+
+		if (bboxHit) {
+			return std::make_pair(bboxHit->scopeIdx, bboxHit->arrayIdx);
+		}
+		return std::nullopt;
+	}
+
 	void renderScrubFrame(int frameIdx) {
 		if (!_directProvider || !_directProvider->valid() || !_directToken) {
 			return;
@@ -299,9 +664,18 @@ private:
 	std::unique_ptr<Lottie::SinglePlayer> _player;
 	std::unique_ptr<Lottie::FrameProviderDirect> _directProvider;
 	std::unique_ptr<Lottie::FrameProviderToken> _directToken;
+	std::unique_ptr<Lottie::FrameProviderDirect> _selProvider;
+	std::unique_ptr<Lottie::FrameProviderToken> _selToken;
 	QSize _directImgBox;
 	QImage _scrubImage;
 	QByteArray _lastJson;
+	QJsonObject _docJson;
+	quint64 _docRevision = 0;
+	QRectF _lastRenderRect;
+	int _selectedScopeIdx = -2;
+	int _selectedArrayIdx = -1;
+	QString _selectedName;
+	std::vector<BBoxCacheEntry> _bboxCache;
 	int _totalFrames = 0;
 	int _currentFrame = 0;
 	int _lastNotifiedFrame = -1;
@@ -311,82 +685,83 @@ private:
 	bool _hasError = false;
 };
 
-void ShowStudioNotice(
-		QWidget *parent,
-		const QString &title,
-		const QString &body,
-		bool isError = false) {
-	const auto pal = Theme::CurrentAccentPalette();
-	auto *dlg = new QDialog(parent);
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-	dlg->setWindowTitle(title);
-	dlg->setMinimumWidth(340);
-
-	const QString border = isError
-		? QStringLiteral("rgba(235, 84, 108, 128)")
-		: QStringLiteral("rgba(%1, %2, %3, 128)")
-			.arg(pal.bright.red())
-			.arg(pal.bright.green())
-			.arg(pal.bright.blue());
-	const QString accentHex = isError ? QStringLiteral("#C9324E") : pal.primary.name(QColor::HexRgb);
-	const QString hoverHex = isError ? QStringLiteral("#E24664") : pal.bright.name(QColor::HexRgb);
-
-	dlg->setStyleSheet(QStringLiteral(
-		"QDialog { background: #0B0C12; color: #F2F4F8; border: 1px solid %1; border-radius: 14px; }"
-		"QLabel#NoticeTitle { color: #FFFFFF; font-size: 14px; font-weight: 700; }"
-		"QLabel#NoticeBody { color: #B4BCCE; font-size: 12px; }"
-		"QPushButton { background: %2; color: #FFFFFF; border: 1px solid rgba(255,255,255,36);"
-		"  border-radius: 9px; padding: 7px 18px; font-size: 12px; font-weight: 600; }"
-		"QPushButton:hover { background: %3; }")
-		.arg(border, accentHex, hoverHex));
-
-	auto *lay = new QVBoxLayout(dlg);
-	lay->setContentsMargins(18, 16, 18, 16);
-	lay->setSpacing(10);
-
-	auto *t = new QLabel(title, dlg);
-	t->setObjectName(QStringLiteral("NoticeTitle"));
-	lay->addWidget(t);
-
-	auto *b = new QLabel(body, dlg);
-	b->setObjectName(QStringLiteral("NoticeBody"));
-	b->setWordWrap(true);
-	lay->addWidget(b);
-
-	auto *row = new QHBoxLayout();
-	row->addStretch(1);
-	auto *ok = new QPushButton(QStringLiteral("Понятно"), dlg);
-	ok->setCursor(Qt::PointingHandCursor);
-	QObject::connect(ok, &QPushButton::clicked, dlg, &QDialog::accept);
-	row->addWidget(ok);
-	lay->addLayout(row);
-
-	dlg->exec();
-}
-
-class EmojiStudioDialog final : public QDialog {
+class EmojiCreatorBox final : public Ui::BoxContent {
 public:
-	EmojiStudioDialog(
+	EmojiCreatorBox(
+		QWidget *parent,
 		not_null<Window::SessionController*> controller,
-		DocumentData *initialEmoji,
-		QWidget *parent)
-	: QDialog(parent)
+		DocumentData *initialEmoji)
+	: Ui::BoxContent()
 	, _controllerWeak(controller)
-	, _sessionWeak(&controller->session()) {
-		setWindowTitle(QStringLiteral("Создавание эмодзи — Xenongram Studio"));
-		setMinimumSize(1120, 720);
-		resize(1220, 760);
+	, _sessionWeak(&controller->session())
+	, _initialEmoji(initialEmoji) {
+	}
 
+	~EmojiCreatorBox() override {
+		Xenongram::ScheduleMemoryTrim(true);
+	}
+
+	void openDocumentEmojiPublic(not_null<DocumentData*> doc) {
+		openDocumentEmoji(doc);
+	}
+
+protected:
+	void prepare() override {
+		setStyle(_styles.box);
+		setNoContentMargin(true);
+		setTitle(rpl::single(QStringLiteral("Xenongram Studio · Редактор эмодзи")));
+
+		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
+		closeBtn->setClickedCallback([=] {
+			closeBox();
+		});
+		addTopButton(std::move(closeBtn));
+
+		_studioRoot = new QWidget(this);
+		_studioRoot->setObjectName(QStringLiteral("XenonStudioRoot"));
 		applyObsidianTheme();
 		buildUi();
 		connectSessionSignals();
 
-		if (initialEmoji) {
-			openDocumentEmoji(initialEmoji);
+		_clearOverrideBtn = addLeftButton(
+			rpl::single(QStringLiteral("Снять патч")),
+			[=] { removeOverrideForCurrent(); },
+			_styles.cancelButton);
+		addButton(
+			rpl::single(QStringLiteral("Закрыть")),
+			[=] { closeBox(); },
+			_styles.cancelButton);
+		_applyOverrideBtn = addButton(
+			rpl::single(QStringLiteral("Применить локально")),
+			[=] { applyOverrideForCurrent(); },
+			_styles.primaryButton);
+
+		auto *wrap = new QVBoxLayout(this);
+		wrap->setContentsMargins(0, 0, 0, 0);
+		wrap->addWidget(_studioRoot);
+
+		if (_initialEmoji) {
+			openDocumentEmoji(_initialEmoji);
 		} else {
 			loadTemplatePreset(LottieEdit::EmojiTemplateKind::TextBadge);
 		}
 		refreshPackList();
+		updateTargetHeader();
+
+		int winW = 1180;
+		int winH = 780;
+		if (const auto ctrl = _controllerWeak.get()) {
+			if (const auto w = ctrl->widget().get()) {
+				const auto sz = w->size();
+				if (sz.width() > 320 && sz.height() > 240) {
+					winW = sz.width();
+					winH = sz.height();
+				}
+			}
+		}
+		const int targetW = std::clamp(winW - 36, 860, 1140);
+		const int targetH = std::clamp(winH - 76, 540, 720);
+		setDimensions(targetW, targetH, true);
 	}
 
 private:
@@ -403,180 +778,192 @@ private:
 		QString name;
 	};
 
+	void showStudioNotice(
+			const QString &title,
+			const QString &body,
+			bool isError = false) {
+		if (isError) {
+			if (const auto ctrl = _controllerWeak.get()) {
+				ctrl->show(Ui::MakeInformBox(title + QStringLiteral("\n\n") + body));
+				return;
+			}
+		}
+		showToast(title + QStringLiteral(": ") + body);
+	}
+
 	void applyObsidianTheme() {
 		const auto pal = Theme::CurrentAccentPalette();
 		const QString pHex = pal.primary.name(QColor::HexRgb);
 		const QString bHex = pal.bright.name(QColor::HexRgb);
 		const QString dHex = pal.deep.name(QColor::HexRgb);
 
-		setStyleSheet(QStringLiteral(
-			"QDialog { background: #09090D; color: #F2F4F8; }"
+		const QString studioExtra = QStringLiteral(
 			"QFrame#StudioGlass {"
-			"  background: qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(21,22,32,240), stop:1 rgba(12,13,20,244));"
-			"  border: 1px solid rgba(255,255,255,22); border-radius: 14px;"
+			"  background-color: #121217;"
+			"  border: 1px solid #262630; border-radius: 10px;"
 			"}"
-			"QLabel#StudioTitle { color: #FFFFFF; font-size: 16px; font-weight: 700; }"
-			"QLabel#StudioSection { color: #9DA7BE; font-size: 10px; font-weight: 700; letter-spacing: 0.8px; }"
-			"QLabel#StudioMuted { color: #9CA4B8; font-size: 12px; }"
+			"QLabel#StudioTitle { color: #F4F4F6; font-size: 14px; font-weight: 700; }"
+			"QLabel#StudioSection { color: #9DA7BE; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; }"
+			"QLabel#StudioMuted { color: #9494A3; font-size: 11.5px; }"
 			"QLabel#StudioBadgeOk {"
-			"  background: rgba(54,204,126,38); color: #6EF0A8;"
-			"  border: 1px solid rgba(72,220,142,100); border-radius: 9px;"
-			"  padding: 3px 9px; font-size: 11px; font-weight: 700;"
+			"  background: rgba(54,204,126,34); color: #6EF0A8;"
+			"  border: 1px solid rgba(72,220,142,95); border-radius: 7px;"
+			"  padding: 3px 8px; font-size: 11px; font-weight: 700;"
 			"}"
 			"QLabel#StudioBadgeWarn {"
-			"  background: rgba(235,68,94,48); color: #FF94A6;"
-			"  border: 1px solid rgba(245,88,114,120); border-radius: 9px;"
-			"  padding: 3px 9px; font-size: 11px; font-weight: 700;"
+			"  background: rgba(235,68,94,42); color: #FF94A6;"
+			"  border: 1px solid rgba(245,88,114,115); border-radius: 7px;"
+			"  padding: 3px 8px; font-size: 11px; font-weight: 700;"
 			"}"
 			"QLabel#StudioBadgeInfo {"
-			"  background: rgba(255,255,255,14); color: #D4DAEA;"
-			"  border: 1px solid rgba(255,255,255,26); border-radius: 9px;"
-			"  padding: 3px 9px; font-size: 11px; font-weight: 600;"
+			"  background: #18181F; color: #D4DAEA;"
+			"  border: 1px solid #262630; border-radius: 7px;"
+			"  padding: 3px 8px; font-size: 11px; font-weight: 600;"
 			"}"
 			"QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox, QFontComboBox {"
-			"  background: #12141E; color: #F2F4F8;"
-			"  border: 1px solid rgba(255,255,255,28); border-radius: 8px;"
-			"  padding: 5px 8px; font-size: 12px;"
+			"  background: #0E0E13; color: #F4F4F6;"
+			"  border: 1px solid #262630; border-radius: 7px;"
+			"  padding: 4px 8px; font-size: 12px;"
 			"}"
 			"QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {"
 			"  border-color: %2;"
 			"}"
 			"QListWidget {"
-			"  background: #0D0E15; color: #ECEFF7;"
-			"  border: 1px solid rgba(255,255,255,20); border-radius: 10px; padding: 4px; outline: none;"
+			"  background: #0E0E13; color: #E8E8EE;"
+			"  border: 1px solid #262630; border-radius: 8px; padding: 4px; outline: none;"
 			"}"
-			"QListWidget::item { border-radius: 8px; padding: 5px 6px; margin: 1px 0; }"
-			"QListWidget::item:selected { background: rgba(%4,%5,%6,72); border: 1px solid %2; }"
-			"QListWidget::item:hover { background: rgba(255,255,255,14); }"
+			"QListWidget::item { border-radius: 6px; padding: 4px 6px; margin: 1px 0; }"
+			"QListWidget::item:selected { background: rgba(%4,%5,%6,64); border: 1px solid %2; color: #FFFFFF; }"
+			"QListWidget::item:hover { background: #1A1A23; }"
 			"QTabWidget::pane {"
-			"  background: rgba(15,16,24,220); border: 1px solid rgba(255,255,255,20); border-radius: 11px;"
+			"  background: #121217; border: 1px solid #262630; border-radius: 9px;"
 			"}"
 			"QTabBar::tab {"
-			"  background: rgba(255,255,255,10); color: #A6B0C6;"
-			"  border: 1px solid rgba(255,255,255,18); border-radius: 8px;"
-			"  padding: 6px 11px; margin-right: 4px; font-size: 11px; font-weight: 600;"
+			"  background: #0E0E13; color: #9494A3;"
+			"  border: 1px solid #262630; border-bottom: none;"
+			"  border-top-left-radius: 7px; border-top-right-radius: 7px;"
+			"  padding: 5px 10px; margin-right: 3px; font-size: 11px; font-weight: 600;"
 			"}"
 			"QTabBar::tab:selected { background: %1; color: #FFFFFF; border-color: %2; }"
 			"QPushButton {"
-			"  background: rgba(255,255,255,13); color: #F0F3F8;"
-			"  border: 1px solid rgba(255,255,255,26); border-radius: 9px;"
-			"  padding: 6px 11px; font-size: 12px; font-weight: 600;"
+			"  background: #18181F; color: #E8E8EE;"
+			"  border: 1px solid #262630; border-radius: 7px;"
+			"  padding: 5px 10px; font-size: 11.5px; font-weight: 600;"
 			"}"
-			"QPushButton:hover { background: rgba(255,255,255,24); border-color: rgba(255,255,255,48); }"
+			"QPushButton:hover { background: #22222C; border-color: #3A3A4A; }"
 			"QPushButton:checked, QPushButton#StudioPrimary { background: %1; border-color: %2; color: #FFFFFF; }"
 			"QPushButton#StudioPrimary:hover { background: %2; }"
 			"QPushButton#StudioDanger { background: rgba(214,34,64,34); border-color: rgba(245,76,108,100); color: #FFB6C2; }"
 			"QPushButton#StudioDanger:hover { background: rgba(214,34,64,62); }"
-			"QPushButton:disabled { opacity: 0.42; }"
-			"QCheckBox { color: #ECEFF6; font-size: 12px; spacing: 7px; }"
-			"QCheckBox::indicator { width: 16px; height: 16px; border-radius: 5px; border: 1px solid rgba(255,255,255,52); background: #141620; }"
+			"QPushButton:disabled { color: #5C5C6C; background: #121217; border-color: #1E1E26; }"
+			"QCheckBox { color: #D4D4DF; font-size: 12px; spacing: 7px; }"
+			"QCheckBox::indicator { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid #525262; background: #0E0E13; }"
 			"QCheckBox::indicator:checked { background: %1; border-color: %2; }"
-			"QSlider::groove:horizontal { height: 6px; border-radius: 3px; background: rgba(255,255,255,24); }"
-			"QSlider::sub-page:horizontal { border-radius: 3px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %3, stop:1 %2); }"
-			"QSlider::handle:horizontal { width: 15px; height: 15px; margin: -5px 0; border-radius: 8px; background: #FFFFFF; border: 2px solid %2; }"
+			"QSlider::groove:horizontal { height: 5px; border-radius: 2.5px; background: #23232E; }"
+			"QSlider::sub-page:horizontal { border-radius: 2.5px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %3, stop:1 %2); }"
+			"QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: #F4F4F6; border: 2px solid %1; }"
 			"QScrollArea { background: transparent; border: none; }"
-			"QSplitter::handle { background: rgba(255,255,255,14); width: 2px; }")
+			"QSplitter::handle { background: #262630; width: 2px; }")
 			.arg(pHex, bHex, dHex)
 			.arg(pal.primary.red())
 			.arg(pal.primary.green())
-			.arg(pal.primary.blue()));
+			.arg(pal.primary.blue());
+
+		_studioRoot->setStyleSheet(StudioModalStyleSheet() + studioExtra);
 	}
 
 	void buildUi() {
-		auto *root = new QVBoxLayout(this);
-		root->setContentsMargins(14, 14, 14, 14);
-		root->setSpacing(10);
+		auto *root = new QVBoxLayout(_studioRoot);
+		root->setContentsMargins(12, 6, 12, 8);
+		root->setSpacing(8);
 
-		// Top bar
-		auto *headerCard = new QFrame(this);
+		// Compact two-row header toolbar (never overflows/clips)
+		auto *headerCard = new QFrame(_studioRoot);
 		headerCard->setObjectName(QStringLiteral("StudioGlass"));
-		auto *hdr = new QHBoxLayout(headerCard);
-		hdr->setContentsMargins(14, 10, 14, 10);
-		hdr->setSpacing(8);
+		auto *hdrCol = new QVBoxLayout(headerCard);
+		hdrCol->setContentsMargins(12, 8, 12, 8);
+		hdrCol->setSpacing(6);
 
-		auto *titleBox = new QVBoxLayout();
-		titleBox->setSpacing(2);
-		auto *titleLbl = new QLabel(QStringLiteral("Создавание эмодзи — Xenongram Studio"), headerCard);
-		titleLbl->setObjectName(QStringLiteral("StudioTitle"));
-		titleBox->addWidget(titleLbl);
+		auto *hdrTop = new QHBoxLayout();
+		hdrTop->setSpacing(8);
 		_targetLabel = new QLabel(QStringLiteral("Локальный редактор Lottie / .TGS"), headerCard);
 		_targetLabel->setObjectName(QStringLiteral("StudioMuted"));
-		titleBox->addWidget(_targetLabel);
-		hdr->addLayout(titleBox, 1);
+		hdrTop->addWidget(_targetLabel, 1);
 
 		_metaBadge = new QLabel(QStringLiteral("512×512 · 60 FPS"), headerCard);
 		_metaBadge->setObjectName(QStringLiteral("StudioBadgeInfo"));
-		hdr->addWidget(_metaBadge);
+		hdrTop->addWidget(_metaBadge);
 
 		_sizeBadge = new QLabel(QStringLiteral("TGS: 0 / 64 KB"), headerCard);
 		_sizeBadge->setObjectName(QStringLiteral("StudioBadgeOk"));
-		hdr->addWidget(_sizeBadge);
+		hdrTop->addWidget(_sizeBadge);
+		hdrCol->addLayout(hdrTop);
 
+		auto *hdrTools = new QHBoxLayout();
+		hdrTools->setSpacing(6);
 		_undoBtn = new QPushButton(QStringLiteral("Отмена"), headerCard);
 		_undoBtn->setCursor(Qt::PointingHandCursor);
 		_undoBtn->setEnabled(false);
 		QObject::connect(_undoBtn, &QPushButton::clicked, this, [this] { undo(); });
-		hdr->addWidget(_undoBtn);
+		hdrTools->addWidget(_undoBtn);
 
 		_redoBtn = new QPushButton(QStringLiteral("Повтор"), headerCard);
 		_redoBtn->setCursor(Qt::PointingHandCursor);
 		_redoBtn->setEnabled(false);
 		QObject::connect(_redoBtn, &QPushButton::clicked, this, [this] { redo(); });
-		hdr->addWidget(_redoBtn);
+		hdrTools->addWidget(_redoBtn);
 
 		_resetBtn = new QPushButton(QStringLiteral("Сброс"), headerCard);
 		_resetBtn->setCursor(Qt::PointingHandCursor);
 		_resetBtn->setEnabled(false);
 		QObject::connect(_resetBtn, &QPushButton::clicked, this, [this] { resetToOriginal(); });
-		hdr->addWidget(_resetBtn);
+		hdrTools->addWidget(_resetBtn);
 
-		auto *importBtn = new QPushButton(QStringLiteral("Открыть файл..."), headerCard);
+		hdrTools->addStretch(1);
+
+		auto *importBtn = new QPushButton(QStringLiteral("Открыть .tgs/.json"), headerCard);
 		importBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(importBtn, &QPushButton::clicked, this, [this] { importFromFile(); });
-		hdr->addWidget(importBtn);
+		hdrTools->addWidget(importBtn);
 
 		auto *exportTgsBtn = new QPushButton(QStringLiteral("Экспорт .tgs"), headerCard);
 		exportTgsBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(exportTgsBtn, &QPushButton::clicked, this, [this] { exportToFile(true); });
-		hdr->addWidget(exportTgsBtn);
+		hdrTools->addWidget(exportTgsBtn);
 
 		auto *exportJsonBtn = new QPushButton(QStringLiteral("Экспорт .json"), headerCard);
 		exportJsonBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(exportJsonBtn, &QPushButton::clicked, this, [this] { exportToFile(false); });
-		hdr->addWidget(exportJsonBtn);
-
-		_clearOverrideBtn = new QPushButton(QStringLiteral("Снять патч"), headerCard);
-		_clearOverrideBtn->setObjectName(QStringLiteral("StudioDanger"));
-		_clearOverrideBtn->setCursor(Qt::PointingHandCursor);
-		_clearOverrideBtn->setEnabled(false);
-		QObject::connect(_clearOverrideBtn, &QPushButton::clicked, this, [this] { removeOverrideForCurrent(); });
-		hdr->addWidget(_clearOverrideBtn);
-
-		_applyOverrideBtn = new QPushButton(QStringLiteral("Применить локально"), headerCard);
-		_applyOverrideBtn->setObjectName(QStringLiteral("StudioPrimary"));
-		_applyOverrideBtn->setCursor(Qt::PointingHandCursor);
-		QObject::connect(_applyOverrideBtn, &QPushButton::clicked, this, [this] { applyOverrideForCurrent(); });
-		hdr->addWidget(_applyOverrideBtn);
+		hdrTools->addWidget(exportJsonBtn);
+		hdrCol->addLayout(hdrTools);
 
 		root->addWidget(headerCard);
 
-		new QShortcut(QKeySequence::Undo, this, [this] { undo(); });
-		new QShortcut(QKeySequence::Redo, this, [this] { redo(); });
+		new QShortcut(QKeySequence::Undo, _studioRoot, [this] { undo(); });
+		new QShortcut(QKeySequence::Redo, _studioRoot, [this] { redo(); });
 
 		// 3-column studio workspace
-		auto *splitter = new QSplitter(Qt::Horizontal, this);
+		auto *splitter = new QSplitter(Qt::Horizontal, _studioRoot);
+		splitter->setChildrenCollapsible(false);
 
-		splitter->addWidget(buildLeftLibraryColumn());
-		splitter->addWidget(buildCenterStageColumn());
-		splitter->addWidget(buildRightInspectorColumn());
+		auto *leftCol = buildLeftLibraryColumn();
+		leftCol->setMinimumWidth(205);
+		auto *centerCol = buildCenterStageColumn();
+		centerCol->setMinimumWidth(275);
+		auto *rightCol = buildRightInspectorColumn();
+		rightCol->setMinimumWidth(275);
+
+		splitter->addWidget(leftCol);
+		splitter->addWidget(centerCol);
+		splitter->addWidget(rightCol);
 
 		splitter->setStretchFactor(0, 2);
 		splitter->setStretchFactor(1, 3);
 		splitter->setStretchFactor(2, 3);
-		splitter->setSizes({ 285, 450, 420 });
+		splitter->setSizes({ 240, 345, 345 });
 		root->addWidget(splitter, 1);
 
-		_statusLabel = new QLabel(QStringLiteral("Готово к редактированию"), this);
+		_statusLabel = new QLabel(QStringLiteral("Кликни по элементу на стикере, чтобы выбрать его слой"), _studioRoot);
 		_statusLabel->setObjectName(QStringLiteral("StudioMuted"));
 		root->addWidget(_statusLabel);
 	}
@@ -678,6 +1065,10 @@ private:
 		auto *stageTitle = new QLabel(QStringLiteral("ЖИВОЙ ПРЕВЬЮ 60 FPS"), stageCard);
 		stageTitle->setObjectName(QStringLiteral("StudioSection"));
 		stageHdr->addWidget(stageTitle);
+
+		auto *pickHint = new QLabel(QStringLiteral("· клик выбирает слой"), stageCard);
+		pickHint->setObjectName(QStringLiteral("StudioMuted"));
+		stageHdr->addWidget(pickHint);
 		stageHdr->addStretch(1);
 
 		auto *bgToggle = new QCheckBox(QStringLiteral("Тёмная сетка"), stageCard);
@@ -707,6 +1098,9 @@ private:
 		};
 		_canvas->onLoadError = [this](const QString &err) {
 			setStatus(err);
+		};
+		_canvas->onLayerClicked = [this](int scopeIdx, int arrayIndex) {
+			selectLayerFromCanvas(scopeIdx, arrayIndex);
 		};
 		stageLay->addWidget(_canvas);
 
@@ -889,6 +1283,14 @@ private:
 		posGrid->addWidget(_trOpSpin, 3, 2, 1, 2);
 
 		lay->addLayout(posGrid);
+
+		for (auto *sp : { _trXSpin, _trYSpin, _trScaleSpin, _trRotSpin, _trOpacitySpin, _trIpSpin, _trOpSpin }) {
+			QObject::connect(sp, &QDoubleSpinBox::editingFinished, this, [this] {
+				if (!_updatingInspector && _selectedLayer.arrayIndex >= 0) {
+					applySelectedLayerTransformFromSpins();
+				}
+			});
+		}
 
 		auto *applyTransformBtn = new QPushButton(QStringLiteral("Применить трансформацию и тайминг"), box);
 		applyTransformBtn->setObjectName(QStringLiteral("StudioPrimary"));
@@ -1195,7 +1597,7 @@ private:
 		QObject::connect(addTextBtn, &QPushButton::clicked, this, [this] {
 			const QString txt = _textInput->text().trimmed();
 			if (txt.isEmpty()) {
-				ShowStudioNotice(this, QStringLiteral("Пустой текст"), QStringLiteral("Введите текст для наложения."), false);
+				showStudioNotice(QStringLiteral("Пустой текст"), QStringLiteral("Введите текст для наложения."), false);
 				return;
 			}
 			QFont f = _textFontCombo->currentFont();
@@ -1573,16 +1975,17 @@ private:
 				auto *item = new QListWidgetItem(title, _emojiList);
 				item->setData(Qt::UserRole, QVariant::fromValue(quint64(rec.documentId)));
 				item->setData(Qt::UserRole + 1, QStringLiteral("override"));
-				if (!doc->isNull()) {
+				const QImage patchThumb = Lottie::ReadThumbnail(
+					LottieEdit::UnpackTgsBytes(GetEmojiOverrideTgs(rec.documentId)));
+				if (!patchThumb.isNull()) {
+					item->setIcon(QIcon(QPixmap::fromImage(patchThumb)));
+				}
+				if (doc && !doc->isNull()) {
 					_gridDocs.push_back(doc);
 					auto view = doc->createMediaView();
-					if (const auto img = view->thumbnail(); img && !img->isNull()) {
-						item->setIcon(QIcon(QPixmap::fromImage(img->original())));
-					} else {
-						const QImage thumb = Lottie::ReadThumbnail(
-							LottieEdit::UnpackTgsBytes(GetEmojiOverrideTgs(rec.documentId)));
-						if (!thumb.isNull()) {
-							item->setIcon(QIcon(QPixmap::fromImage(thumb)));
+					if (patchThumb.isNull()) {
+						if (const auto img = view->thumbnail(); img && !img->isNull()) {
+							item->setIcon(QIcon(QPixmap::fromImage(img->original())));
 						}
 					}
 					_gridDocViews.emplace_back(item, std::move(view));
@@ -1643,18 +2046,22 @@ private:
 					.arg(isTgs ? QStringLiteral(" (.tgs)") : QStringLiteral(" (не-TGS)")));
 
 				auto view = doc->createMediaView();
-				if (const auto img = view->thumbnail(); img && !img->isNull()) {
-					item->setIcon(QIcon(QPixmap::fromImage(img->original())));
-				} else if (const auto stImg = view->getStickerSmallNow(); stImg && !stImg->isNull()) {
-					item->setIcon(QIcon(QPixmap::fromImage(stImg->original())));
-				} else {
-					doc->loadThumbnail(doc->stickerSetOrigin());
-					if (hasPatch) {
-						const QImage patchThumb = Lottie::ReadThumbnail(
-							LottieEdit::UnpackTgsBytes(GetEmojiOverrideTgs(doc->id)));
-						if (!patchThumb.isNull()) {
-							item->setIcon(QIcon(QPixmap::fromImage(patchThumb)));
-						}
+				bool iconSet = false;
+				if (hasPatch) {
+					const QImage patchThumb = Lottie::ReadThumbnail(
+						LottieEdit::UnpackTgsBytes(GetEmojiOverrideTgs(doc->id)));
+					if (!patchThumb.isNull()) {
+						item->setIcon(QIcon(QPixmap::fromImage(patchThumb)));
+						iconSet = true;
+					}
+				}
+				if (!iconSet) {
+					if (const auto img = view->thumbnail(); img && !img->isNull()) {
+						item->setIcon(QIcon(QPixmap::fromImage(img->original())));
+					} else if (const auto stImg = view->getStickerSmallNow(); stImg && !stImg->isNull()) {
+						item->setIcon(QIcon(QPixmap::fromImage(stImg->original())));
+					} else {
+						doc->loadThumbnail(doc->stickerSetOrigin());
 					}
 				}
 				_gridDocs.push_back(doc);
@@ -1897,7 +2304,7 @@ private:
 		_meta = LottieEdit::InspectDocument(_docJson);
 
 		if (_canvas) {
-			_canvas->setDocumentJson(compactJson);
+			_canvas->setEditableDocument(_docJson, compactJson);
 		}
 		updateTargetHeader();
 		updateBadges();
@@ -1926,14 +2333,14 @@ private:
 					.arg(_currentDocId)
 					.arg(patched ? QStringLiteral(" · АКТИВЕН ПАТЧ") : QString()));
 			} else {
-				_targetLabel->setText(QStringLiteral("Режим холста: локальный .tgs проект (выберите эмодзи слева для привязки ID)"));
+				_targetLabel->setText(QStringLiteral("Режим холста: локальный .tgs проект (выберите эмодзи слева)"));
 			}
 		}
 		if (_applyOverrideBtn) {
-			_applyOverrideBtn->setEnabled(_currentDocId != 0 && !_lastPackedTgs.isEmpty());
+			_applyOverrideBtn->setDisabled(_currentDocId == 0 || _lastPackedTgs.isEmpty());
 		}
 		if (_clearOverrideBtn) {
-			_clearOverrideBtn->setEnabled(_currentDocId != 0 && HasEmojiOverride(_currentDocId));
+			_clearOverrideBtn->setDisabled(_currentDocId == 0 || !HasEmojiOverride(_currentDocId));
 		}
 	}
 
@@ -2006,6 +2413,12 @@ private:
 			_selectedLayer = SelectedLayerRef{};
 		}
 		_updatingLayerTree = false;
+		if (_canvas) {
+			_canvas->setSelectedLayer(
+				_selectedLayer.scopeIdx,
+				_selectedLayer.arrayIndex,
+				_selectedLayer.name);
+		}
 	}
 
 	void updateSelectedLayerFromItem(QListWidgetItem *item) {
@@ -2019,12 +2432,37 @@ private:
 		_selectedLayer.name = item->data(Qt::UserRole + 3).toString();
 	}
 
+	void selectLayerFromCanvas(int scopeIdx, int arrayIndex) {
+		if (!_layerList) {
+			return;
+		}
+		for (int row = 0; row < _layerList->count(); ++row) {
+			auto *item = _layerList->item(row);
+			if (!item) {
+				continue;
+			}
+			if (item->data(Qt::UserRole).toInt() == scopeIdx
+				&& item->data(Qt::UserRole + 1).toInt() == arrayIndex) {
+				_layerList->setCurrentRow(row);
+				_layerList->scrollToItem(item);
+				setStatus(QStringLiteral("Выбран слой на холсте: %1").arg(_selectedLayer.name));
+				return;
+			}
+		}
+	}
+
 	void onLayerSelectionChanged(int row) {
 		if (_updatingLayerTree || !_layerList) {
 			return;
 		}
 		updateSelectedLayerFromItem(_layerList->item(row));
 		syncSelectedLayerInspector();
+		if (_canvas) {
+			_canvas->setSelectedLayer(
+				_selectedLayer.scopeIdx,
+				_selectedLayer.arrayIndex,
+				_selectedLayer.name);
+		}
 		if (_colorScopeSelectedCheck && _colorScopeSelectedCheck->isChecked()) {
 			rebuildPaletteList();
 		}
@@ -2262,7 +2700,7 @@ private:
 			}
 			setStatus(QStringLiteral("Локальный патч сохранён и применён во всём клиенте."));
 		} else {
-			ShowStudioNotice(this, QStringLiteral("Ошибка сохранения"), QStringLiteral("Не удалось записать локальный патч .tgs на диск."), true);
+			showStudioNotice(QStringLiteral("Ошибка сохранения"), QStringLiteral("Не удалось записать локальный патч .tgs на диск."), true);
 		}
 	}
 
@@ -2295,13 +2733,13 @@ private:
 		}
 		QFile f(path);
 		if (!f.open(QIODevice::ReadOnly)) {
-			ShowStudioNotice(this, QStringLiteral("Ошибка"), QStringLiteral("Не удалось открыть файл."), true);
+			showStudioNotice(QStringLiteral("Ошибка"), QStringLiteral("Не удалось открыть файл."), true);
 			return;
 		}
 		QJsonObject parsed;
 		QString err;
 		if (!LottieEdit::ParseTgsJson(f.readAll(), &parsed, &err)) {
-			ShowStudioNotice(this, QStringLiteral("Некорректный файл"), err, true);
+			showStudioNotice(QStringLiteral("Некорректный файл"), err, true);
 			return;
 		}
 		_originalDocJson = parsed;
@@ -2328,12 +2766,12 @@ private:
 			? _lastPackedTgs
 			: LottieEdit::ExportCompactJsonBytes(_docJson, true);
 		if (payload.isEmpty()) {
-			ShowStudioNotice(this, QStringLiteral("Ошибка"), QStringLiteral("Сборка файла дала пустой результат."), true);
+			showStudioNotice(QStringLiteral("Ошибка"), QStringLiteral("Сборка файла дала пустой результат."), true);
 			return;
 		}
 		QSaveFile sf(path);
 		if (!sf.open(QIODevice::WriteOnly) || sf.write(payload) != payload.size() || !sf.commit()) {
-			ShowStudioNotice(this, QStringLiteral("Ошибка записи"), QStringLiteral("Не удалось записать файл на диск."), true);
+			showStudioNotice(QStringLiteral("Ошибка записи"), QStringLiteral("Не удалось записать файл на диск."), true);
 			return;
 		}
 		setStatus(QStringLiteral("Сохранено в %1 (%2 байт)").arg(QFileInfo(path).fileName()).arg(payload.size()));
@@ -2347,6 +2785,9 @@ private:
 
 	base::weak_ptr<Window::SessionController> _controllerWeak;
 	base::weak_ptr<Main::Session> _sessionWeak;
+	DocumentData *_initialEmoji = nullptr;
+	XenonModalStyles _styles;
+	QWidget *_studioRoot = nullptr;
 	rpl::lifetime _lifetime;
 
 	DocumentId _currentDocId = 0;
@@ -2378,8 +2819,8 @@ private:
 	QPushButton *_undoBtn = nullptr;
 	QPushButton *_redoBtn = nullptr;
 	QPushButton *_resetBtn = nullptr;
-	QPushButton *_clearOverrideBtn = nullptr;
-	QPushButton *_applyOverrideBtn = nullptr;
+	QPointer<Ui::RoundButton> _clearOverrideBtn;
+	QPointer<Ui::RoundButton> _applyOverrideBtn;
 
 	QPushButton *_tabAllBtn = nullptr;
 	QPushButton *_tabOverridesBtn = nullptr;
@@ -2441,28 +2882,17 @@ private:
 void ShowEmojiCreatorBox(
 		not_null<Window::SessionController*> controller,
 		DocumentData *initialEmoji) {
-	static QPointer<EmojiStudioDialog> activeDialog;
-	if (activeDialog) {
-		activeDialog->raise();
-		activeDialog->activateWindow();
+	static QPointer<EmojiCreatorBox> activeBox;
+	if (activeBox) {
 		if (initialEmoji) {
-			activeDialog->close();
-			activeDialog->deleteLater();
-		} else {
-			return;
+			activeBox->openDocumentEmojiPublic(initialEmoji);
 		}
+		return;
 	}
 
-	QWidget *parent = controller->widget().get();
-	auto *dlg = new EmojiStudioDialog(controller, initialEmoji, parent);
-	activeDialog = dlg;
-	dlg->setAttribute(Qt::WA_DeleteOnClose);
-	QObject::connect(dlg, &QObject::destroyed, [] {
-		Xenongram::ScheduleMemoryTrim(true);
-	});
-	dlg->open();
-	dlg->raise();
-	dlg->activateWindow();
+	auto box = Box<EmojiCreatorBox>(controller, initialEmoji);
+	activeBox = box.data();
+	controller->show(std::move(box));
 }
 
 } // namespace Xenongram

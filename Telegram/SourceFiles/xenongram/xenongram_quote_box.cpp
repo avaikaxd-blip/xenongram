@@ -1088,6 +1088,14 @@ private:
 	void updateAvatarPreview();
 	void refreshChainUi();
 	void refreshPeerList();
+	void scheduleSearchUsernameResolve();
+	void scheduleAuthorUsernameResolve();
+	void triggerUsernameResolve(
+		const QString &rawInput,
+		bool bindToAuthor,
+		bool replaceAuthorText = false);
+	void bindResolvedAuthorPeer(not_null<PeerData*> peer, bool replaceAuthorText);
+	void refreshAuthorHintText(const QString &customNote = QString(), bool isError = false);
 	void applyPeerSelection(PeerId peerId);
 
 	[[nodiscard]] QuoteSpec currentSpec() const;
@@ -1101,6 +1109,7 @@ private:
 	void addNextMessage();
 	void removeChainedMessage(int index);
 	void sendQuote();
+	void finishLocalFakeSubmit(not_null<Main::Session*> session, FakeMessageMeta meta);
 	void submitLocalFakeSingle();
 	void submitLocalFakeBatch();
 
@@ -1134,6 +1143,8 @@ private:
 	bool _requestedLastParticipants = false;
 	bool _requestedAdmins = false;
 	base::flat_map<PeerId, QIcon> _peerAvatarCache;
+	std::vector<PeerId> _resolvedSearchPeers;
+	int _resolveRequestSeq = 0;
 
 	bool _localUseCustomBubble = true;
 	bool _localOutgoing = false;
@@ -1154,6 +1165,8 @@ private:
 
 	QTimer _animTimer;
 	QTimer _rebuildTimer;
+	QTimer _peerResolveTimer;
+	QTimer _authorResolveTimer;
 
 	QPushButton *_tabPanel1Btn = nullptr;
 	QPushButton *_tabPanel2Btn = nullptr;
@@ -1214,6 +1227,7 @@ private:
 	QLineEdit *_peerSearchEdit = nullptr;
 	QListWidget *_peerList = nullptr;
 	QLineEdit *_fakeAuthorEdit = nullptr;
+	QLabel *_fakeAuthorHint = nullptr;
 	QPlainTextEdit *_fakeTextEdit = nullptr;
 	QCheckBox *_fakeReplyCheck = nullptr;
 	QWidget *_fakeReplyContainer = nullptr;
@@ -1236,6 +1250,8 @@ QuoteBox::QuoteBox(
 , _studioMode(StudioMode::QuoteSticker)
 , _animTimer(this)
 , _rebuildTimer(this)
+, _peerResolveTimer(this)
+, _authorResolveTimer(this)
 , _sendButtonText(QStringLiteral("Отправить квоту")) {
 	Q_UNUSED(parent);
 	loadInitialItems(itemIds);
@@ -1256,6 +1272,8 @@ QuoteBox::QuoteBox(
 , _editingFakeId(editingFakeId)
 , _animTimer(this)
 , _rebuildTimer(this)
+, _peerResolveTimer(this)
+, _authorResolveTimer(this)
 , _sendButtonText(mode == StudioMode::LocalFake
 	? (editingFakeId
 		? QStringLiteral("Сохранить изменения")
@@ -1274,6 +1292,8 @@ QuoteBox::QuoteBox(
 QuoteBox::~QuoteBox() {
 	_animTimer.stop();
 	_rebuildTimer.stop();
+	_peerResolveTimer.stop();
+	_authorResolveTimer.stop();
 	_previewQuote.previewFrames.clear();
 	_oneOffBackground = QImage();
 	_customAvatar = QImage();
@@ -1558,6 +1578,22 @@ void QuoteBox::prepare() {
 	_rebuildTimer.setInterval(kPreviewDebounceMs);
 	QObject::connect(&_rebuildTimer, &QTimer::timeout, this, [=] {
 		rebuildPreviewNow();
+	});
+
+	_peerResolveTimer.setSingleShot(true);
+	_peerResolveTimer.setInterval(320);
+	QObject::connect(&_peerResolveTimer, &QTimer::timeout, this, [=] {
+		if (_peerSearchEdit) {
+			triggerUsernameResolve(_peerSearchEdit->text(), false);
+		}
+	});
+
+	_authorResolveTimer.setSingleShot(true);
+	_authorResolveTimer.setInterval(320);
+	QObject::connect(&_authorResolveTimer, &QTimer::timeout, this, [=] {
+		if (_fakeAuthorEdit) {
+			triggerUsernameResolve(_fakeAuthorEdit->text(), true);
+		}
 	});
 
 	if (!_editingFakeId) {
@@ -2363,9 +2399,15 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 
 	_peerSearchEdit = new QLineEdit(_fakeBody);
 	_peerSearchEdit->setObjectName(QStringLiteral("XenonInput"));
-	_peerSearchEdit->setPlaceholderText(QStringLiteral("Поиск участника по имени или @username…"));
+	_peerSearchEdit->setPlaceholderText(
+		QStringLiteral("Имя или @username (Enter — найти в Telegram)…"));
 	QObject::connect(_peerSearchEdit, &QLineEdit::textChanged, this, [=] {
 		refreshPeerList();
+		scheduleSearchUsernameResolve();
+	});
+	QObject::connect(_peerSearchEdit, &QLineEdit::returnPressed, this, [=] {
+		_peerResolveTimer.stop();
+		triggerUsernameResolve(_peerSearchEdit->text(), false, false);
 	});
 	fakeLayout->addWidget(_peerSearchEdit);
 
@@ -2384,21 +2426,77 @@ void QuoteBox::buildFakeSection(not_null<QVBoxLayout*> parentLayout) {
 	});
 	fakeLayout->addWidget(_peerList);
 
-	auto *nameLabel = new QLabel(QStringLiteral("Имя автора"), _fakeBody);
+	auto *nameLabel = new QLabel(QStringLiteral("Имя или @username автора"), _fakeBody);
 	nameLabel->setObjectName(QStringLiteral("XenonMuted"));
 	fakeLayout->addWidget(nameLabel);
 
+	auto *authorRow = new QHBoxLayout();
+	authorRow->setContentsMargins(0, 0, 0, 0);
+	authorRow->setSpacing(6);
+
 	_fakeAuthorEdit = new QLineEdit(_fakeBody);
 	_fakeAuthorEdit->setObjectName(QStringLiteral("XenonInput"));
-	_fakeAuthorEdit->setPlaceholderText(QStringLiteral("Имя отправителя…"));
+	_fakeAuthorEdit->setPlaceholderText(
+		QStringLiteral("Имя или @username (найдёт профиль)…"));
 	if (_fakeInitialized && !_seedAuthorName.isEmpty()) {
 		_fakeAuthorEdit->setText(_seedAuthorName);
 	}
-	QObject::connect(_fakeAuthorEdit, &QLineEdit::textChanged, this, [=] {
+	QObject::connect(_fakeAuthorEdit, &QLineEdit::textChanged, this, [=](const QString &text) {
+		const auto session = _sessionWeak.get();
+		const auto trimmed = text.trimmed();
+		const auto currentPeer = (session && _fakePeerId != 0)
+			? session->data().peerLoaded(_fakePeerId)
+			: nullptr;
+		if (LooksLikeExplicitUsername(trimmed)) {
+			const auto uname = ExtractLookupUsername(trimmed);
+			if (const auto cached = session ? session->data().peerByUsername(uname) : nullptr) {
+				bindResolvedAuthorPeer(cached, false);
+				return;
+			}
+			_fakePeerId = 0;
+			_fakePeerAvatar = QImage();
+			refreshAuthorHintText(
+				QStringLiteral("Поиск профиля @%1…").arg(uname),
+				false);
+			scheduleAuthorUsernameResolve();
+		} else {
+			_authorResolveTimer.stop();
+			if (trimmed.isEmpty()) {
+				_fakePeerId = 0;
+				_fakePeerAvatar = QImage();
+			} else if (currentPeer
+				&& trimmed.compare(currentPeer->name().trimmed(), Qt::CaseInsensitive) != 0) {
+				_fakePeerId = 0;
+				_fakePeerAvatar = QImage();
+			}
+			refreshAuthorHintText();
+		}
 		updateAvatarPreview();
 		schedulePreviewRebuild();
 	});
-	fakeLayout->addWidget(_fakeAuthorEdit);
+	QObject::connect(_fakeAuthorEdit, &QLineEdit::returnPressed, this, [=] {
+		_authorResolveTimer.stop();
+		triggerUsernameResolve(_fakeAuthorEdit->text(), true, true);
+	});
+	authorRow->addWidget(_fakeAuthorEdit, 1);
+
+	auto *findAuthorBtn = new QPushButton(QStringLiteral("Найти @"), _fakeBody);
+	findAuthorBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
+	findAuthorBtn->setFixedHeight(32);
+	QObject::connect(findAuthorBtn, &QPushButton::clicked, this, [=] {
+		_authorResolveTimer.stop();
+		if (_fakeAuthorEdit) {
+			triggerUsernameResolve(_fakeAuthorEdit->text(), true, true);
+		}
+	});
+	authorRow->addWidget(findAuthorBtn);
+	fakeLayout->addLayout(authorRow);
+
+	_fakeAuthorHint = new QLabel(_fakeBody);
+	_fakeAuthorHint->setObjectName(QStringLiteral("XenonMuted"));
+	_fakeAuthorHint->setWordWrap(true);
+	fakeLayout->addWidget(_fakeAuthorHint);
+	refreshAuthorHintText();
 
 	auto *textLabel = new QLabel(QStringLiteral("Текст сообщения"), _fakeBody);
 	textLabel->setObjectName(QStringLiteral("XenonMuted"));
@@ -2898,9 +2996,20 @@ void QuoteBox::refreshPeerList() {
 		}
 	}
 
-	const QString filter = _peerSearchEdit
+	const QString rawFilter = _peerSearchEdit
 		? _peerSearchEdit->text().trimmed().toLower()
 		: QString();
+	const QString unameFilter = ExtractLookupUsername(rawFilter).toLower();
+	const QString filter = (!unameFilter.isEmpty() && rawFilter.contains(QLatin1Char('@')))
+		? unameFilter
+		: rawFilter;
+
+	for (const auto resolvedId : _resolvedSearchPeers) {
+		addPeer(session->data().peerLoaded(resolvedId));
+	}
+	if (!unameFilter.isEmpty()) {
+		addPeer(session->data().peerByUsername(unameFilter));
+	}
 
 	_peerList->clear();
 	for (const auto &peer : peers) {
@@ -2908,7 +3017,9 @@ void QuoteBox::refreshPeerList() {
 		const QString uname = peer->username();
 		if (!filter.isEmpty()) {
 			const bool matchesName = name.toLower().contains(filter);
-			const bool matchesUser = !uname.isEmpty() && uname.toLower().contains(filter);
+			const bool matchesUser = !uname.isEmpty()
+				&& (uname.toLower().contains(filter)
+					|| (!unameFilter.isEmpty() && uname.toLower().contains(unameFilter)));
 			if (!matchesName && !matchesUser) {
 				continue;
 			}
@@ -2935,6 +3046,188 @@ void QuoteBox::refreshPeerList() {
 	}
 }
 
+void QuoteBox::refreshAuthorHintText(const QString &customNote, bool isError) {
+	if (!_fakeAuthorHint) {
+		return;
+	}
+	const auto &pal = Theme::CurrentAccentPalette();
+	if (!customNote.isEmpty()) {
+		_fakeAuthorHint->setText(customNote);
+		_fakeAuthorHint->setStyleSheet(isError
+			? QStringLiteral("color: #F87171;")
+			: QStringLiteral("color: %1;").arg(pal.bright.name()));
+		return;
+	}
+	const auto session = _sessionWeak.get();
+	if (session && _fakePeerId != 0) {
+		if (const auto peer = session->data().peerLoaded(_fakePeerId)) {
+			const QString uname = peer->username();
+			const QString tag = uname.isEmpty()
+				? QString()
+				: QStringLiteral(" (@%1)").arg(uname);
+			_fakeAuthorHint->setText(
+				QStringLiteral("Профиль привязан: %1%2 · клик откроет профиль")
+					.arg(peer->name(), tag));
+			_fakeAuthorHint->setStyleSheet(
+				QStringLiteral("color: %1;").arg(pal.bright.name()));
+			return;
+		}
+	}
+	_fakeAuthorHint->setText(
+		QStringLiteral("Введи @username — скрипт найдёт реальный профиль и аватар"));
+	_fakeAuthorHint->setStyleSheet(QString());
+}
+
+void QuoteBox::bindResolvedAuthorPeer(not_null<PeerData*> peer, bool replaceAuthorText) {
+	const auto session = _sessionWeak.get();
+	if (!session) {
+		return;
+	}
+	peer->loadUserpic();
+	_fakePeerId = peer->id;
+	_fakeFallbackColor = ColorFromPeer(peer, nullptr);
+	_fakePeerAvatar = RenderPeerAvatar(peer, kAvatarRenderSize);
+	_avatarMode = AvatarMode::Original;
+	_customAvatar = QImage();
+
+	if (std::find(
+			_resolvedSearchPeers.begin(),
+			_resolvedSearchPeers.end(),
+			peer->id) == _resolvedSearchPeers.end()) {
+		_resolvedSearchPeers.insert(_resolvedSearchPeers.begin(), peer->id);
+	}
+
+	if (_studioMode == StudioMode::LocalFake) {
+		_localOutgoing = (peer->id == session->userPeerId());
+		if (_dirOutgoingBtn && _dirIncomingBtn) {
+			_dirOutgoingBtn->setChecked(_localOutgoing);
+			_dirIncomingBtn->setChecked(!_localOutgoing);
+		}
+		if (_localShowNameInPmCheck && _history && _history->peer->isUser()) {
+			const bool otherPeerInPm = (peer->id != _history->peer->id) && !_localOutgoing;
+			if (otherPeerInPm) {
+				_localShowNameInPmCheck->setChecked(true);
+			}
+		}
+	}
+
+	if (replaceAuthorText && _fakeAuthorEdit) {
+		QSignalBlocker blocker(_fakeAuthorEdit);
+		_fakeAuthorEdit->setText(peer->name());
+	}
+	refreshAuthorHintText();
+	updateAvatarPreview();
+	schedulePreviewRebuild();
+}
+
+void QuoteBox::scheduleSearchUsernameResolve() {
+	if (!_peerSearchEdit) {
+		return;
+	}
+	const QString raw = _peerSearchEdit->text().trimmed();
+	const QString uname = ExtractLookupUsername(raw);
+	if (uname.size() < 3) {
+		_peerResolveTimer.stop();
+		return;
+	}
+	const bool isExplicit = LooksLikeExplicitUsername(raw);
+	const bool noLocalHits = (!_peerList || _peerList->count() == 0);
+	if (isExplicit || noLocalHits) {
+		_peerResolveTimer.start();
+	} else {
+		_peerResolveTimer.stop();
+	}
+}
+
+void QuoteBox::scheduleAuthorUsernameResolve() {
+	if (!_fakeAuthorEdit) {
+		return;
+	}
+	const QString raw = _fakeAuthorEdit->text().trimmed();
+	if (LooksLikeExplicitUsername(raw) && ExtractLookupUsername(raw).size() >= 3) {
+		_authorResolveTimer.start();
+	} else {
+		_authorResolveTimer.stop();
+	}
+}
+
+void QuoteBox::triggerUsernameResolve(
+		const QString &rawInput,
+		bool bindToAuthor,
+		bool replaceAuthorText) {
+	const auto session = _sessionWeak.get();
+	if (!session) {
+		return;
+	}
+	const QString uname = ExtractLookupUsername(rawInput);
+	if (uname.size() < 3) {
+		if (bindToAuthor) {
+			refreshAuthorHintText(
+				QStringLiteral("Для поиска профиля введи @username (минимум 3 символа)"),
+				true);
+		}
+		return;
+	}
+
+	if (const auto cached = session->data().peerByUsername(uname)) {
+		if (std::find(
+				_resolvedSearchPeers.begin(),
+				_resolvedSearchPeers.end(),
+				cached->id) == _resolvedSearchPeers.end()) {
+			_resolvedSearchPeers.insert(_resolvedSearchPeers.begin(), cached->id);
+		}
+		refreshPeerList();
+		if (bindToAuthor) {
+			bindResolvedAuthorPeer(cached, replaceAuthorText);
+		}
+		return;
+	}
+
+	if (bindToAuthor) {
+		refreshAuthorHintText(
+			QStringLiteral("Ищем @%1 в Telegram…").arg(uname),
+			false);
+	}
+	const int reqSeq = ++_resolveRequestSeq;
+	const auto weakSelf = base::make_weak(this);
+	ResolvePeerByUsername(
+		session,
+		rawInput,
+		[weakSelf, reqSeq, bindToAuthor, replaceAuthorText, uname](
+				PeerData *peer,
+				QString err) {
+			const auto strongSelf = weakSelf.get();
+			if (!strongSelf) {
+				return;
+			}
+			if (!peer) {
+				if (bindToAuthor && reqSeq == strongSelf->_resolveRequestSeq) {
+					strongSelf->refreshAuthorHintText(
+						err.isEmpty()
+							? QStringLiteral("Профиль @%1 не найден").arg(uname)
+							: err,
+						true);
+				}
+				return;
+			}
+			if (std::find(
+					strongSelf->_resolvedSearchPeers.begin(),
+					strongSelf->_resolvedSearchPeers.end(),
+					peer->id) == strongSelf->_resolvedSearchPeers.end()) {
+				strongSelf->_resolvedSearchPeers.insert(
+					strongSelf->_resolvedSearchPeers.begin(),
+					peer->id);
+			}
+			strongSelf->refreshPeerList();
+			if (strongSelf->_peerList && strongSelf->_peerList->count() > 0 && !bindToAuthor) {
+				strongSelf->_peerList->setCurrentRow(0);
+			}
+			if (bindToAuthor && reqSeq == strongSelf->_resolveRequestSeq) {
+				strongSelf->bindResolvedAuthorPeer(peer, replaceAuthorText);
+			}
+		});
+}
+
 void QuoteBox::applyPeerSelection(PeerId peerId) {
 	const auto session = _sessionWeak.get();
 	if (!session) {
@@ -2944,26 +3237,7 @@ void QuoteBox::applyPeerSelection(PeerId peerId) {
 	if (!peer) {
 		return;
 	}
-	_fakePeerId = peer->id;
-	_fakeFallbackColor = ColorFromPeer(peer, nullptr);
-	_fakePeerAvatar = RenderPeerAvatar(peer, kAvatarRenderSize);
-	_avatarMode = AvatarMode::Original;
-	_customAvatar = QImage();
-
-	if (_studioMode == StudioMode::LocalFake) {
-		_localOutgoing = (peer->id == session->userPeerId());
-		if (_dirOutgoingBtn && _dirIncomingBtn) {
-			_dirOutgoingBtn->setChecked(_localOutgoing);
-			_dirIncomingBtn->setChecked(!_localOutgoing);
-		}
-	}
-
-	if (_fakeAuthorEdit) {
-		QSignalBlocker blocker(_fakeAuthorEdit);
-		_fakeAuthorEdit->setText(peer->name());
-	}
-	updateAvatarPreview();
-	schedulePreviewRebuild();
+	bindResolvedAuthorPeer(peer, true);
 }
 
 QuoteSpec QuoteBox::currentSpec() const {
@@ -2975,6 +3249,16 @@ QuoteSpec QuoteBox::currentSpec() const {
 	if (_fakeMode) {
 		QuoteEntry entry;
 		entry.authorName = _fakeAuthorEdit ? _fakeAuthorEdit->text().trimmed() : QString();
+		if (LooksLikeExplicitUsername(entry.authorName) && _fakePeerId != 0) {
+			if (const auto session = _sessionWeak.get()) {
+				if (const auto peer = session->data().peerLoaded(_fakePeerId)) {
+					const auto realName = peer->name().trimmed();
+					if (!realName.isEmpty()) {
+						entry.authorName = realName;
+					}
+				}
+			}
+		}
 		if (entry.authorName.isEmpty()) {
 			entry.authorName = QStringLiteral("Аноним");
 		}
@@ -3372,10 +3656,41 @@ void QuoteBox::sendQuote() {
 	});
 }
 
+void QuoteBox::finishLocalFakeSubmit(
+		not_null<Main::Session*> session,
+		FakeMessageMeta meta) {
+	if (!_history) {
+		closeBox();
+		return;
+	}
+	const auto weakController = base::make_weak(_controller);
+	bool editedExisting = false;
+	if (_editingFakeId) {
+		if (const auto existing = session->data().message(_editingFakeId)) {
+			UpdateLocalFakeMessage(existing, std::move(meta));
+			editedExisting = true;
+		} else {
+			CreateLocalFakeMessage(_history, std::move(meta));
+		}
+	} else {
+		CreateLocalFakeMessage(_history, std::move(meta));
+	}
+
+	closeBox();
+	if (const auto controller = weakController.get()) {
+		controller->showToast(editedExisting
+			? QStringLiteral("Локальное смс обновлено")
+			: QStringLiteral("Локальное смс добавлено в чат"));
+	}
+}
+
 void QuoteBox::submitLocalFakeSingle() {
 	const auto session = _sessionWeak.get();
 	if (!session || !_history) {
 		closeBox();
+		return;
+	}
+	if (_sending) {
 		return;
 	}
 
@@ -3445,31 +3760,88 @@ void QuoteBox::submitLocalFakeSingle() {
 		meta.date = qint64(base::unixtime::now());
 	}
 
-	const auto weakController = base::make_weak(_controller);
-	bool editedExisting = false;
-	if (_editingFakeId) {
-		if (const auto existing = session->data().message(_editingFakeId)) {
-			UpdateLocalFakeMessage(existing, std::move(meta));
-			editedExisting = true;
-		} else {
-			CreateLocalFakeMessage(_history, std::move(meta));
+	const bool explicitUsername = LooksLikeExplicitUsername(meta.authorName);
+	if (explicitUsername && meta.authorPeerId == 0) {
+		const QString uname = ExtractLookupUsername(meta.authorName);
+		if (const auto cached = session->data().peerByUsername(uname)) {
+			cached->loadUserpic();
+			meta.authorPeerId = cached->id.value;
+			if (!cached->name().trimmed().isEmpty()) {
+				meta.authorName = cached->name().trimmed();
+			}
+			meta.fallbackColor = ColorFromPeer(cached, nullptr);
+			if (_history->peer->isUser()
+				&& cached->id != _history->peer->id
+				&& !meta.outgoing) {
+				meta.showSenderNameInPm = true;
+			}
+		} else if (uname.size() >= 3) {
+			_sending = true;
+			showLoading(true);
+			if (_sendButton) {
+				_sendButton->setDisabled(true);
+			}
+			const auto weakSelf = base::make_weak(this);
+			const auto weakSession = _sessionWeak;
+			ResolvePeerByUsername(
+				session,
+				meta.authorName,
+				[weakSelf, weakSession, meta = std::move(meta)](
+						PeerData *peer,
+						QString) mutable {
+					const auto strongSelf = weakSelf.get();
+					const auto strongSession = weakSession.get();
+					if (!strongSelf) {
+						return;
+					}
+					strongSelf->_sending = false;
+					strongSelf->showLoading(false);
+					if (strongSelf->_sendButton) {
+						strongSelf->_sendButton->setDisabled(false);
+					}
+					if (!strongSession || !strongSelf->_history) {
+						strongSelf->closeBox();
+						return;
+					}
+					if (peer) {
+						meta.authorPeerId = peer->id.value;
+						if (!peer->name().trimmed().isEmpty()) {
+							meta.authorName = peer->name().trimmed();
+						}
+						meta.fallbackColor = ColorFromPeer(peer, nullptr);
+						if (strongSelf->_history->peer->isUser()
+							&& peer->id != strongSelf->_history->peer->id
+							&& !meta.outgoing) {
+							meta.showSenderNameInPm = true;
+						}
+					}
+					strongSelf->finishLocalFakeSubmit(strongSession, std::move(meta));
+				});
+			return;
 		}
-	} else {
-		CreateLocalFakeMessage(_history, std::move(meta));
+	} else if (explicitUsername && meta.authorPeerId != 0) {
+		if (const auto resolved = session->data().peerLoaded(PeerId(meta.authorPeerId))) {
+			if (!resolved->name().trimmed().isEmpty()) {
+				meta.authorName = resolved->name().trimmed();
+			}
+			if (_history->peer->isUser()
+				&& resolved->id != _history->peer->id
+				&& !meta.outgoing) {
+				meta.showSenderNameInPm = true;
+			}
+		}
 	}
 
-	closeBox();
-	if (const auto controller = weakController.get()) {
-		controller->showToast(editedExisting
-			? QStringLiteral("Локальное смс обновлено")
-			: QStringLiteral("Локальное смс добавлено в чат"));
-	}
+	finishLocalFakeSubmit(session, std::move(meta));
 }
 
 void QuoteBox::submitLocalFakeBatch() {
 	const auto session = _sessionWeak.get();
 	if (!session || !_history) {
 		closeBox();
+		return;
+	}
+	if (_sending) {
 		return;
 	}
 	auto msgs = _fakeBatchPanel
@@ -3482,13 +3854,31 @@ void QuoteBox::submitLocalFakeBatch() {
 	const FullMsgId replyTarget = (_replyOriginalCheck && _replyOriginalCheck->checked())
 		? _primaryItemId
 		: FullMsgId();
-	CreateLocalFakeBatch(_history, msgs, replyTarget);
-	const auto count = int(msgs.size());
-	const auto weakController = base::make_weak(_controller);
-	closeBox();
-	if (const auto controller = weakController.get()) {
-		controller->showToast(QStringLiteral("Добавлено локальных смс: %1").arg(count));
+	_sending = true;
+	showLoading(true);
+	if (_sendButton) {
+		_sendButton->setDisabled(true);
 	}
+	const auto weakSelf = base::make_weak(this);
+	const auto weakController = base::make_weak(_controller);
+	CreateLocalFakeBatchAsync(
+		_history,
+		std::move(msgs),
+		replyTarget,
+		[weakSelf, weakController](int count) {
+			if (const auto strongSelf = weakSelf.get()) {
+				strongSelf->_sending = false;
+				strongSelf->showLoading(false);
+				if (strongSelf->_sendButton) {
+					strongSelf->_sendButton->setDisabled(false);
+				}
+				strongSelf->closeBox();
+			}
+			if (const auto controller = weakController.get()) {
+				controller->showToast(
+					QStringLiteral("Добавлено локальных смс: %1").arg(count));
+			}
+		});
 }
 
 } // namespace

@@ -2275,4 +2275,145 @@ QJsonObject BuildTemplateEmojiDoc(
 	return doc;
 }
 
+std::vector<LayerHitCandidate> CollectHitCandidates(const QJsonObject &root) {
+	std::vector<LayerHitCandidate> out;
+	const auto assets = root.value(QStringLiteral("assets")).toArray();
+
+	auto findAssetIndex = [&](const QString &refId) -> int {
+		if (refId.isEmpty()) {
+			return -1;
+		}
+		for (int a = 0; a < assets.size(); ++a) {
+			const auto asset = assets[a].toObject();
+			if (asset.value(QStringLiteral("id")).toString() == refId
+				&& asset.contains(QStringLiteral("layers"))) {
+				return a;
+			}
+		}
+		return -1;
+	};
+
+	auto collectScope = [&](
+			auto &&self,
+			int scopeIdx,
+			const QJsonArray &layers,
+			int parentPrecompIdx,
+			int depth) -> void {
+		if (depth > 8) {
+			return;
+		}
+		for (int i = 0; i < layers.size(); ++i) {
+			const auto l = layers[i].toObject();
+			if (l.value(QStringLiteral("hd")).toBool(false)) {
+				continue;
+			}
+			// Matte donors (td > 0) only mask the layer beneath them and render nothing on their own.
+			if (l.value(QStringLiteral("td")).toInt(0) > 0) {
+				continue;
+			}
+			const int ty = l.value(QStringLiteral("ty")).toInt(4);
+			// Skip Null (3) and Camera (13) utility layers.
+			if (ty == 3 || ty == 13) {
+				continue;
+			}
+			const int ind = l.value(QStringLiteral("ind")).toInt(i + 1);
+			QString name = l.value(QStringLiteral("nm")).toString();
+			if (name.isEmpty()) {
+				name = QStringLiteral("Layer %1").arg(ind);
+			}
+			if (ty == 0) {
+				const int assetIdx = findAssetIndex(l.value(QStringLiteral("refId")).toString());
+				if (assetIdx >= 0) {
+					const auto subLayers = assets[assetIdx].toObject().value(QStringLiteral("layers")).toArray();
+					const auto before = out.size();
+					self(self, assetIdx, subLayers, (parentPrecompIdx >= 0) ? parentPrecompIdx : i, depth + 1);
+					if (out.size() > before) {
+						continue;
+					}
+				}
+			}
+			LayerHitCandidate c;
+			c.scopeIdx = scopeIdx;
+			c.arrayIndex = i;
+			c.ind = ind;
+			c.name = std::move(name);
+			c.parentPrecompArrayIdx = parentPrecompIdx;
+			out.push_back(std::move(c));
+		}
+	};
+
+	collectScope(collectScope, -1, root.value(QStringLiteral("layers")).toArray(), -1, 0);
+	return out;
+}
+
+QJsonObject BuildIsolatedLayerJson(
+		const QJsonObject &root,
+		int scopeIdx,
+		int layerArrayIdx,
+		bool revealIfHidden) {
+	QJsonObject copy = root;
+	QJsonArray topLayers = copy.value(QStringLiteral("layers")).toArray();
+	QJsonArray assets = copy.value(QStringLiteral("assets")).toArray();
+
+	auto isolateArray = [&](QJsonArray &arr, int keepIdx) {
+		if (keepIdx < 0 || keepIdx >= arr.size()) {
+			return;
+		}
+		const auto keptObj = arr[keepIdx].toObject();
+		const int matteMode = keptObj.value(QStringLiteral("tt")).toInt(0);
+		const bool keepPrevMatteDonor = (matteMode > 0 && keepIdx > 0);
+		for (int i = 0; i < arr.size(); ++i) {
+			QJsonObject l = arr[i].toObject();
+			if (i == keepIdx) {
+				if (revealIfHidden) {
+					l.remove(QStringLiteral("hd"));
+				}
+			} else if (keepPrevMatteDonor && i == keepIdx - 1) {
+				if (revealIfHidden) {
+					l.remove(QStringLiteral("hd"));
+				}
+			} else if (l.value(QStringLiteral("ty")).toInt(4) != 3) {
+				// Preserve Null layers so parent transform chains remain intact.
+				l.insert(QStringLiteral("hd"), true);
+			}
+			arr[i] = l;
+		}
+	};
+
+	if (scopeIdx < 0) {
+		isolateArray(topLayers, layerArrayIdx);
+	} else if (scopeIdx < assets.size()) {
+		QJsonObject asset = assets[scopeIdx].toObject();
+		QJsonArray subLayers = asset.value(QStringLiteral("layers")).toArray();
+		isolateArray(subLayers, layerArrayIdx);
+		asset.insert(QStringLiteral("layers"), subLayers);
+		assets[scopeIdx] = asset;
+
+		const QString targetRefId = asset.value(QStringLiteral("id")).toString();
+		for (int i = 0; i < topLayers.size(); ++i) {
+			QJsonObject l = topLayers[i].toObject();
+			const int ty = l.value(QStringLiteral("ty")).toInt(4);
+			const bool isTargetPrecomp = (ty == 0 && l.value(QStringLiteral("refId")).toString() == targetRefId);
+			const bool isNextPrecompMatteDonor = (i + 1 < topLayers.size()) && [&] {
+				const auto nxt = topLayers[i + 1].toObject();
+				return nxt.value(QStringLiteral("ty")).toInt(4) == 0
+					&& nxt.value(QStringLiteral("refId")).toString() == targetRefId
+					&& nxt.value(QStringLiteral("tt")).toInt(0) > 0;
+			}();
+			if (isTargetPrecomp || isNextPrecompMatteDonor) {
+				if (revealIfHidden) {
+					l.remove(QStringLiteral("hd"));
+				}
+			} else if (ty != 3) {
+				l.insert(QStringLiteral("hd"), true);
+			}
+			topLayers[i] = l;
+		}
+		copy.insert(QStringLiteral("assets"), assets);
+	}
+
+	copy.insert(QStringLiteral("layers"), topLayers);
+	return copy;
+}
+
 } // namespace Xenongram::LottieEdit

@@ -408,7 +408,10 @@ void CustomEmojiLoader::check() {
 	const auto type = isOverridden
 		? StickerType::Tgs
 		: document->sticker()->type;
-	auto generator = [=, bytes = isOverridden ? overrideBytes : Lottie::ReadContent(data, filepath)]()
+	auto generator = [=, bytes = Xenongram::ResolveEmojiLottieBytes(
+		document->id,
+		media->bytes(),
+		document->filepath())]()
 	-> std::unique_ptr<Ui::FrameGenerator> {
 		switch (type) {
 		case StickerType::Tgs:

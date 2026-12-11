@@ -587,7 +587,7 @@ void FakeBatchPanel::addRow(const FakeTemplateMessage &initial, bool focusText) 
 	// Custom author input (only shown for CustomName).
 	w.customAuthorEdit = new QLineEdit(card);
 	w.customAuthorEdit->setObjectName(QStringLiteral("XenonInput"));
-	w.customAuthorEdit->setPlaceholderText(QStringLiteral("Имя отправителя…"));
+	w.customAuthorEdit->setPlaceholderText(QStringLiteral("Имя или @username (найдёт профиль)…"));
 	w.customAuthorEdit->setText(initial.customAuthorName);
 	cardLayout->addWidget(w.customAuthorEdit);
 

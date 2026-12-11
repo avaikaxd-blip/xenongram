@@ -81,13 +81,12 @@ auto LottieFromDocument(
 		uint8 keyShift,
 		QSize box) {
 	const auto document = media->owner();
-	const auto overrideBytes = Xenongram::GetEmojiOverrideTgs(document->id);
-	const auto data = media->bytes();
-	const auto filepath = document->filepath();
-	const auto content = overrideBytes.isEmpty()
-		? Lottie::ReadContent(data, filepath)
-		: overrideBytes;
-	if (!overrideBytes.isEmpty()
+	const auto hasOverride = Xenongram::HasEmojiOverride(document->id);
+	const auto content = Xenongram::ResolveEmojiLottieBytes(
+		document->id,
+		media->bytes(),
+		document->filepath());
+	if (hasOverride
 		|| box.width() * box.height() > kDontCacheLottieAfterArea) {
 		// Don't use frame caching for overridden emoji or large stickers.
 		return method(
@@ -200,6 +199,14 @@ std::unique_ptr<Lottie::SinglePlayer> LottieThumbnail(
 			media->owner()->filepath());
 	if (content.isEmpty()) {
 		return nullptr;
+	}
+	if (!thumb && media && Xenongram::HasEmojiOverride(media->owner()->id)) {
+		return std::make_unique<Lottie::SinglePlayer>(
+			content,
+			Lottie::FrameRequest{ box },
+			Lottie::Quality::Default,
+			nullptr,
+			std::move(renderer));
 	}
 	const auto method = [](auto &&...args) {
 		return std::make_unique<Lottie::SinglePlayer>(

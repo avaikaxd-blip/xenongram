@@ -11,6 +11,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 class History;
 class HistoryItem;
 
+namespace Main {
+class Session;
+} // namespace Main
+
 namespace Ui {
 class ChatStyle;
 } // namespace Ui
@@ -37,6 +41,18 @@ void CreateLocalFakeBatch(
 	not_null<History*> history,
 	const std::vector<FakeTemplateMessage> &messages,
 	FullMsgId chatReplyTarget = {});
+
+[[nodiscard]] bool LooksLikeExplicitUsername(const QString &input);
+[[nodiscard]] QString ExtractLookupUsername(const QString &input);
+void ResolvePeerByUsername(
+	not_null<Main::Session*> session,
+	const QString &rawUsername,
+	Fn<void(PeerData*, QString)> done);
+void CreateLocalFakeBatchAsync(
+	not_null<History*> history,
+	std::vector<FakeTemplateMessage> messages,
+	FullMsgId chatReplyTarget,
+	Fn<void(int createdCount)> done);
 
 HistoryItem *UpdateLocalFakeMessage(
 	not_null<HistoryItem*> item,

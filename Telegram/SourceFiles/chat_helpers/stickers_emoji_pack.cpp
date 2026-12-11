@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/text_isolated_emoji.h"
 #include "ui/emoji_config.h"
 #include "ui/rect.h"
+#include "xenongram/xenongram_emoji_overrides.h"
 
 #include "styles/style_chat.h"
 
@@ -306,6 +307,12 @@ std::unique_ptr<Lottie::SinglePlayer> EmojiPack::effectPlayer(
 	const auto request = Lottie::FrameRequest{
 		size * style::DevicePixelRatio(),
 	};
+	if (Xenongram::HasEmojiOverride(document->id)) {
+		return std::make_unique<Lottie::SinglePlayer>(
+			Xenongram::ResolveEmojiLottieBytes(document->id, data, filepath),
+			request,
+			Lottie::Quality::High);
+	}
 	auto &weakProvider = _sharedProviders[{ document, type }];
 	auto shared = [&] {
 		if (const auto result = weakProvider.lock()) {

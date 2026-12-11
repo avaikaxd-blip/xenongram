@@ -184,4 +184,22 @@ void ApplyPixelateEffect(
 	int layerArrayIdx = -1);
 void RetimeSpeed(QJsonObject &root, double speedMultiplier);
 
+// Interactive canvas hit-testing & isolated single-layer preview
+struct LayerHitCandidate {
+	int scopeIdx = -1;
+	int arrayIndex = -1;
+	int ind = -1;
+	QString name;
+	int parentPrecompArrayIdx = -1;
+};
+
+[[nodiscard]] std::vector<LayerHitCandidate> CollectHitCandidates(
+	const QJsonObject &root);
+
+[[nodiscard]] QJsonObject BuildIsolatedLayerJson(
+	const QJsonObject &root,
+	int scopeIdx,
+	int layerArrayIdx,
+	bool revealIfHidden = false);
+
 } // namespace Xenongram::LottieEdit

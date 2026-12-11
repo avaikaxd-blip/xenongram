@@ -41,7 +41,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 namespace HistoryView {
 namespace {
 
-constexpr auto kDeletedTrashWidth = 14;
+constexpr auto kDeletedTrashWidth = 16;
 
 [[nodiscard]] QString SchedulePeriodText(TimeId period) {
 	struct Entry {
@@ -156,6 +156,7 @@ int BottomInfo::firstLineWidth() const {
 
 bool BottomInfo::isWide() const {
 	return (_data.flags & Data::Flag::Edited)
+		|| (_data.flags & Data::Flag::Deleted)
 		|| _data.scheduleRepeatPeriod
 		|| !_data.author.isEmpty()
 		|| !_views.isEmpty()
@@ -297,6 +298,7 @@ void BottomInfo::paint(
 		return leftToRight ? (2 * left + icon.width()) : outerWidth;
 	};
 
+	const auto datePen = p.pen();
 	auto right = position.x() + width();
 	const auto firstLineBottom = position.y() + st::msgDateFont->height;
 	if (_data.flags & Data::Flag::OutLayout) {
@@ -329,15 +331,20 @@ void BottomInfo::paint(
 
 	if (_data.flags & Data::Flag::Deleted) {
 		right -= kDeletedTrashWidth;
-		const auto iconX = leftToRight
-			? (right + 1)
-			: (outerWidth - right - kDeletedTrashWidth + 1);
-		const auto iconY = position.y()
-			+ (st::msgDateFont->height - 11) / 2;
+		const bool mirrorRtl = style::RightToLeft() && !leftToRight;
+		const qreal iconSize = 11.0;
+		const qreal iconX = mirrorRtl
+			? qreal(outerWidth - right - kDeletedTrashWidth + 2)
+			: qreal(right + 2);
+		const qreal iconY = position.y()
+			+ std::max<qreal>(
+				1.0,
+				qreal(st::msgDateFont->ascent) - iconSize + 0.5);
 		Xenongram::PaintDeletedTrashIcon(
 			p,
-			QRectF(iconX, iconY, 11.0, 11.0),
-			p.pen().color());
+			QRectF(iconX, iconY, iconSize, iconSize),
+			datePen.color());
+		p.setPen(datePen);
 	}
 
 	if (_data.flags & Data::Flag::Silent) {
