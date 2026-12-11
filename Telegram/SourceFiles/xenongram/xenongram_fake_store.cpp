@@ -16,6 +16,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "history/history.h"
 #include "history/history_item.h"
 #include "history/history_item_components.h"
+#include "history/view/history_view_element.h"
 #include "history/view/history_view_fake_items.h"
 #include "main/main_session.h"
 #include "ui/chat/chat_style.h"
