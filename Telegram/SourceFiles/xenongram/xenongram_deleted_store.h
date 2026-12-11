@@ -7,6 +7,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QRectF>
 #include <QtGui/QColor>
 
+#include <functional>
+
 class History;
 class HistoryItem;
 class Painter;
@@ -44,7 +46,8 @@ void PermanentlyEraseDeletedItem(not_null<HistoryItem*> item);
 void EnsureDeletedMessagesLoaded(
 	not_null<History*> history,
 	TimeId firstDate,
-	TimeId lastDate);
+	TimeId lastDate,
+	const std::function<void(not_null<HistoryItem*>)> &insertToBlocks);
 void ForgetDeletedItem(not_null<const HistoryItem*> item);
 void EraseDeletedForHistory(not_null<History*> history);
 void UnregisterDeletedSession(not_null<Main::Session*> session);

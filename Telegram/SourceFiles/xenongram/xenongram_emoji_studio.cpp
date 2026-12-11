@@ -139,14 +139,14 @@ public:
 			_renderer);
 
 		_player->updates(
-		) | rpl::on_next_error([=](Lottie::Update update) {
-			if (const auto *info = std::get_if<Lottie::Information>(&update.data)) {
+		) | rpl::on_next_error([=](Lottie::Update upd) {
+			if (const auto *info = std::get_if<Lottie::Information>(&upd.data)) {
 				_totalFrames = std::max(1, info->framesCount);
 				if (onFrameUpdated) {
 					onFrameUpdated(_currentFrame, _totalFrames);
 				}
 				update();
-			} else if (std::holds_alternative<Lottie::DisplayFrameRequest>(update.data)) {
+			} else if (std::holds_alternative<Lottie::DisplayFrameRequest>(upd.data)) {
 				if (_playing) {
 					update();
 				}

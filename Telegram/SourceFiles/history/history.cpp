@@ -4296,7 +4296,13 @@ void History::checkLocalMessages() {
 		return (date >= firstDate && date < lastDate);
 	};
 	Xenongram::EnsureFakeMessagesLoaded(this);
-	Xenongram::EnsureDeletedMessagesLoaded(this, firstDate, lastDate);
+	Xenongram::EnsureDeletedMessagesLoaded(
+		this,
+		firstDate,
+		lastDate,
+		[&](not_null<HistoryItem*> item) {
+			insertMessageToBlocks(item);
+		});
 	for (const auto &item : _clientSideMessages) {
 		if (!item->mainView() && goodDate(item->date())) {
 			insertMessageToBlocks(item);

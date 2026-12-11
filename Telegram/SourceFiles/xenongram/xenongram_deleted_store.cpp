@@ -479,7 +479,11 @@ void PermanentlyEraseDeletedItem(not_null<HistoryItem*> item) {
 void EnsureDeletedMessagesLoaded(
 		not_null<History*> history,
 		TimeId firstDate,
-		TimeId lastDate) {
+		TimeId lastDate,
+		const std::function<void(not_null<HistoryItem*>)> &insertToBlocks) {
+	if (!insertToBlocks) {
+		return;
+	}
 	auto &session = history->session();
 	auto &state = StateFor(&session);
 	const auto goodDate = [&](TimeId date) {
@@ -493,7 +497,7 @@ void EnsureDeletedMessagesLoaded(
 		for (const auto msgId : idsCopy) {
 			if (const auto item = history->owner().message(history->peer->id, msgId)) {
 				if (!item->mainView() && item->isXenongramDeleted() && goodDate(item->date())) {
-					history->insertMessageToBlocks(item);
+					insertToBlocks(item);
 				}
 			}
 		}
@@ -521,7 +525,7 @@ void EnsureDeletedMessagesLoaded(
 				liveLocal != state.materializedLocalIds.end()) {
 			if (const auto item = history->owner().message(history->peer->id, liveLocal->second)) {
 				if (!item->mainView() && goodDate(item->date())) {
-					history->insertMessageToBlocks(item);
+					insertToBlocks(item);
 				}
 				continue;
 			}
@@ -561,7 +565,7 @@ void EnsureDeletedMessagesLoaded(
 		}
 		state.materializedLocalIds[sourceId] = localId;
 		state.livePreservedByPeer[history->peer->id].emplace(localId);
-		history->insertMessageToBlocks(created);
+		insertToBlocks(created);
 	}
 }
 
