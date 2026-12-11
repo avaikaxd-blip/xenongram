@@ -491,8 +491,10 @@ protected:
 				p.drawImage(drawRect, _frame);
 				if (_deletedPreview) {
 					// Draw bottom-right trash icon + clock badge inside the faded bubble preview.
-					const int pillW = 68;
-					const int pillW = std::max(54, timeW + 30);
+					QFont tf = font();
+					tf.setPixelSize(11);
+					const int timeW = QFontMetrics(tf).horizontalAdvance(_previewTimeText);
+					const int pillW = std::max(58, timeW + 30);
 					const int pillH = 22;
 					const QRect pillRect(
 						drawRect.right() - pillW - 8,
@@ -506,8 +508,6 @@ protected:
 						p,
 						QRectF(pillRect.left() + 5, pillRect.top() + 3.5, 14.5, 14.5),
 						QColor(242, 108, 124));
-					QFont tf = font();
-					tf.setPixelSize(11);
 					p.setFont(tf);
 					p.setPen(QColor(232, 234, 242));
 					p.drawText(
