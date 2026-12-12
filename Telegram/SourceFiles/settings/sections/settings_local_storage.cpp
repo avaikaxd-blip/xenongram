@@ -1279,6 +1279,7 @@ void LocalStorage::ClearButton::paintEvent(QPaintEvent *e) {
 	p.drawRoundedRect(rect(), radius, radius);
 
 	if (!disabled) {
+		p.save();
 		const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 		const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
 		auto gloss = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.center().y()));
@@ -1293,6 +1294,7 @@ void LocalStorage::ClearButton::paintEvent(QPaintEvent *e) {
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(QBrush(rim), 1.0));
 		p.drawRoundedRect(rf, radius, radius);
+		p.restore();
 	}
 
 	if (!disabled) {

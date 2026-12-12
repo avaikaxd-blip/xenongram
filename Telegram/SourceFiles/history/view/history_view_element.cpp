@@ -291,12 +291,7 @@ void KeyboardStyle::paintButtonBg(
 				normal ? sti->msgServiceBg : colored.color(),
 				corners);
 			const auto rf = QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5);
-			const auto path = Ui::ComplexRoundedRectPath(
-				rf,
-				radiuses[0],
-				radiuses[1],
-				radiuses[2],
-				radiuses[3]);
+			const auto &path = _cachedOutline[key];
 			auto hq = PainterHighQualityEnabler(painter);
 			const auto isDark = (st::windowBg->c.lightness() < 128);
 			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));

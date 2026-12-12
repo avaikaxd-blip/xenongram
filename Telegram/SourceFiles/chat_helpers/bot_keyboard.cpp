@@ -163,13 +163,9 @@ void Style::paintButtonBg(
 	}
 	if (rect.width() >= 14 && rect.height() >= 14) {
 		p.save();
-		const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
-		const auto outline = Ui::ComplexRoundedRectPath(
-			rf,
-			std::max(0, tl - 1),
-			std::max(0, tr - 1),
-			std::max(0, bl - 1),
-			std::max(0, br - 1));
+		const auto ir = rect.adjusted(0, 0, -1, -1);
+		const auto rf = QRectF(ir);
+		const auto outline = Ui::ComplexRoundedRectPath(ir, tl, tr, bl, br);
 		const auto isDark = Xenongram::Theme::IsDarkPalette();
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
