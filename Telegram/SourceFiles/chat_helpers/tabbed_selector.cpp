@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -1004,6 +1005,18 @@ void TabbedSelector::paintContent(QPainter &p) {
 			p.fillRect(0, 0, width(), _tabsSlider->height(), _st.bg);
 		}
 		p.fillRect(0, _footerTop, width(), _st.footer, footerBg);
+	}
+	if (_tabsSlider && !_dropDown) {
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			QRect(0, 0, width(), _tabsSlider->height()),
+			true);
+	}
+	if (!_noFooter) {
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			QRect(0, _footerTop, width(), _st.footer),
+			false);
 	}
 
 	auto sidesTop = marginTop();

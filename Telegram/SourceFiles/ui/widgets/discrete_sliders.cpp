@@ -8,6 +8,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/discrete_sliders.h"
 
 #include "ui/effects/ripple_animation.h"
+#include "ui/painter.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_widgets.h"
 
@@ -441,6 +443,18 @@ void SettingsSlider::paintEvent(QPaintEvent *e) {
 			bar->paint(p, rect);
 		} else {
 			p.fillRect(rect, active ? _st.barFgActive : _st.barFg);
+		}
+		if (active && rect.width() > 6 && rect.height() >= 2) {
+			auto hq = PainterHighQualityEnabler(p);
+			const auto rf = QRectF(rect);
+			const auto acc = Xenongram::Theme::GlassAccent(st::windowBgActive->c);
+			auto sheen = QLinearGradient(rf.topLeft(), rf.bottomLeft());
+			sheen.setColorAt(0.0, QColor(255, 255, 255, 100));
+			sheen.setColorAt(0.7, QColor(acc.red(), acc.green(), acc.blue(), 42));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(sheen);
+			p.drawRoundedRect(rf, _st.barRadius, _st.barRadius);
 		}
 	};
 	enumerateSections([&](Section &section) {

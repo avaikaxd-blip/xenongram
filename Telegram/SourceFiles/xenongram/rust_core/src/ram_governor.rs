@@ -49,48 +49,48 @@ fn compute_tier_thresholds(total_ram_kb: u64, window_minimized: bool) -> TierThr
     if window_minimized {
         if low_ram {
             TierThresholds {
-                trim_anon_kb: 160 * 1024,
-                trim_rss_kb: 280 * 1024,
-                unload_anon_kb: 220 * 1024,
-                unload_rss_kb: 360 * 1024,
-                heavy_anon_kb: 250 * 1024,
-                heavy_rss_kb: 400 * 1024,
-                deep_anon_kb: 300 * 1024,
-                deep_rss_kb: 460 * 1024,
+                trim_anon_kb: 110 * 1024,
+                trim_rss_kb: 200 * 1024,
+                unload_anon_kb: 150 * 1024,
+                unload_rss_kb: 250 * 1024,
+                heavy_anon_kb: 175 * 1024,
+                heavy_rss_kb: 280 * 1024,
+                deep_anon_kb: 210 * 1024,
+                deep_rss_kb: 330 * 1024,
             }
         } else {
             TierThresholds {
-                trim_anon_kb: 240 * 1024,
-                trim_rss_kb: 420 * 1024,
-                unload_anon_kb: 340 * 1024,
-                unload_rss_kb: 560 * 1024,
-                heavy_anon_kb: 380 * 1024,
-                heavy_rss_kb: 620 * 1024,
-                deep_anon_kb: 440 * 1024,
-                deep_rss_kb: 700 * 1024,
+                trim_anon_kb: 140 * 1024,
+                trim_rss_kb: 240 * 1024,
+                unload_anon_kb: 190 * 1024,
+                unload_rss_kb: 320 * 1024,
+                heavy_anon_kb: 225 * 1024,
+                heavy_rss_kb: 370 * 1024,
+                deep_anon_kb: 270 * 1024,
+                deep_rss_kb: 430 * 1024,
             }
         }
     } else if low_ram {
         TierThresholds {
-            trim_anon_kb: 360 * 1024,
-            trim_rss_kb: 540 * 1024,
-            unload_anon_kb: 480 * 1024,
-            unload_rss_kb: 700 * 1024,
-            heavy_anon_kb: 540 * 1024,
-            heavy_rss_kb: 780 * 1024,
-            deep_anon_kb: 620 * 1024,
-            deep_rss_kb: 880 * 1024,
+            trim_anon_kb: 240 * 1024,
+            trim_rss_kb: 390 * 1024,
+            unload_anon_kb: 320 * 1024,
+            unload_rss_kb: 490 * 1024,
+            heavy_anon_kb: 380 * 1024,
+            heavy_rss_kb: 560 * 1024,
+            deep_anon_kb: 450 * 1024,
+            deep_rss_kb: 640 * 1024,
         }
     } else {
         TierThresholds {
-            trim_anon_kb: 600 * 1024,
-            trim_rss_kb: 900 * 1024,
-            unload_anon_kb: 820 * 1024,
-            unload_rss_kb: 1_200 * 1024,
-            heavy_anon_kb: 960 * 1024,
-            heavy_rss_kb: 1_400 * 1024,
-            deep_anon_kb: 1_150 * 1024,
-            deep_rss_kb: 1_650 * 1024,
+            trim_anon_kb: 320 * 1024,
+            trim_rss_kb: 520 * 1024,
+            unload_anon_kb: 440 * 1024,
+            unload_rss_kb: 680 * 1024,
+            heavy_anon_kb: 520 * 1024,
+            heavy_rss_kb: 790 * 1024,
+            deep_anon_kb: 620 * 1024,
+            deep_rss_kb: 920 * 1024,
         }
     }
 }
@@ -297,22 +297,33 @@ mod tests {
     #[test]
     fn pressure_triggers_and_respects_cooldowns() {
         reset_timers();
-        let a1 = evaluate_governor_actions(10_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        let a1 = evaluate_governor_actions(10_000, 500 * 1024, 700 * 1024, 3_200 * 1024, false, false);
         assert_eq!(a1, 1 | 2 | 4 | 8);
 
         // Immediately afterwards, cooldown blocks repeated thrashing.
-        let a2 = evaluate_governor_actions(15_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        let a2 = evaluate_governor_actions(15_000, 500 * 1024, 700 * 1024, 3_200 * 1024, false, false);
         assert_eq!(a2, 0);
 
         // After 25s (>20s trim cooldown, <35s unload), only trim triggers.
-        let a3 = evaluate_governor_actions(35_000, 700 * 1024, 950 * 1024, 3_200 * 1024, false, false);
+        let a3 = evaluate_governor_actions(35_000, 500 * 1024, 700 * 1024, 3_200 * 1024, false, false);
         assert_eq!(a3, 1);
     }
 
     #[test]
     fn minimized_uses_tighter_thresholds() {
         reset_timers();
-        let actions = evaluate_governor_actions(10_000, 320 * 1024, 480 * 1024, 3_200 * 1024, true, false);
+        let actions = evaluate_governor_actions(10_000, 230 * 1024, 350 * 1024, 3_200 * 1024, true, false);
         assert_eq!(actions, 1 | 2 | 4 | 8);
+    }
+
+    #[test]
+    fn high_ram_tier_triggers_much_earlier_than_legacy_gigabyte_cap() {
+        reset_timers();
+        let active = evaluate_governor_actions(10_000, 640 * 1024, 940 * 1024, 16_000 * 1024, false, false);
+        assert_eq!(active, 1 | 2 | 4 | 8);
+
+        reset_timers();
+        let minimized = evaluate_governor_actions(20_000, 280 * 1024, 440 * 1024, 16_000 * 1024, true, false);
+        assert_eq!(minimized, 1 | 2 | 4 | 8);
     }
 }

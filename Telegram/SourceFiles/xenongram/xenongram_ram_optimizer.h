@@ -8,6 +8,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QColor>
 #include <QtGui/QImage>
 
+#include <rpl/producer.h>
+
 namespace Main {
 class Session;
 } // namespace Main
@@ -37,6 +39,7 @@ void InitRamGovernor(Main::Session *session, Window::SessionController *controll
 void SetWindowMinimizedState(bool minimized);
 void ForceDeepMinimizeFlush();
 void ScheduleMemoryTrim(bool urgent = false);
+[[nodiscard]] rpl::producer<> DeepMemoryTrimRequests();
 [[nodiscard]] quint64 CurrentProcessRssKb();
 
 [[nodiscard]] bool BoxBlurRgbaInPlace(QImage &image, int radius, int passes);

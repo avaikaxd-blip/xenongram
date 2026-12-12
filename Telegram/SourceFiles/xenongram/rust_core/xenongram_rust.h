@@ -113,6 +113,8 @@ uint32_t xg_anim_current_pressure();
 uint32_t xg_anim_lottie_pace_ms(uint32_t active_count, uint64_t now_ms);
 uint64_t xg_anim_quantize_emoji_ms(uint64_t now_ms, uint64_t target_ms, uint32_t active_bunches);
 uint32_t xg_anim_backdrop_interval_ms(bool is_geometry_moving);
+uint32_t xg_anim_max_sticker_inits_per_frame(uint64_t now_ms);
+bool xg_anim_can_start_media_decode(uint64_t now_ms);
 
 // Linux multi-tier RAM governor & thread scratch reclaimer.
 uint64_t xg_process_rss_kb();

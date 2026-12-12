@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_calls.h"
 #include "styles/style_chat_helpers.h" // style::GroupCallUserpics
 #include "styles/style_layers.h"
+#include "xenongram/xenongram_theme.h"
 
 namespace Calls {
 
@@ -826,6 +827,14 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		? _groupBrush
 		: (_muted ? st::callBarBgMuted : st::callBarBg);
 	p.fillRect(e->rect(), std::move(brush));
+	if (height() >= 8) {
+		auto hq = PainterHighQualityEnabler(p);
+		auto sheen = QLinearGradient(QPointF(0, 0), QPointF(0, height() * 0.6));
+		sheen.setColorAt(0.0, QColor(255, 255, 255, 42));
+		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.fillRect(e->rect(), sheen);
+		p.fillRect(0, height() - 1, width(), 1, QColor(255, 255, 255, 58));
+	}
 
 	if (_userpicsWidth) {
 		const auto size = st::groupCallTopBarUserpics.size;

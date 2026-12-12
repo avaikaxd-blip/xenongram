@@ -39,6 +39,7 @@ struct AccentPalette {
 void LoadThemePreferences(const QString &workingDir);
 void SaveThemePreferences();
 
+[[nodiscard]] bool IsDarkPalette();
 [[nodiscard]] QColor DefaultAccentColor();
 [[nodiscard]] QColor AccentColor();
 [[nodiscard]] AccentPalette CurrentAccentPalette();

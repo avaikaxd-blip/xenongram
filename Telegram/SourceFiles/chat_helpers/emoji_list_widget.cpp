@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "emoji_suggestions_data.h"
 #include "emoji_suggestions_helper.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "lang/lang_keys.h"
 #include "layout/layout_position.h"
 #include "main/main_session.h"
@@ -577,6 +578,11 @@ EmojiListWidget::EmojiListWidget(
 	}) | rpl::on_next([=] {
 		refreshCustom();
 		resizeToWidth(width());
+	}, lifetime());
+
+	Xenongram::DeepMemoryTrimRequests(
+	) | rpl::on_next([=] {
+		unloadAllCustom();
 	}, lifetime());
 
 	session().data().stickers().updated(

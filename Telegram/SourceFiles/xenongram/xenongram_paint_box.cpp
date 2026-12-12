@@ -1603,14 +1603,18 @@ private:
 			"border-radius: 6px; font-weight: bold; }"
 			"QToolButton:hover { background: %2; }").arg(accHex, hovHex, fgHex));
 
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		auto *cancelBtn = new QToolButton(m_textBar);
 		cancelBtn->setText(QStringLiteral("✕"));
 		cancelBtn->setToolTip(QStringLiteral("Отменить ввод (Esc)"));
 		cancelBtn->setFixedSize(26, 26);
-		cancelBtn->setStyleSheet(QStringLiteral(
-			"QToolButton { background: #1D1F2B; color: #EBEBF4; border: 1px solid rgba(255,255,255,0.14); "
-			"border-radius: 6px; }"
-			"QToolButton:hover { background: #292C3C; }"));
+		cancelBtn->setStyleSheet(isDark
+			? QStringLiteral(
+				"QToolButton { background: #191C28; color: #EBEBF4; border: 1px solid rgba(255,255,255,0.14); border-radius: 6px; }"
+				"QToolButton:hover { background: #232735; }")
+			: QStringLiteral(
+				"QToolButton { background: #EDF1F9; color: #141824; border: 1px solid rgba(18,28,48,0.16); border-radius: 6px; }"
+				"QToolButton:hover { background: #E2E8F4; }"));
 
 		row->addWidget(m_textInput);
 		row->addWidget(applyBtn);
@@ -1758,20 +1762,28 @@ protected:
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QString accHex = pal.primary.name(QColor::HexRgb);
 
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		m_root = new QWidget(this);
 		m_root->setObjectName(QStringLiteral("XenonStudioRoot"));
 		Xenongram::ApplyObsidianDarkPalette(m_root);
 		m_root->setStyleSheet(Xenongram::StudioModalStyleSheet() + QStringLiteral(
-			"QLabel { color: #C9CDE0; font-size: 12px; background: transparent; }"
-			"QCheckBox { color: #E2E4F0; font-size: 11px; spacing: 6px; }"
-			"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid #4C5066; background: #0D0E15; }"
+			"QLabel { color: %2; font-size: 12px; background: transparent; }"
+			"QCheckBox { color: %3; font-size: 11px; spacing: 6px; }"
+			"QCheckBox::indicator { width: 14px; height: 14px; border-radius: 4px; border: 1.5px solid %4; background: %5; }"
 			"QCheckBox::indicator:checked { border-color: %1; background: %1; }"
-			"QSlider::groove:horizontal { height: 5px; background: #232534; border-radius: 2px; }"
+			"QSlider::groove:horizontal { height: 5px; background: %6; border-radius: 2px; }"
 			"QSlider::sub-page:horizontal { background: %1; border-radius: 2px; }"
-			"QSlider::handle:horizontal { background: #F5F6FA; border: 2px solid %1; width: 13px; height: 13px; margin: -4px 0; border-radius: 7px; }"
-			"QComboBox, QSpinBox { background: #0D0E16; color: #F4F5FA; border: 1px solid rgba(255,255,255,0.14); "
-			"border-radius: 6px; padding: 3px 6px; font-size: 11px; }"
-			"QComboBox:focus, QSpinBox:focus { border-color: %1; }").arg(accHex));
+			"QSlider::handle:horizontal { background: #FFFFFF; border: 2px solid %1; width: 13px; height: 13px; margin: -4px 0; border-radius: 7px; }"
+			"QComboBox, QSpinBox { background: %5; color: %3; border: 1px solid %7; "
+			"border-radius: 7px; padding: 3px 6px; font-size: 11px; }"
+			"QComboBox:focus, QSpinBox:focus { border-color: %1; }").arg(
+			accHex,
+			isDark ? QStringLiteral("#C9CDE0") : QStringLiteral("#252D40"),
+			isDark ? QStringLiteral("#E2E4F0") : QStringLiteral("#141824"),
+			isDark ? QStringLiteral("#525870") : QStringLiteral("#9BA5BA"),
+			isDark ? QStringLiteral("#0D0F17") : QStringLiteral("#F8FAFE"),
+			isDark ? QStringLiteral("#232736") : QStringLiteral("#D7DFEE"),
+			isDark ? QStringLiteral("rgba(255,255,255,0.14)") : QStringLiteral("rgba(18,28,48,0.16)")));
 
 		auto *mainLayout = new QVBoxLayout(m_root);
 		mainLayout->setContentsMargins(10, 4, 10, 8);
@@ -1790,7 +1802,9 @@ protected:
 		scrollArea->setAlignment(Qt::AlignCenter);
 		Xenongram::ApplyObsidianDarkPalette(scrollArea);
 		scrollArea->setStyleSheet(QStringLiteral(
-			"QScrollArea { background: #0C0D14; border: 1px solid rgba(255,255,255,0.10); border-radius: 10px; }"));
+			"QScrollArea { background: %1; border: 1px solid %2; border-radius: 12px; }").arg(
+			isDark ? QStringLiteral("#0C0D14") : QStringLiteral("#E9EEF7"),
+			isDark ? QStringLiteral("rgba(255,255,255,0.10)") : QStringLiteral("rgba(18,28,48,0.13)")));
 
 		PaintCanvas::Callbacks callbacks;
 		callbacks.onHistoryChanged = [this]() {
@@ -1936,14 +1950,23 @@ private:
 		const QString hovHex = pal.hover.name(QColor::HexRgb);
 		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
 
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		auto *bar = new QFrame(this);
-		bar->setStyleSheet(QStringLiteral(
-			"QFrame { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"
-			"QPushButton { background: #1A1C28; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.12); "
-			"border-radius: 7px; padding: 5px 11px; font-size: 12px; font-weight: 600; }"
-			"QPushButton:hover { background: #232636; border-color: rgba(255,255,255,0.22); }"
-			"QPushButton:pressed { background: #151722; }"
-			"QPushButton:disabled { background: #12131C; color: #5C6276; border-color: rgba(255,255,255,0.05); }"));
+		bar->setStyleSheet(isDark
+			? QStringLiteral(
+				"QFrame { background: #12141D; border: 1px solid rgba(255,255,255,0.11); border-radius: 12px; }"
+				"QPushButton { background: #191C28; color: #EDF0FA; border: 1px solid rgba(255,255,255,0.12); "
+				"border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 600; }"
+				"QPushButton:hover { background: #232735; border-color: rgba(255,255,255,0.22); }"
+				"QPushButton:pressed { background: #151722; }"
+				"QPushButton:disabled { background: #12141D; color: #5C6276; border-color: rgba(255,255,255,0.05); }")
+			: QStringLiteral(
+				"QFrame { background: #FFFFFF; border: 1px solid rgba(18,28,48,0.13); border-radius: 12px; }"
+				"QPushButton { background: #EDF1F9; color: #141824; border: 1px solid rgba(18,28,48,0.13); "
+				"border-radius: 8px; padding: 5px 11px; font-size: 12px; font-weight: 600; }"
+				"QPushButton:hover { background: #E2E8F4; border-color: rgba(18,28,48,0.24); }"
+				"QPushButton:pressed { background: #D7DFEE; }"
+				"QPushButton:disabled { background: #F5F7FC; color: #9AA3B5; border-color: rgba(18,28,48,0.08); }"));
 
 		auto *row = new Xenongram::XenonFlowLayout(6, 6);
 		row->setContentsMargins(10, 7, 10, 7);
@@ -2004,10 +2027,13 @@ private:
 		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
 		const QString accRgba = QStringLiteral("%1, %2, %3").arg(pal.primary.red()).arg(pal.primary.green()).arg(pal.primary.blue());
 
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		auto *panel = new QFrame(this);
-		panel->setFixedWidth(206);
-		panel->setStyleSheet(QStringLiteral(
-			"QFrame#paintToolbox { background: #11121B; border: 1px solid rgba(255,255,255,0.11); border-radius: 10px; }"));
+		panel->setMinimumWidth(206);
+		panel->setMaximumWidth(232);
+		panel->setStyleSheet(isDark
+			? QStringLiteral("QFrame#paintToolbox { background: #12141D; border: 1px solid rgba(255,255,255,0.11); border-radius: 12px; }")
+			: QStringLiteral("QFrame#paintToolbox { background: #FFFFFF; border: 1px solid rgba(18,28,48,0.13); border-radius: 12px; }"));
 		panel->setObjectName(QStringLiteral("paintToolbox"));
 
 		auto *col = new QVBoxLayout(panel);
@@ -2015,11 +2041,12 @@ private:
 		col->setSpacing(6);
 
 		auto *title = new QLabel(QStringLiteral("Инструменты"), panel);
-		title->setStyleSheet(QStringLiteral("color: #E8EAF4; font-weight: 700; font-size: 11px;"));
+		title->setStyleSheet(QStringLiteral("color: %1; font-weight: 700; font-size: 11px;")
+			.arg(isDark ? QStringLiteral("#E8EAF4") : QStringLiteral("#141824")));
 		title->setAlignment(Qt::AlignCenter);
 		col->addWidget(title);
 
-		// 2-column Obsidian Liquid Glass tool grid
+		// 2-column Liquid Glass tool grid
 		auto *toolGrid = new QGridLayout();
 		toolGrid->setHorizontalSpacing(4);
 		toolGrid->setVerticalSpacing(4);
@@ -2027,11 +2054,18 @@ private:
 		m_toolGroup = new QButtonGroup(this);
 		m_toolGroup->setExclusive(true);
 
-		const QString toolBtnStyle = QStringLiteral(
-			"QToolButton { background: #191B26; color: #E2E5F2; border: 1px solid rgba(255,255,255,0.10); "
-			"border-radius: 7px; padding: 2px; }"
-			"QToolButton:hover { background: #222534; border-color: rgba(255,255,255,0.20); }"
-			"QToolButton:checked { background: rgba(%1, 0.24); border: 1px solid %2; }").arg(accRgba, accHex);
+		const QString toolBtnStyle = (isDark
+			? QStringLiteral(
+				"QToolButton { background: #191C28; color: #E2E5F2; border: 1px solid rgba(255,255,255,0.10); "
+				"border-radius: 7px; padding: 2px; }"
+				"QToolButton:hover { background: #232735; border-color: rgba(255,255,255,0.20); }"
+				"QToolButton:checked { background: rgba(%1, 0.24); border: 1px solid %2; }")
+			: QStringLiteral(
+				"QToolButton { background: #EDF1F9; color: #141824; border: 1px solid rgba(18,28,48,0.12); "
+				"border-radius: 7px; padding: 2px; }"
+				"QToolButton:hover { background: #E2E8F4; border-color: rgba(18,28,48,0.24); }"
+				"QToolButton:checked { background: rgba(%1, 0.18); border: 1px solid %2; }"))
+			.arg(accRgba, accHex);
 
 		for (size_t i = 0; i < kToolDescriptors.size(); ++i) {
 			const auto &desc = kToolDescriptors[i];
@@ -2039,7 +2073,7 @@ private:
 			btn->setCheckable(true);
 			btn->setIcon(CreateToolIcon(desc.tool));
 			btn->setIconSize(QSize(18, 18));
-			btn->setFixedSize(70, 26);
+			btn->setMinimumSize(70, 26);
 			btn->setToolTip(QString::fromUtf8(desc.tooltipUtf8));
 			btn->setStyleSheet(toolBtnStyle);
 
@@ -2055,8 +2089,9 @@ private:
 
 		// Size slider + live size dot preview
 		auto *sizeBox = new QFrame(panel);
-		sizeBox->setStyleSheet(QStringLiteral(
-			"QFrame#sizeBox { background: #161823; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"));
+		sizeBox->setStyleSheet(isDark
+			? QStringLiteral("QFrame#sizeBox { background: #161925; border: 1px solid rgba(255,255,255,0.09); border-radius: 9px; }")
+			: QStringLiteral("QFrame#sizeBox { background: #F5F7FC; border: 1px solid rgba(18,28,48,0.10); border-radius: 9px; }"));
 		sizeBox->setObjectName(QStringLiteral("sizeBox"));
 		auto *sizeLayout = new QVBoxLayout(sizeBox);
 		sizeLayout->setContentsMargins(7, 7, 7, 7);
@@ -2064,7 +2099,8 @@ private:
 
 		auto *sizeHeaderRow = new QHBoxLayout();
 		m_sizeLabel = new QLabel(QStringLiteral("Толщина: 6 px"), sizeBox);
-		m_sizeLabel->setStyleSheet(QStringLiteral("color: #E2E5F2; font-weight: 600; font-size: 11px;"));
+		m_sizeLabel->setStyleSheet(QStringLiteral("color: %1; font-weight: 600; font-size: 11px;")
+			.arg(isDark ? QStringLiteral("#E2E5F2") : QStringLiteral("#141824")));
 		m_brushPreview = new BrushSizePreview(sizeBox);
 		sizeHeaderRow->addWidget(m_sizeLabel, 1);
 		sizeHeaderRow->addWidget(m_brushPreview);
@@ -2082,15 +2118,17 @@ private:
 
 		// Options Well (Shape mode / Brush shape / Eraser / Tolerance / Text)
 		auto *optBox = new QFrame(panel);
-		optBox->setStyleSheet(QStringLiteral(
-			"QFrame#optBox { background: #161823; border: 1px solid rgba(255,255,255,0.09); border-radius: 8px; }"));
+		optBox->setStyleSheet(isDark
+			? QStringLiteral("QFrame#optBox { background: #161925; border: 1px solid rgba(255,255,255,0.09); border-radius: 9px; }")
+			: QStringLiteral("QFrame#optBox { background: #F5F7FC; border: 1px solid rgba(18,28,48,0.10); border-radius: 9px; }"));
 		optBox->setObjectName(QStringLiteral("optBox"));
 		auto *optLayout = new QVBoxLayout(optBox);
 		optLayout->setContentsMargins(7, 7, 7, 7);
 		optLayout->setSpacing(5);
 
 		auto *optTitle = new QLabel(QStringLiteral("Параметры"), optBox);
-		optTitle->setStyleSheet(QStringLiteral("color: #E8EAF4; font-weight: 700; font-size: 11px;"));
+		optTitle->setStyleSheet(QStringLiteral("color: %1; font-weight: 700; font-size: 11px;")
+			.arg(isDark ? QStringLiteral("#E8EAF4") : QStringLiteral("#141824")));
 		optLayout->addWidget(optTitle);
 
 		// Shape fill mode buttons

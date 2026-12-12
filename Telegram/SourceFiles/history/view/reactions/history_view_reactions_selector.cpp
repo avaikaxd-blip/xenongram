@@ -37,6 +37,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QCoreApplication>
 #include "styles/style_chat.h"
@@ -680,6 +681,28 @@ void Selector::paintCollapsed(QPainter &p) {
 	} else {
 		p.fillRect(_outer.marginsRemoved(marginsForShadow()), _st.bg);
 	}
+	if (_inner.width() >= 20 && _inner.height() >= 16) {
+		p.save();
+		auto hq = PainterHighQualityEnabler(p);
+		const auto rf = QRectF(_inner.translated(0, -skipYBubbleUpShift())).adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto rad = rf.height() * 0.5;
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const auto isDark = Xenongram::Theme::IsDarkPalette();
+		auto caustic = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 44 : 88));
+		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.setPen(Qt::NoPen);
+		p.setBrush(caustic);
+		p.drawRoundedRect(rf, rad, rad);
+
+		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 104 : 156));
+		rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 98 : 68));
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QBrush(rim), 1.0));
+		p.drawRoundedRect(rf, rad, rad);
+		p.restore();
+	}
 	_strip->paint(
 		p,
 		_inner.topLeft() + QPoint(_skipx, _skipy - skipYBubbleUpShift()),
@@ -826,6 +849,23 @@ void Selector::paintExpanded(QPainter &p) {
 		p.drawImage(0, 0, _paintBuffer);
 	} else {
 		paintNonTransparentExpandRect(p, rect() - marginsForShadow());
+	}
+	const auto innerR = (rect() - marginsForShadow());
+	if (innerR.width() >= 20 && innerR.height() >= 20) {
+		p.save();
+		auto hq = PainterHighQualityEnabler(p);
+		const auto rf = QRectF(innerR).adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto rad = std::min({ qreal(st::emojiPanRadius), rf.width() * 0.5, rf.height() * 0.5 });
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		const auto isDark = Xenongram::Theme::IsDarkPalette();
+		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+		rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 112) : QColor(18, 28, 48, 36));
+		rim.setColorAt(0.45, isDark ? QColor(255, 255, 255, 24) : QColor(18, 28, 48, 16));
+		rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 104 : 74));
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QBrush(rim), 1.0));
+		p.drawRoundedRect(rf, rad, rad);
+		p.restore();
 	}
 }
 

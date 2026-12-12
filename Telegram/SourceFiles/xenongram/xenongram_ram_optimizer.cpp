@@ -11,8 +11,13 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_session.h"
 #include "data/stickers/data_custom_emoji.h"
 #include "dialogs/dialogs_key.h"
+#include "lottie/details/lottie_frame_renderer.h"
 #include "main/main_session.h"
+#include "media/clip/media_clip_reader.h"
+#include "rpl/event_stream.h"
 #include "ui/chat/chat_theme.h"
+#include "ui/emoji_config.h"
+#include "ui/ui_utility.h"
 #include "window/main_window.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
@@ -48,6 +53,11 @@ base::weak_ptr<Window::SessionController> GlobalSubscribedController;
 QPointer<QTimer> GlobalGovernorTimer;
 QPointer<QTimer> GlobalChatSwitchTimer;
 bool GlobalWindowMinimized = false;
+
+rpl::event_stream<> &DeepTrimStream() {
+	static rpl::event_stream<> stream;
+	return stream;
+}
 
 [[nodiscard]] bool IsWindowMinimizedOrInactive() {
 	if (GlobalWindowMinimized) {
@@ -105,6 +115,10 @@ void ExecuteMemoryActions(uint32_t actions) {
 		QPixmapCache::clear();
 		Xenongram::Theme::TrimCachedBackdrops(true);
 		Xenongram::TrimDeletedCompositeScratch();
+		if (minimized) {
+			Ui::Emoji::ClearSourceImages(Ui::Emoji::SourceImages());
+		}
+		DeepTrimStream().fire({});
 		xg_release_thread_scratch();
 		QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
 	}
@@ -124,6 +138,7 @@ void ExecuteMemoryActions(uint32_t actions) {
 				session->data().histories().unloadInactiveExcept(keepPeerId);
 			}
 		}
+		DeepTrimStream().fire({});
 		Xenongram::Theme::TrimCachedBackdrops(true);
 		Xenongram::TrimDeletedCompositeScratch();
 	}
@@ -282,6 +297,8 @@ void ForceDeepMinimizeFlush() {
 	QPixmapCache::setCacheLimit(kMinimizedPixmapCacheLimitKb);
 	Xenongram::Theme::TrimCachedBackdrops(true);
 	Xenongram::TrimDeletedCompositeScratch();
+	Ui::Emoji::ClearSourceImages(Ui::Emoji::SourceImages());
+	DeepTrimStream().fire({});
 	if (const auto session = GlobalSession.get()) {
 		session->data().histories().unloadAll();
 		session->data().unloadAllHeavyViewParts();
@@ -308,6 +325,8 @@ void SetWindowMinimizedState(bool minimized) {
 	GlobalWindowMinimized = minimized;
 	xg_anim_set_window_minimized(minimized);
 	xg_anim_set_window_inactive(minimized || IsWindowMinimizedOrInactive());
+	Ui::SetAnimationsMinimized(minimized);
+	Media::Clip::SetMinimizedPaused(minimized);
 	if (minimized) {
 		if (GlobalGovernorTimer) {
 			GlobalGovernorTimer->stop();
@@ -324,6 +343,7 @@ void SetWindowMinimizedState(bool minimized) {
 		if (const auto session = GlobalSession.get()) {
 			session->data().customEmojiManager().resumeRepaints();
 		}
+		Lottie::FrameRenderer::Instance()->frameShown();
 	}
 }
 
@@ -333,6 +353,10 @@ void ScheduleMemoryTrim(bool urgent) {
 		IsWindowMinimizedOrInactive(),
 		urgent);
 	ExecuteMemoryActions(actions);
+}
+
+rpl::producer<> DeepMemoryTrimRequests() {
+	return DeepTrimStream().events();
 }
 
 quint64 CurrentProcessRssKb() {

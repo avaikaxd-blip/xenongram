@@ -577,7 +577,15 @@ SeparatedToggle AddSeparatedToggle(
 	separator->paintRequest(
 	) | rpl::on_next([=, bg = st.textBgOver] {
 		auto p = QPainter(separator);
-		p.fillRect(separator->rect(), bg);
+		const auto r = separator->rect();
+		const auto c = bg->c;
+		const auto midAlpha = std::clamp(std::max(c.alpha(), 64), 48, 160);
+		auto fade = QLinearGradient(r.topLeft(), r.bottomLeft());
+		fade.setColorAt(0.0, QColor(c.red(), c.green(), c.blue(), 0));
+		fade.setColorAt(0.22, QColor(c.red(), c.green(), c.blue(), midAlpha));
+		fade.setColorAt(0.78, QColor(c.red(), c.green(), c.blue(), midAlpha));
+		fade.setColorAt(1.0, QColor(c.red(), c.green(), c.blue(), 0));
+		p.fillRect(r, fade);
 	}, separator->lifetime());
 	const auto separatorHeight = 2 * st.toggle.border + st.toggle.diameter;
 	button->geometryValue(

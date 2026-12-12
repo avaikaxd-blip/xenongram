@@ -39,6 +39,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
 #include "data/data_session.h"
@@ -662,6 +663,17 @@ ListWidget::ListWidget(
 	}
 
 	_scrollDateHideTimer.setCallback([this] { scrollDateHideByTimer(); });
+	_deferredDecodeTimer.setCallback([this] { update(); });
+
+	Xenongram::DeepMemoryTrimRequests(
+	) | rpl::on_next([=] {
+		_userpics.clear();
+		_userpicsCache.clear();
+		session().data().unloadHeavyViewParts(
+			this,
+			_visibleTop,
+			_visibleBottom);
+	}, lifetime());
 
 	if (const auto window = controllerOrNull()) {
 		using PlayRequest = ChatHelpers::EmojiInteractionPlayRequest;
@@ -1796,6 +1808,9 @@ void ListWidget::visibleTopBottomUpdated(
 	const auto scrolledUp = (visibleTop < _visibleTop);
 	if (visibleTop != _visibleTop && !initializing) {
 		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
+		if (xg_anim_current_pressure() >= 8) {
+			_deferredDecodeTimer.callOnce(140);
+		}
 	}
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;
@@ -1806,7 +1821,9 @@ void ListWidget::visibleTopBottomUpdated(
 		_userpicsCache = std::move(_userpics);
 	}
 	const auto visibleHeight = visibleBottom - visibleTop;
-	const auto keepMargin = visibleHeight / 2;
+	const auto keepMargin = (xg_anim_current_pressure() >= 20)
+		? (visibleHeight / 4)
+		: (visibleHeight / 2);
 	session().data().unloadHeavyViewParts(
 		this,
 		_visibleTop - keepMargin,

@@ -42,6 +42,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_background_preview_box.h"
 #include "styles/style_boxes.h"
@@ -1140,6 +1141,21 @@ void LocalStorage::DeviceBar::paintEvent(QPaintEvent *e) {
 	};
 	fill(0, used, usedColor);
 	fill(0, _cache, cacheColor);
+
+	auto sheen = QLinearGradient(bar.topLeft(), bar.bottomLeft());
+	sheen.setColorAt(0.0, QColor(255, 255, 255, 72));
+	sheen.setColorAt(0.55, QColor(255, 255, 255, 0));
+	sheen.setColorAt(1.0, QColor(0, 0, 0, 28));
+	p.fillRect(bar, sheen);
+
+	p.setClipping(false);
+	const auto isDark = Xenongram::Theme::IsDarkPalette();
+	auto rim = QLinearGradient(bar.topLeft(), bar.bottomRight());
+	rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 88 : 156));
+	rim.setColorAt(1.0, QColor(cacheColor.red(), cacheColor.green(), cacheColor.blue(), isDark ? 112 : 82));
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QBrush(rim), 1.0));
+	p.drawRoundedRect(bar.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
 }
 
 void LocalStorage::DeviceBar::mouseMoveEvent(QMouseEvent *e) {
@@ -1261,6 +1277,23 @@ void LocalStorage::ClearButton::paintEvent(QPaintEvent *e) {
 	p.setPen(Qt::NoPen);
 	p.setBrush(disabled ? st::windowBgRipple : st::activeButtonBg);
 	p.drawRoundedRect(rect(), radius, radius);
+
+	if (!disabled) {
+		const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
+		auto gloss = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.center().y()));
+		gloss.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 68 : 42));
+		gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.setBrush(gloss);
+		p.drawRoundedRect(rf, radius, radius);
+
+		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+		rim.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 142 : 96));
+		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 118));
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QBrush(rim), 1.0));
+		p.drawRoundedRect(rf, radius, radius);
+	}
 
 	if (!disabled) {
 		const auto ripple = st::activeButtonBgRipple->c;
@@ -1423,6 +1456,14 @@ int LocalStorage::Row::resizeGetHeight(int newWidth) {
 
 void LocalStorage::Row::paintEvent(QPaintEvent *e) {
 	auto p = QPainter(this);
+	if ((isOver() || isDown()) && width() >= 20 && height() >= 14) {
+		Xenongram::Theme::PaintGlassPanel(
+			p,
+			QRectF(rect()).adjusted(6., 2., -6., -2.),
+			10.,
+			true,
+			isDown() ? 142 : 96);
+	}
 	paintRipple(p, 0, 0);
 	const auto pad = st::localStorageCategoryPadding;
 	const auto checkSize = _check.getSize();

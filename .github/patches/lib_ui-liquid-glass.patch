@@ -1,3 +1,87 @@
+diff --git a/ui/effects/animations.cpp b/ui/effects/animations.cpp
+index bb268d6..c1100c2 100644
+--- a/ui/effects/animations.cpp
++++ b/ui/effects/animations.cpp
+@@ -76,9 +76,16 @@ Manager::Manager() {
+ 
+ 	ManagerInstance = this;
+ 
++	Ui::RegisterAnimResumeHook([this] {
++		crl::on_main(delayedCallGuard(), [=] {
++			resumeFromMinimize();
++		});
++	});
++
+ 	crl::on_main_update_requests(
+ 	) | rpl::filter([=] {
+-		return (_lastUpdateTime + kIgnoreUpdatesTimeout < crl::now());
++		return !Ui::AnimationsMinimized()
++			&& (_lastUpdateTime + kIgnoreUpdatesTimeout < crl::now());
+ 	}) | rpl::on_next([=] {
+ 		update();
+ 	}, _lifetime);
+@@ -89,6 +96,7 @@ Manager::~Manager() {
+ 	Expects(_active.empty());
+ 	Expects(_starting.empty());
+ 
++	Ui::RegisterAnimResumeHook(nullptr);
+ 	ManagerInstance = nullptr;
+ }
+ 
+@@ -126,6 +134,10 @@ void Manager::update() {
+ 	if (_active.empty() || _updating || _scheduled) {
+ 		return;
+ 	}
++	if (Ui::AnimationsMinimized()) {
++		stopTimer();
++		return;
++	}
+ 	const auto now = crl::now();
+ 	if (_forceImmediateUpdate) {
+ 		_forceImmediateUpdate = false;
+@@ -173,11 +185,14 @@ void Manager::schedule() {
+ 		return;
+ 	}
+ 	stopTimer();
++	if (Ui::AnimationsMinimized()) {
++		return;
++	}
+ 
+ 	_scheduled = true;
+ 	const auto callback = [=] {
+ 		_scheduled = false;
+-		if (_active.empty()) {
++		if (_active.empty() || Ui::AnimationsMinimized()) {
+ 			return;
+ 		}
+ 		if (_forceImmediateUpdate) {
+@@ -200,6 +215,14 @@ void Manager::schedule() {
+ 	}
+ }
+ 
++void Manager::resumeFromMinimize() {
++	if (Ui::AnimationsMinimized() || _active.empty()) {
++		return;
++	}
++	_forceImmediateUpdate = true;
++	schedule();
++}
++
+ not_null<const QObject*> Manager::delayedCallGuard() const {
+ 	return static_cast<const QObject*>(this);
+ }
+diff --git a/ui/effects/animations.h b/ui/effects/animations.h
+index 320d22d..48b8e81 100644
+--- a/ui/effects/animations.h
++++ b/ui/effects/animations.h
+@@ -225,6 +225,7 @@ private:
+ 	void schedule();
+ 	void updateQueued();
+ 	void stopTimer();
++	void resumeFromMinimize();
+ 	not_null<const QObject*> delayedCallGuard() const;
+ 
+ 	crl::time _lastUpdateTime = 0;
 diff --git a/ui/image/image_prepare.cpp b/ui/image/image_prepare.cpp
 index a5a5faa..726ef38 100644
 --- a/ui/image/image_prepare.cpp
@@ -119,29 +203,73 @@ index a5a5faa..726ef38 100644
  		auto ints = reinterpret_cast<uint32*>(image.bits());
  		const auto bg = anim::shifted(QColor(Qt::white));
  		const auto width = image.width();
+diff --git a/ui/layers/box_content.cpp b/ui/layers/box_content.cpp
+index b255ca0..e642a49 100644
+--- a/ui/layers/box_content.cpp
++++ b/ui/layers/box_content.cpp
+@@ -456,6 +456,15 @@ void BoxContent::paintEvent(QPaintEvent *e) {
+ 			p.fillRect(rect, color);
+ 		}
+ 	}
++	const bool isDark = (st::windowBg->c.lightness() < 128);
++	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++	const auto glowBandH = std::min(72, height() / 3);
++	if (glowBandH >= 12) {
++		auto glow = QLinearGradient(QPointF(0, 0), QPointF(0, glowBandH));
++		glow.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 16 : 10));
++		glow.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 0));
++		p.fillRect(QRect(0, 0, width(), glowBandH), glow);
++	}
+ }
+ 
+ } // namespace Ui
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
-index bec3661..c18708c 100644
+index bec3661..64b0d42 100644
 --- a/ui/layers/box_layer_widget.cpp
 +++ b/ui/layers/box_layer_widget.cpp
-@@ -160,6 +160,26 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
+@@ -10,12 +10,15 @@
+ #include "ui/widgets/buttons.h"
+ #include "ui/widgets/labels.h"
+ #include "ui/painter.h"
++#include "ui/ui_utility.h"
+ #include "base/timer.h"
+ #include "styles/style_layers.h"
+ #include "styles/palette.h"
+ 
+ #include <QtGui/QWindow>
+ 
++#include <algorithm>
++#include <cmath>
+ #include <limits>
+ 
+ namespace Ui {
+@@ -160,6 +163,34 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
  			p.fillRect(rect, st().bg);
  		}
  	}
 +	if (width() > 8 && height() > 8 && (_customCornersFilling == RectPart::None)) {
 +		PainterHighQualityEnabler hq(p);
-+		const auto acc = st::windowBgActive->c;
++		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
 +		const bool isDark = (st::windowBg->c.lightness() < 128);
++		const float64 alphaScale = std::clamp(
++			(Ui::LiquidGlassTransparencyPercent() * 0.55
++				+ Ui::LiquidGlassGlowPercent() * 0.45) / 100.0,
++			0.35,
++			1.55);
++		const auto scaleAlpha = [&](int base) {
++			return std::clamp(int(std::lround(base * alphaScale)), 10, 220);
++		};
 +		const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 +		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
 +		if (isDark) {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 92));
-+			rim.setColorAt(0.30, QColor(255, 255, 255, 26));
-+			rim.setColorAt(0.78, QColor(255, 255, 255, 14));
-+			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 86));
++			rim.setColorAt(0.0, QColor(255, 255, 255, scaleAlpha(92)));
++			rim.setColorAt(0.30, QColor(255, 255, 255, scaleAlpha(26)));
++			rim.setColorAt(0.78, QColor(255, 255, 255, scaleAlpha(14)));
++			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), scaleAlpha(86)));
 +		} else {
-+			rim.setColorAt(0.0, QColor(18, 26, 44, 38));
-+			rim.setColorAt(0.38, QColor(18, 26, 44, 18));
-+			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 72));
++			rim.setColorAt(0.0, QColor(255, 255, 255, scaleAlpha(175)));
++			rim.setColorAt(0.36, QColor(18, 26, 44, scaleAlpha(24)));
++			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), scaleAlpha(78)));
 +		}
 +		p.setBrush(Qt::NoBrush);
 +		p.setPen(QPen(QBrush(rim), 1.0));
@@ -150,7 +278,7 @@ index bec3661..c18708c 100644
  	if (!_additionalTitle.current().isEmpty()
  		&& clip.intersects(QRect(0, 0, width(), titleHeight()))) {
  		paintAdditionalTitle(p);
-@@ -303,15 +323,52 @@ void BoxLayerWidget::updateSize() {
+@@ -303,15 +334,52 @@ void BoxLayerWidget::updateSize() {
  
  void BoxLayerWidget::updateButtonsPositions() {
  	if (!_buttons.empty() || _leftButton) {
@@ -540,6 +668,139 @@ index 6b6e97d..9411549 100644
  
  private:
  	void load(Loading &state);
+diff --git a/ui/toast/toast_widget.cpp b/ui/toast/toast_widget.cpp
+index 433b8f3..016b351 100644
+--- a/ui/toast/toast_widget.cpp
++++ b/ui/toast/toast_widget.cpp
+@@ -511,6 +511,27 @@ void Widget::setShownLevel(float64 shownLevel) {
+ void Widget::paintBackground(QPainter &p) {
+ 	auto hq = PainterHighQualityEnabler(p);
+ 	_roundRect.paint(p, rect());
++
++	const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
++	const auto rad = std::min({ qreal(_st->radius), r.width() * 0.5, r.height() * 0.5 });
++	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++	const bool isDark = (st::windowBg->c.lightness() < 128);
++
++	auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.55));
++	sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 34 : 74));
++	sheen.setColorAt(0.5, QColor(255, 255, 255, isDark ? 8 : 18));
++	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
++	p.setPen(Qt::NoPen);
++	p.setBrush(sheen);
++	p.drawRoundedRect(r, rad, rad);
++
++	auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
++	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 96) : QColor(18, 28, 48, 34));
++	rim.setColorAt(0.45, isDark ? QColor(255, 255, 255, 24) : QColor(18, 28, 48, 14));
++	rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 98 : 74));
++	p.setBrush(Qt::NoBrush);
++	p.setPen(QPen(QBrush(rim), 1.0));
++	p.drawRoundedRect(r, rad, rad);
+ }
+ 
+ void Widget::paintToProxy() {
+diff --git a/ui/ui_utility.cpp b/ui/ui_utility.cpp
+index b067d4d..5cabbc5 100644
+--- a/ui/ui_utility.cpp
++++ b/ui/ui_utility.cpp
+@@ -15,13 +15,25 @@
+ #include <QtGui/QtEvents>
+ #include <QWheelEvent>
+ 
++#include <algorithm>
+ #include <array>
++#include <atomic>
+ 
+ namespace Ui {
+ namespace {
+ 
+ constexpr auto kDefaultWheelScrollLines = 3;
+ 
++std::atomic<uint32_t> GlassAccentArgb{ 0 };
++std::atomic<int> GlassTransPct{ 66 };
++std::atomic<int> GlassGlowPct{ 105 };
++std::atomic<bool> GlobalAnimationsMinimized{ false };
++
++Fn<void()> &AnimResumeHookStorage() {
++	static Fn<void()> hook;
++	return hook;
++}
++
+ class WidgetCreator : public QWidget {
+ public:
+ 	static void Create(not_null<QWidget*> widget) {
+@@ -334,4 +346,50 @@ QColor BlendColors(QColor color1, QColor color2, float64 ratio) {
+ 		int(color1.alpha() * invRatio + color2.alpha() * clampedRatio));
+ }
+ 
++void SetLiquidGlassParams(
++		uint32_t accentArgb,
++		int transparencyPercent,
++		int glowPercent) {
++	GlassAccentArgb.store(accentArgb, std::memory_order_relaxed);
++	GlassTransPct.store(std::clamp(transparencyPercent, 15, 85), std::memory_order_relaxed);
++	GlassGlowPct.store(std::clamp(glowPercent, 35, 160), std::memory_order_relaxed);
++}
++
++QColor LiquidGlassAccent(QColor fallback) {
++	const auto raw = GlassAccentArgb.load(std::memory_order_relaxed);
++	if (raw != 0) {
++		return QColor::fromRgba(raw);
++	}
++	return (fallback.isValid() && fallback.alpha() > 0)
++		? fallback
++		: QColor(214, 34, 64);
++}
++
++int LiquidGlassTransparencyPercent() {
++	return GlassTransPct.load(std::memory_order_relaxed);
++}
++
++int LiquidGlassGlowPercent() {
++	return GlassGlowPct.load(std::memory_order_relaxed);
++}
++
++void SetAnimationsMinimized(bool minimized) {
++	const auto was = GlobalAnimationsMinimized.exchange(
++		minimized,
++		std::memory_order_acq_rel);
++	if (was && !minimized) {
++		if (const auto &hook = AnimResumeHookStorage()) {
++			hook();
++		}
++	}
++}
++
++bool AnimationsMinimized() {
++	return GlobalAnimationsMinimized.load(std::memory_order_acquire);
++}
++
++void RegisterAnimResumeHook(Fn<void()> hook) {
++	AnimResumeHookStorage() = std::move(hook);
++}
++
+ } // namespace Ui
+diff --git a/ui/ui_utility.h b/ui/ui_utility.h
+index b21d5c1..8396289 100644
+--- a/ui/ui_utility.h
++++ b/ui/ui_utility.h
+@@ -175,4 +175,15 @@ struct RowsRange {
+ 	};
+ }
+ 
++void SetLiquidGlassParams(
++	uint32_t accentArgb,
++	int transparencyPercent,
++	int glowPercent);
++[[nodiscard]] QColor LiquidGlassAccent(QColor fallback);
++[[nodiscard]] int LiquidGlassTransparencyPercent();
++[[nodiscard]] int LiquidGlassGlowPercent();
++void SetAnimationsMinimized(bool minimized);
++[[nodiscard]] bool AnimationsMinimized();
++void RegisterAnimResumeHook(Fn<void()> hook);
++
+ } // namespace Ui
 diff --git a/ui/widgets/box_content_divider.cpp b/ui/widgets/box_content_divider.cpp
 index 948271f..3bd6ada 100644
 --- a/ui/widgets/box_content_divider.cpp
@@ -586,13 +847,14 @@ index 948271f..3bd6ada 100644
  		paintTop(p);
  	}
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..fd1c7bc 100644
+index bac6449..a73c843 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
-@@ -16,12 +16,42 @@
+@@ -16,12 +16,43 @@
  #include "ui/rect.h"
  #include "ui/qt_object_factory.h"
  #include "ui/round_rect.h"
++#include "ui/ui_utility.h"
 +#include "styles/palette.h"
  
 +#include <QtGui/QImage>
@@ -632,7 +894,7 @@ index bac6449..fd1c7bc 100644
  class SimpleRippleButton : public RippleButton {
  public:
  	using RippleButton::RippleButton;
-@@ -529,6 +559,105 @@ void RoundButton::paintEvent(QPaintEvent *e) {
+@@ -529,6 +560,122 @@ void RoundButton::paintEvent(QPaintEvent *e) {
  			rounded.topLeft(),
  			_rippleOverride ? &*_rippleOverride : nullptr);
  	}
@@ -647,9 +909,26 @@ index bac6449..fd1c7bc 100644
 +		&& !rounded.isEmpty()) {
 +		const auto fill = myrtlrect(rounded);
 +		const auto activeRim = over || down;
-+		const auto acc = st::windowBgActive->c;
++		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
 +		const bool isDark = (st::windowBg->c.lightness() < 128);
 +		const auto radius = _st.radius ? _st.radius : st::buttonRadius;
++
++		if (!_brushOverride && bgCol.alpha() > 40) {
++			p.save();
++			PainterHighQualityEnabler hq(p);
++			const auto glossRect = QRectF(fill).adjusted(0.5, 0.5, -0.5, -fill.height() * 0.45);
++			const auto r = _fullRadius ? (fill.height() * 0.5) : qreal(radius);
++			auto gloss = QLinearGradient(glossRect.topLeft(), glossRect.bottomLeft());
++			const bool lightBg = (bgCol.lightness() > 140);
++			gloss.setColorAt(0.0, QColor(255, 255, 255, lightBg ? (activeRim ? 72 : 48) : (activeRim ? 48 : 30)));
++			gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
++			p.setPen(Qt::NoPen);
++			p.setBrush(gloss);
++			if (_fullRadius || !_cornerRadii) {
++				p.drawRoundedRect(fill, r, r);
++			}
++			p.restore();
++		}
 +
 +		const auto paintRimInto = [&](QPainter &target, const QRect &targetRect) {
 +			const auto fillF = QRectF(targetRect).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -738,6 +1017,242 @@ index bac6449..fd1c7bc 100644
  
  	const auto textTop = _st.padding.top() + _st.textTop;
  	auto textLeft = _st.padding.left()
+@@ -1006,7 +1153,36 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
+ }
+ 
+ void SettingsButton::paintBg(Painter &p, const QRect &rect, bool over) const {
+-	p.fillRect(rect, over ? _st.textBgOver : _st.textBg);
++	p.fillRect(rect, _st.textBg);
++	if (!over || width() < 20 || height() < 12) {
++		return;
++	}
++	const auto pill = QRectF(6.0, 2.0, width() - 12.0, height() - 4.0);
++	const auto rad = std::min(10.0, pill.height() * 0.35);
++	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++	const bool isDark = (st::windowBg->c.lightness() < 128);
++	const auto overCol = _st.textBgOver->c;
++	auto hq = PainterHighQualityEnabler(p);
++	auto fill = QLinearGradient(pill.topLeft(), pill.bottomLeft());
++	if (isDark) {
++		const auto tinted = Ui::BlendColors(overCol, acc, 0.14);
++		fill.setColorAt(0.0, Ui::BlendColors(tinted, QColor(255, 255, 255), 0.06));
++		fill.setColorAt(1.0, tinted);
++	} else {
++		const auto tinted = Ui::BlendColors(overCol, acc, 0.08);
++		fill.setColorAt(0.0, Ui::BlendColors(tinted, QColor(255, 255, 255), 0.22));
++		fill.setColorAt(1.0, tinted);
++	}
++	p.setPen(Qt::NoPen);
++	p.setBrush(fill);
++	p.drawRoundedRect(pill, rad, rad);
++
++	auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
++	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 52) : QColor(255, 255, 255, 136));
++	rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 68 : 48));
++	p.setBrush(Qt::NoBrush);
++	p.setPen(QPen(QBrush(rim), 1.0));
++	p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
+ }
+ 
+ void SettingsButton::paintText(Painter &p, bool over, int outerw) const {
+diff --git a/ui/widgets/checkbox.cpp b/ui/widgets/checkbox.cpp
+index df0dc58..04a7c9a 100644
+--- a/ui/widgets/checkbox.cpp
++++ b/ui/widgets/checkbox.cpp
+@@ -16,6 +16,9 @@
+ #include <QtGui/QtEvents>
+ #include <QtCore/QtMath>
+ 
++#include <algorithm>
++#include <cmath>
++
+ namespace Ui {
+ 
+ AbstractCheckView::AbstractCheckView(int duration, bool checked, Fn<void()> updateCallback)
+@@ -95,18 +98,57 @@ void ToggleView::paint(QPainter &p, int left, int top, int outerWidth) {
+ 	auto toggleLeft = left + anim::interpolate(0, fullWidth - _st->diameter, toggled);
+ 	auto bgRect = style::rtlrect(left + _st->shift, top + _st->shift, fullWidth - 2 * _st->shift, innerDiameter, outerWidth);
+ 	auto fgRect = style::rtlrect(toggleLeft, top, _st->diameter, _st->diameter, outerWidth);
+-	auto fgBrush = anim::brush(_st->untoggledFg, _st->toggledFg, toggled);
++	const auto toggledFg = Ui::LiquidGlassAccent(_st->toggledFg->c);
++	const auto activeFg = (toggled <= 0.)
++		? _st->untoggledFg->c
++		: (toggled >= 1.)
++		? toggledFg
++		: anim::color(_st->untoggledFg->c, toggledFg, toggled);
++	auto fgBrush = QBrush(activeFg);
+ 
+ 	p.setPen(Qt::NoPen);
+ 	p.setBrush(fgBrush);
+ 	p.drawRoundedRect(bgRect, innerRadius, innerRadius);
+ 
+-	auto pen = anim::pen(_st->untoggledFg, _st->toggledFg, toggled);
++	if (bgRect.width() > 6 && bgRect.height() > 4) {
++		const float64 scale = std::clamp(
++			(Ui::LiquidGlassTransparencyPercent() * 0.55
++				+ Ui::LiquidGlassGlowPercent() * 0.45) / 100.0,
++			0.35,
++			1.55);
++		const auto trackF = QRectF(bgRect).adjusted(0.5, 0.5, -0.5, -0.5);
++		auto sheen = QLinearGradient(trackF.topLeft(), trackF.bottomLeft());
++		sheen.setColorAt(0.0, QColor(255, 255, 255, std::clamp(int(std::lround((14 + 36 * toggled) * scale)), 10, 115)));
++		sheen.setColorAt(0.55, QColor(255, 255, 255, 0));
++		sheen.setColorAt(1.0, QColor(0, 0, 0, int(std::lround(14 * scale))));
++		p.setBrush(sheen);
++		p.drawRoundedRect(trackF, innerRadius, innerRadius);
++
++		auto rim = QLinearGradient(trackF.topLeft(), trackF.bottomRight());
++		rim.setColorAt(0.0, QColor(255, 255, 255, std::clamp(int(std::lround((42 + 48 * toggled) * scale)), 22, 130)));
++		rim.setColorAt(0.6, QColor(255, 255, 255, 10));
++		rim.setColorAt(1.0, QColor(toggledFg.red(), toggledFg.green(), toggledFg.blue(), std::clamp(int(std::lround((24 + 58 * toggled) * scale)), 16, 125)));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(trackF, innerRadius, innerRadius);
++	}
++
++	auto pen = QPen(activeFg);
+ 	pen.setWidth(_st->border);
+ 	p.setPen(pen);
+ 	p.setBrush(anim::brush(_st->untoggledBg, _st->toggledBg, toggled));
+ 	p.drawEllipse(fgRect);
+ 
++	if (fgRect.width() > 6) {
++		const auto knobF = QRectF(fgRect).adjusted(1.0, 1.0, -1.0, -1.0);
++		auto knobGloss = QLinearGradient(knobF.topLeft(), knobF.bottomLeft());
++		knobGloss.setColorAt(0.0, QColor(255, 255, 255, 64));
++		knobGloss.setColorAt(0.45, QColor(255, 255, 255, 0));
++		p.setPen(Qt::NoPen);
++		p.setBrush(knobGloss);
++		p.drawEllipse(knobF);
++	}
++
+ 	if (_locked || _st->xsize > 0) {
+ 		p.setPen(Qt::NoPen);
+ 		p.setBrush(fgBrush);
+@@ -235,21 +277,44 @@ void CheckView::setStyle(const style::Check &st) {
+ 
+ void CheckView::paint(QPainter &p, int left, int top, int outerWidth) {
+ 	auto toggled = currentAnimationValue();
+-	auto pen = _untoggledOverride
+-		? anim::pen(*_untoggledOverride, _st->toggledFg, toggled)
+-		: anim::pen(_st->untoggledFg, _st->toggledFg, toggled);
++	const auto toggledFg = Ui::LiquidGlassAccent(_st->toggledFg->c);
++	const auto untoggled = _untoggledOverride
++		? *_untoggledOverride
++		: _st->untoggledFg->c;
++	const auto strokeColor = (toggled <= 0.)
++		? untoggled
++		: (toggled >= 1.)
++		? toggledFg
++		: anim::color(untoggled, toggledFg, toggled);
++	auto pen = QPen(strokeColor);
+ 	pen.setWidth(_st->thickness);
+ 	p.setPen(pen);
+-	p.setBrush(anim::brush(
+-		_st->bg,
+-		(_untoggledOverride
+-			? anim::color(*_untoggledOverride, _st->toggledFg, toggled)
+-			: anim::color(_st->untoggledFg, _st->toggledFg, toggled)),
+-		toggled));
+-
++	p.setBrush((toggled <= 0.)
++		? QBrush(_st->bg->c)
++		: (toggled >= 1.)
++		? QBrush(toggledFg)
++		: QBrush(anim::color(_st->bg->c, strokeColor, toggled)));
++
++	const auto boxRect = style::rtlrect(
++		QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(
++			QMarginsF(
++				_st->thickness / 2.,
++				_st->thickness / 2.,
++				_st->thickness / 2.,
++				_st->thickness / 2.)),
++		outerWidth);
++	const auto boxRadius = st::roundRadiusSmall - (_st->thickness / 2.);
+ 	{
+ 		PainterHighQualityEnabler hq(p);
+-		p.drawRoundedRect(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(_st->thickness / 2., _st->thickness / 2., _st->thickness / 2., _st->thickness / 2.)), outerWidth), st::roundRadiusSmall - (_st->thickness / 2.), st::roundRadiusSmall - (_st->thickness / 2.));
++		p.drawRoundedRect(boxRect, boxRadius, boxRadius);
++		if (toggled > 0.05 && boxRect.width() > 6.) {
++			auto sheen = QLinearGradient(boxRect.topLeft(), boxRect.bottomLeft());
++			sheen.setColorAt(0.0, QColor(255, 255, 255, int(std::lround(56 * toggled))));
++			sheen.setColorAt(0.45, QColor(255, 255, 255, 0));
++			p.setPen(Qt::NoPen);
++			p.setBrush(sheen);
++			p.drawRoundedRect(boxRect, boxRadius, boxRadius);
++		}
+ 	}
+ 
+ 	if (toggled > 0) {
+@@ -349,9 +414,18 @@ void RoundCheckView::paint(QPainter &p, int left, int top, int outerWidth) {
+ 	{
+ 		PainterHighQualityEnabler hq(p);
+ 		const auto remove = _st->thickness / 2.;
+-		p.drawEllipse(style::rtlrect(
++		const auto ell = style::rtlrect(
+ 			QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(
+-				QMarginsF(remove, remove, remove, remove)), outerWidth));
++				QMarginsF(remove, remove, remove, remove)), outerWidth);
++		p.drawEllipse(ell);
++		const bool isDark = (st::windowBg->c.lightness() < 128);
++		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++		auto rim = QLinearGradient(ell.topLeft(), ell.bottomRight());
++		rim.setColorAt(0.0, QColor(255, 255, 255, anim::interpolate(isDark ? 72 : 140, 148, toggled)));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), anim::interpolate(38, 128, toggled)));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawEllipse(ell);
+ 	}
+ 
+ 	if (toggled > 0) {
+@@ -411,7 +485,17 @@ void RadioView::paint(QPainter &p, int left, int top, int outerWidth) {
+ 	//int32 skip = qCeil(_st->thickness / 2.);
+ 	//p.drawEllipse(_checkRect.marginsRemoved(QMargins(skip, skip, skip, skip)));
+ 	const auto skip = (_st->outerSkip / 10.) + (_st->thickness / 2);
+-	p.drawEllipse(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(skip, skip, skip, skip)), outerWidth));
++	const auto outerEll = style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(skip, skip, skip, skip)), outerWidth);
++	p.drawEllipse(outerEll);
++
++	const bool isDark = (st::windowBg->c.lightness() < 128);
++	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++	auto outerRim = QLinearGradient(outerEll.topLeft(), outerEll.bottomRight());
++	outerRim.setColorAt(0.0, QColor(255, 255, 255, anim::interpolate(isDark ? 64 : 140, 120, toggled)));
++	outerRim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), anim::interpolate(36, 118, toggled)));
++	p.setBrush(Qt::NoBrush);
++	p.setPen(QPen(QBrush(outerRim), 0.9));
++	p.drawEllipse(outerEll);
+ 
+ 	if (toggled > 0) {
+ 		p.setPen(Qt::NoPen);
+@@ -424,18 +508,15 @@ void RadioView::paint(QPainter &p, int left, int top, int outerWidth) {
+ 				: anim::brush(_st->untoggledFg, _st->toggledFg, toggled)));
+ 
+ 		const auto skip0 = _st->diameter / 2., skip1 = _st->skip / 10., checkSkip = skip0 * (1. - toggled) + skip1 * toggled;
+-		p.drawEllipse(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(checkSkip, checkSkip, checkSkip, checkSkip)), outerWidth));
+-		//int32 fskip = qFloor(checkSkip), cskip = qCeil(checkSkip);
+-		//if (2 * fskip < _checkRect.width()) {
+-		//	if (fskip != cskip) {
+-		//		p.setOpacity(float64(cskip) - checkSkip);
+-		//		p.drawEllipse(_checkRect.marginsRemoved(QMargins(fskip, fskip, fskip, fskip)));
+-		//		p.setOpacity(1.);
+-		//	}
+-		//	if (2 * cskip < _checkRect.width()) {
+-		//		p.drawEllipse(_checkRect.marginsRemoved(QMargins(cskip, cskip, cskip, cskip)));
+-		//	}
+-		//}
++		const auto dotEll = style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(checkSkip, checkSkip, checkSkip, checkSkip)), outerWidth);
++		p.drawEllipse(dotEll);
++		if (dotEll.width() >= 4. && toggled > 0.35) {
++			auto dotGloss = QLinearGradient(dotEll.topLeft(), dotEll.bottomLeft());
++			dotGloss.setColorAt(0.0, QColor(255, 255, 255, int(76 * toggled)));
++			dotGloss.setColorAt(1.0, QColor(255, 255, 255, 0));
++			p.setBrush(dotGloss);
++			p.drawEllipse(dotEll);
++		}
+ 	}
+ }
+ 
 diff --git a/ui/widgets/fields/input_field.cpp b/ui/widgets/fields/input_field.cpp
 index 1365603..01d25c7 100644
 --- a/ui/widgets/fields/input_field.cpp
@@ -774,8 +1289,164 @@ index 1365603..01d25c7 100644
  }
  
  void InputField::paintFlatSurrounding(
+diff --git a/ui/widgets/inner_dropdown.cpp b/ui/widgets/inner_dropdown.cpp
+index 4476642..51ed94b 100644
+--- a/ui/widgets/inner_dropdown.cpp
++++ b/ui/widgets/inner_dropdown.cpp
+@@ -10,7 +10,9 @@
+ #include "ui/widgets/shadow.h"
+ #include "ui/effects/panel_animation.h"
+ #include "ui/image/image_prepare.h"
++#include "ui/painter.h"
+ #include "ui/ui_utility.h"
++#include "styles/palette.h"
+ 
+ namespace Ui {
+ 
+@@ -128,6 +130,34 @@ void InnerDropdown::paintEvent(QPaintEvent *e) {
+ 		const auto inner = rect().marginsRemoved(_st.padding);
+ 		_boxShadow.paint(p, inner, st::innerDropdownRadius);
+ 		_roundRect.paint(p, inner);
++
++		if (inner.width() >= 16 && inner.height() >= 16) {
++			auto hq = PainterHighQualityEnabler(p);
++			const auto innerF = QRectF(inner).adjusted(0.5, 0.5, -0.5, -0.5);
++			const auto rad = std::min({
++				qreal(st::innerDropdownRadius),
++				innerF.width() * 0.5,
++				innerF.height() * 0.5,
++			});
++			const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++			const bool isDark = (st::windowBg->c.lightness() < 128);
++			auto caustic = QLinearGradient(
++				innerF.topLeft(),
++				QPointF(innerF.left(), innerF.top() + std::min(36., innerF.height() * 0.38)));
++			caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 48 : 96));
++			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
++			p.setPen(Qt::NoPen);
++			p.setBrush(caustic);
++			p.drawRoundedRect(innerF, rad, rad);
++
++			auto rimGrad = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
++			rimGrad.setColorAt(0.0, isDark ? QColor(255, 255, 255, 118) : QColor(18, 28, 48, 36));
++			rimGrad.setColorAt(0.42, isDark ? QColor(255, 255, 255, 28) : QColor(18, 28, 48, 16));
++			rimGrad.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 104 : 74));
++			p.setBrush(Qt::NoBrush);
++			p.setPen(QPen(QBrush(rimGrad), 1.0));
++			p.drawRoundedRect(innerF, rad, rad);
++		}
+ 	}
+ }
+ 
+diff --git a/ui/widgets/menu/menu_action.cpp b/ui/widgets/menu/menu_action.cpp
+index 2fd7376..e37ea7f 100644
+--- a/ui/widgets/menu/menu_action.cpp
++++ b/ui/widgets/menu/menu_action.cpp
+@@ -9,6 +9,8 @@
+ #include "base/invoke_queued.h"
+ #include "ui/effects/ripple_animation.h"
+ #include "ui/painter.h"
++#include "ui/ui_utility.h"
++#include "styles/palette.h"
+ 
+ #include <QAction>
+ #include <QtGui/QtEvents>
+@@ -112,10 +114,41 @@ void Action::paintEvent(QPaintEvent *e) {
+ void Action::paintBackground(QPainter &p, bool selected) {
+ 	if (selected && _st.itemBgOver->c.alpha() < 255) {
+ 		p.fillRect(0, 0, width(), _height, _st.itemBg);
++	} else if (!selected) {
++		p.fillRect(QRect(0, 0, width(), _height), _st.itemBg);
++		return;
++	}
++	const auto pill = QRectF(5.5, 2.0, std::max(4., width() - 11.), std::max(4., _height - 4.));
++	const auto rad = std::min(8.5, pill.height() * 0.42);
++	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++	const bool isDark = (st::windowBg->c.lightness() < 128);
++	const auto baseBg = _st.itemBg->c;
++	const auto overBg = _st.itemBgOver->c;
++	if (_st.itemBgOver->c.alpha() >= 255) {
++		p.fillRect(QRect(0, 0, width(), _height), baseBg);
++	}
++	auto hq = PainterHighQualityEnabler(p);
++	auto fill = QLinearGradient(pill.topLeft(), pill.bottomLeft());
++	if (isDark) {
++		const auto tinted = Ui::BlendColors(overBg, acc, 0.20);
++		fill.setColorAt(0.0, Ui::BlendColors(tinted, QColor(255, 255, 255), 0.08));
++		fill.setColorAt(1.0, tinted);
++	} else {
++		const auto tinted = Ui::BlendColors(overBg, acc, 0.10);
++		fill.setColorAt(0.0, Ui::BlendColors(tinted, QColor(255, 255, 255), 0.25));
++		fill.setColorAt(1.0, tinted);
+ 	}
+-	p.fillRect(
+-		QRect(0, 0, width(), _height),
+-		selected ? _st.itemBgOver : _st.itemBg);
++	p.setPen(Qt::NoPen);
++	p.setBrush(fill);
++	p.drawRoundedRect(pill, rad, rad);
++
++	auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
++	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 76) : QColor(255, 255, 255, 168));
++	rim.setColorAt(0.45, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 48 : 34));
++	rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 104 : 68));
++	p.setBrush(Qt::NoBrush);
++	p.setPen(QPen(QBrush(rim), 1.0));
++	p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
+ }
+ 
+ void Action::paintText(Painter &p) {
+diff --git a/ui/widgets/menu/menu_separator.cpp b/ui/widgets/menu/menu_separator.cpp
+index e3c6fc5..00611e8 100644
+--- a/ui/widgets/menu/menu_separator.cpp
++++ b/ui/widgets/menu/menu_separator.cpp
+@@ -7,8 +7,12 @@
+ #include "ui/widgets/menu/menu_separator.h"
+ 
+ #include "ui/painter.h"
++#include "ui/ui_utility.h"
+ #include "styles/style_widgets.h"
+ 
++#include <algorithm>
++#include <cmath>
++
+ namespace Ui::Menu {
+ 
+ Separator::Separator(
+@@ -28,12 +32,25 @@ Separator::Separator(
+ 		Painter p(this);
+ 
+ 		p.fillRect(0, 0, width(), _height, _bg);
+-		p.fillRect(
+-			_padding.left(),
+-			_padding.top(),
+-			width() - _padding.left() - _padding.right(),
+-			_lineWidth,
+-			_fg);
++		const auto lineLeft = _padding.left();
++		const auto lineW = width() - _padding.left() - _padding.right();
++		if (lineW > 0) {
++			const auto base = _fg->c;
++			const auto scale = std::clamp(
++				Ui::LiquidGlassTransparencyPercent() / 100.0,
++				0.4,
++				1.35);
++			const auto centerAlpha = std::clamp(
++				int(std::lround(std::max(base.alpha(), 36) * scale)),
++				24,
++				140);
++			auto fade = QLinearGradient(lineLeft, 0, lineLeft + lineW, 0);
++			fade.setColorAt(0.0, QColor(base.red(), base.green(), base.blue(), 0));
++			fade.setColorAt(0.14, QColor(base.red(), base.green(), base.blue(), centerAlpha));
++			fade.setColorAt(0.86, QColor(base.red(), base.green(), base.blue(), centerAlpha));
++			fade.setColorAt(1.0, QColor(base.red(), base.green(), base.blue(), 0));
++			p.fillRect(lineLeft, _padding.top(), lineW, _lineWidth, fade);
++		}
+ 	}, lifetime());
+ }
+ 
 diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
-index 6a41ea2..9aa16fc 100644
+index 6a41ea2..d68ac06 100644
 --- a/ui/widgets/popup_menu.cpp
 +++ b/ui/widgets/popup_menu.cpp
 @@ -20,6 +20,7 @@
@@ -791,7 +1462,7 @@ index 6a41ea2..9aa16fc 100644
  		if (!_grabbingForPanelAnimation) {
  			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
 +			const auto innerF = QRectF(_inner);
-+			const auto acc = st::windowBgActive->c;
++			const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
 +			const bool isDark = (st::windowBg->c.lightness() < 128);
 +			auto caustic = QLinearGradient(
 +				innerF.topLeft(),
@@ -822,7 +1493,7 @@ index 6a41ea2..9aa16fc 100644
  		}
  	}, _roundingOverlay->lifetime());
 diff --git a/ui/widgets/scroll_area.cpp b/ui/widgets/scroll_area.cpp
-index 67ff1f9..023d4e8 100644
+index 67ff1f9..3b32c90 100644
 --- a/ui/widgets/scroll_area.cpp
 +++ b/ui/widgets/scroll_area.cpp
 @@ -18,6 +18,13 @@
@@ -839,7 +1510,25 @@ index 67ff1f9..023d4e8 100644
  namespace Ui {
  
  int ComputeScrollTo(
-@@ -306,15 +313,25 @@ void ScrollBar::paintEvent(QPaintEvent *e) {
+@@ -70,7 +77,16 @@ ScrollShadow::ScrollShadow(ScrollArea *parent, const style::ScrollArea *st)
+ 
+ void ScrollShadow::paintEvent(QPaintEvent *e) {
+ 	QPainter p(this);
+-	p.fillRect(rect(), _st->shColor);
++	if (height() > 2 && _st->shColor->c.alpha() > 0) {
++		const auto isTop = !parentWidget() || (y() * 2 < parentWidget()->height());
++		auto grad = QLinearGradient(QPointF(0, 0), QPointF(0, height()));
++		const auto base = _st->shColor->c;
++		grad.setColorAt(0.0, isTop ? base : QColor(base.red(), base.green(), base.blue(), 0));
++		grad.setColorAt(1.0, isTop ? QColor(base.red(), base.green(), base.blue(), 0) : base);
++		p.fillRect(rect(), grad);
++	} else {
++		p.fillRect(rect(), _st->shColor);
++	}
+ }
+ 
+ void ScrollShadow::changeVisibility(bool shown) {
+@@ -306,15 +322,29 @@ void ScrollBar::paintEvent(QPaintEvent *e) {
  	auto bar = anim::color(_st->barBg, _st->barBgOver, _a_barOver.value((_overbar || _moving) ? 1. : 0.));
  	bar.setAlpha(anim::interpolate(0, bar.alpha(), opacity));
  	const auto outer = QRect(deltal, deltat, width() - deltal - deltar, height() - deltat - deltab);
@@ -863,15 +1552,19 @@ index 67ff1f9..023d4e8 100644
 +		p.drawRoundedRect(_bar, capsuleRadius, capsuleRadius);
 +		if (capsuleRadius >= 2.0 && bar.alpha() > 16) {
 +			const auto barF = QRectF(_bar).adjusted(0.5, 0.5, -0.5, -0.5);
-+			const int rimA = anim::interpolate(0, (_overbar || _moving) ? 74 : 38, opacity);
++			const auto acc = Ui::LiquidGlassAccent(bar);
++			const int rimA = anim::interpolate(0, (_overbar || _moving) ? 110 : 48, opacity);
++			auto barRim = QLinearGradient(barF.topLeft(), barF.bottomLeft());
++			barRim.setColorAt(0.0, QColor(255, 255, 255, rimA));
++			barRim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), (_overbar || _moving) ? 132 : 42));
 +			p.setBrush(Qt::NoBrush);
-+			p.setPen(QPen(QColor(255, 255, 255, rimA), 0.75));
++			p.setPen(QPen(QBrush(barRim), 0.8));
 +			p.drawRoundedRect(barF, std::max(0.0, capsuleRadius - 0.5), std::max(0.0, capsuleRadius - 0.5));
 +		}
  	} else {
  		p.fillRect(outer, bg);
  		p.fillRect(_bar, bar);
-@@ -412,7 +429,12 @@ ScrollArea::ScrollArea(
+@@ -412,7 +442,12 @@ ScrollArea::ScrollArea(
  , _verticalBar(this, true, &_st)
  , _topShadow(this, &_st)
  , _bottomShadow(this, &_st)
@@ -885,7 +1578,7 @@ index 67ff1f9..023d4e8 100644
  	setLayoutDirection(style::LayoutDirection());
  	setFocusPolicy(Qt::NoFocus);
  
-@@ -491,9 +513,10 @@ void ScrollArea::scrolled() {
+@@ -491,9 +526,10 @@ void ScrollArea::scrolled() {
  		}
  	}
  	if (em) {
@@ -1088,7 +1781,7 @@ index 141fe0e..9b69ab5 100644
  			p.translate(-_st.style.font->spacew / 2., 0);
  		} else {
 diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
-index 42e9d7a..e8117fd 100644
+index 42e9d7a..f79e198 100644
 --- a/ui/widgets/tooltip.cpp
 +++ b/ui/widgets/tooltip.cpp
 @@ -16,6 +16,7 @@
@@ -1107,7 +1800,7 @@ index 42e9d7a..e8117fd 100644
 -		p.setBrush(_st->textBg);
  		PainterHighQualityEnabler hq(p);
 -		p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1., height() - 1.), st::roundRadiusSmall, st::roundRadiusSmall);
-+		const auto acc = st::windowBgActive->c;
++		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
 +		const bool isDark = (st::windowBg->c.lightness() < 128);
 +		const auto r = QRectF(0.5, 0.5, width() - 1., height() - 1.);
 +		const auto rad = 11.;
@@ -1145,6 +1838,30 @@ index 42e9d7a..e8117fd 100644
 +		p.drawRoundedRect(r, rad, rad);
  	} else {
  		p.fillRect(rect(), _st->textBg);
+ 
+@@ -455,6 +489,23 @@ void ImportantTooltip::paintEvent(QPaintEvent *e) {
+ 			path.lineTo(r.x() + arrow, r.y() + arrow);
+ 		}
+ 		p.drawPath(path);
++
++		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
++		const bool isDark = (st::windowBg->c.lightness() < 128);
++		const auto innerF = QRectF(inner).adjusted(0.5, 0.5, -0.5, -0.5);
++		const auto rad = std::min({ qreal(_st.radius), innerF.width() * 0.5, innerF.height() * 0.5 });
++		auto sheen = QLinearGradient(innerF.topLeft(), QPointF(innerF.left(), innerF.top() + innerF.height() * 0.5));
++		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 42 : 76));
++		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
++		p.setBrush(sheen);
++		p.drawRoundedRect(innerF, rad, rad);
++
++		auto rim = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
++		rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 112) : QColor(18, 28, 48, 34));
++		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 102 : 72));
++		p.setBrush(Qt::NoBrush);
++		p.setPen(QPen(QBrush(rim), 1.0));
++		p.drawRoundedRect(innerF, rad, rad);
+ 	}
+ }
  
 diff --git a/ui/widgets/widgets.style b/ui/widgets/widgets.style
 index 078cd86..91b103f 100644

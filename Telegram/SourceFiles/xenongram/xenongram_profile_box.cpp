@@ -180,6 +180,7 @@ struct GiftPalettePreset {
 }
 
 [[nodiscard]] QString StudioStyleSheet() {
+	const bool isDark = Theme::IsDarkPalette();
 	const auto pal = Theme::CurrentAccentPalette();
 	const auto accHex = pal.primary.name(QColor::HexRgb);
 	const auto hoverHex = pal.hover.name(QColor::HexRgb);
@@ -193,109 +194,20 @@ struct GiftPalettePreset {
 			.arg(a, 0, 'f', 2);
 	};
 	QString qss = QStringLiteral(R"(
-QWidget#XenonStudioRoot {
-	background-color: #09090B;
-	color: #F4F4F6;
-	font-size: 13px;
-}
-QFrame#XenonCard {
-	background-color: #121217;
-	border: 1px solid #262630;
-	border-radius: 10px;
-}
-QLabel#XenonSectionTitle {
-	color: #F4F4F6;
-	font-size: 12px;
-	font-weight: 600;
-	letter-spacing: 0.4px;
-}
-QLabel#XenonMuted {
-	color: #9494A3;
-	font-size: 11px;
-}
-QLabel#XenonBadge {
-	background-color: #18181F;
-	border: 1px solid #262630;
-	border-radius: 6px;
-	color: #9494A3;
-	padding: 3px 8px;
-	font-size: 11px;
-	font-weight: 600;
-}
 QLabel#XenonStatusBanner {
 	background-color: @ACC_14@;
 	border: 1px solid @ACC_55@;
-	border-radius: 7px;
-	color: #F4F4F6;
+	border-radius: 8px;
+	color: @TEXT@;
 	padding: 5px 9px;
 	font-size: 11px;
 	font-weight: 500;
 }
-QScrollArea#XenonScrollArea {
-	background-color: transparent;
-	border: none;
-}
-QWidget#XenonScrollContent {
-	background-color: transparent;
-}
-QScrollBar:vertical {
-	background: #09090B;
-	width: 7px;
-	margin: 2px 0 2px 0;
-	border-radius: 3px;
-}
-QScrollBar::handle:vertical {
-	background: #2C2C38;
-	min-height: 28px;
-	border-radius: 3px;
-}
-QScrollBar::handle:vertical:hover {
-	background: @ACC@;
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-	background: none;
-	height: 0px;
-}
-QPushButton#XenonBtn {
-	background-color: #18181F;
-	color: #E8E8EE;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 6px 11px;
-	font-size: 12px;
-	font-weight: 500;
-}
-QPushButton#XenonBtn:hover {
-	background-color: #22222C;
-	border-color: #3A3A4A;
-}
-QPushButton#XenonBtn:pressed {
-	background-color: #14141A;
-}
-QPushButton#XenonBtn:disabled {
-	color: #5C5C6C;
-	background-color: #121217;
-	border-color: #1E1E26;
-}
-QPushButton#XenonAccentBtn {
-	background-color: @ACC_18@;
-	color: #F4F4F6;
-	border: 1px solid @ACC_60@;
-	border-radius: 7px;
-	padding: 6px 11px;
-	font-size: 12px;
-	font-weight: 600;
-}
-QPushButton#XenonAccentBtn:hover {
-	background-color: @ACC_30@;
-	border-color: @HOVER@;
-}
 QPushButton#XenonChipBtn {
 	background-color: @ACC_18@;
-	color: #F4F4F6;
+	color: @TEXT@;
 	border: 1px solid @ACC_55@;
-	border-radius: 7px;
+	border-radius: 8px;
 	padding: 4px 8px;
 	font-size: 11px;
 	font-weight: 600;
@@ -303,25 +215,12 @@ QPushButton#XenonChipBtn {
 QPushButton#XenonChipBtn:hover {
 	background-color: @ACC_30@;
 	border-color: @HOVER@;
-	color: #FFFFFF;
-}
-QPushButton#XenonIconDangerBtn {
-	background-color: transparent;
-	color: #9494A3;
-	border: none;
-	border-radius: 5px;
-	font-size: 12px;
-	font-weight: 600;
-	padding: 3px 7px;
-}
-QPushButton#XenonIconDangerBtn:hover {
-	background-color: @ACC_24@;
-	color: @BRIGHT@;
+	color: @TEXT@;
 }
 QPushButton#XenonEmojiTile {
-	background-color: #18181F;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @ELEV@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 	padding: 2px;
 	min-width: 34px;
 	max-width: 34px;
@@ -334,70 +233,30 @@ QPushButton#XenonEmojiTile:hover {
 	border-color: @ACC@;
 }
 QPushButton#XenonTabBtn {
-	background-color: #121217;
-	color: #9494A3;
-	border: 1px solid #262630;
-	border-radius: 8px;
+	background-color: @CARD@;
+	color: @MUTED@;
+	border: 1px solid @BORDER@;
+	border-radius: 9px;
 	padding: 7px 10px;
 	font-size: 12px;
 	font-weight: 600;
 }
 QPushButton#XenonTabBtn:hover {
-	background-color: #1A1A22;
-	color: #E8E8EE;
+	background-color: @HOV_BG@;
+	color: @TEXT@;
 }
 QPushButton#XenonTabBtn:checked {
 	background-color: @ACC@;
 	border-color: @HOVER@;
 	color: @FG@;
 }
-QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 6px 9px;
-	font-size: 12px;
-	selection-background-color: @ACC@;
-}
-QLineEdit#XenonInput:focus, QPlainTextEdit#XenonTextEdit:focus {
-	border-color: @ACC@;
-}
-QCheckBox#XenonCheck {
-	color: #D4D4DF;
-	spacing: 7px;
-	font-size: 12px;
-}
-QCheckBox#XenonCheck::indicator {
-	width: 14px;
-	height: 14px;
-	border: 1.5px solid #525262;
-	border-radius: 4px;
-	background-color: #0E0E13;
-}
-QCheckBox#XenonCheck::indicator:hover {
-	border-color: @ACC@;
-}
-QCheckBox#XenonCheck::indicator:checked {
-	border-color: @ACC@;
-	background-color: @ACC@;
-}
-QCheckBox#XenonCheck:disabled {
-	color: #5C5C6C;
-}
-QSpinBox#XenonSpin {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 4px 8px;
-	font-size: 12px;
-	min-height: 22px;
-}
-QSpinBox#XenonSpin:focus {
-	border-color: @ACC@;
-}
 )");
+	qss.replace(QStringLiteral("@CARD@"), isDark ? QStringLiteral("#12141D") : QStringLiteral("#FFFFFF"));
+	qss.replace(QStringLiteral("@ELEV@"), isDark ? QStringLiteral("#191C28") : QStringLiteral("#EDF1F9"));
+	qss.replace(QStringLiteral("@HOV_BG@"), isDark ? QStringLiteral("#232735") : QStringLiteral("#E2E8F4"));
+	qss.replace(QStringLiteral("@BORDER@"), isDark ? QStringLiteral("rgba(255, 255, 255, 0.11)") : QStringLiteral("rgba(18, 28, 48, 0.13)"));
+	qss.replace(QStringLiteral("@TEXT@"), isDark ? QStringLiteral("#F4F5FA") : QStringLiteral("#141824"));
+	qss.replace(QStringLiteral("@MUTED@"), isDark ? QStringLiteral("#9499AC") : QStringLiteral("#5E677E"));
 	qss.replace(QStringLiteral("@ACC@"), accHex);
 	qss.replace(QStringLiteral("@HOVER@"), hoverHex);
 	qss.replace(QStringLiteral("@BRIGHT@"), brightHex);
@@ -408,7 +267,7 @@ QSpinBox#XenonSpin:focus {
 	qss.replace(QStringLiteral("@ACC_30@"), rgba(pal.primary, 0.30));
 	qss.replace(QStringLiteral("@ACC_55@"), rgba(pal.primary, 0.55));
 	qss.replace(QStringLiteral("@ACC_60@"), rgba(pal.primary, 0.60));
-	return qss;
+	return StudioModalStyleSheet() + qss;
 }
 
 [[nodiscard]] QFrame *CreateStudioCard(

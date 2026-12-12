@@ -53,6 +53,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect.h"
 #include "ui/round_rect.h"
 #include "ui/ui_utility.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -379,6 +380,13 @@ void FieldAutocomplete::paintEvent(QPaintEvent *e) {
 	}
 
 	p.fillRect(rect(), _st.bg);
+	Xenongram::Theme::PaintFrostedBar(
+		p,
+		this,
+		rect(),
+		true,
+		false,
+		186);
 }
 
 void FieldAutocomplete::showFiltered(

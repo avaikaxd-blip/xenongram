@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/round_rect.h"
 #include "ui/unread_badge_paint.h"
 #include "ui/unread_counter_format.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -589,6 +590,16 @@ void SubsectionSlider::setupBar() {
 		if (rect.intersects(clip)) {
 			auto p = QPainter(_bar);
 			_barRect.paint(p, rect);
+			if (rect.width() > 6 && rect.height() >= 2) {
+				auto hq = PainterHighQualityEnabler(p);
+				const auto r = QRectF(rect);
+				auto sheen = QLinearGradient(r.topLeft(), r.bottomLeft());
+				sheen.setColorAt(0.0, QColor(255, 255, 255, 95));
+				sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+				p.setPen(Qt::NoPen);
+				p.setBrush(sheen);
+				p.drawRoundedRect(r, _barSt.radius, _barSt.radius);
+			}
 		}
 	}, _bar->lifetime());
 }

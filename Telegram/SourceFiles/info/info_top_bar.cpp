@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "xenongram/xenongram_theme.h"
 
 namespace Info {
 
@@ -508,11 +509,38 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	if (!_roundRect) {
 		p.fillRect(e->rect(), _st.bg);
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			this,
+			rect(),
+			false,
+			true,
+			168);
 	} else {
 		_roundRect->paintSomeRounded(
 			p,
 			rect(),
 			RectPart::TopLeft | RectPart::TopRight);
+		if (width() >= 16 && height() >= 16) {
+			const auto pal = Xenongram::Theme::CurrentAccentPalette();
+			const auto isDark = Xenongram::Theme::IsDarkPalette();
+			const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto rad = qreal(_st.radius);
+			auto hq = PainterHighQualityEnabler(p);
+			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + std::min(28., rf.height() * 0.5)));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 26 : 64));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(sheen);
+			p.drawRoundedRect(rf, rad, rad);
+
+			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 64 : 130));
+			rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 68 : 48));
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QBrush(rim), 1.0));
+			p.drawRoundedRect(rf, rad, rad);
+		}
 	}
 }
 

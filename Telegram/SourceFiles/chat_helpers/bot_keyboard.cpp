@@ -20,6 +20,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/round_rect.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_widgets.h"
@@ -160,6 +161,32 @@ void Style::paintButtonBg(
 	} else {
 		p.drawPath(Ui::ComplexRoundedRectPath(rect, tl, tr, bl, br));
 	}
+	if (rect.width() >= 14 && rect.height() >= 14) {
+		p.save();
+		const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto outline = Ui::ComplexRoundedRectPath(
+			rf,
+			std::max(0, tl - 1),
+			std::max(0, tr - 1),
+			std::max(0, bl - 1),
+			std::max(0, br - 1));
+		const auto isDark = Xenongram::Theme::IsDarkPalette();
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
+		auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
+		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 34 : 74));
+		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+		p.setBrush(sheen);
+		p.setPen(Qt::NoPen);
+		p.drawPath(outline);
+
+		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 76 : 138));
+		rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 74 : 52));
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QBrush(rim), 1.0));
+		p.drawPath(outline);
+		p.restore();
+	}
 }
 
 void Style::paintButtonIcon(
@@ -214,6 +241,13 @@ void BotKeyboard::paintEvent(QPaintEvent *e) {
 
 	auto clip = e->rect();
 	p.fillRect(clip, st::historyComposeAreaBg);
+	Xenongram::Theme::PaintFrostedBar(
+		p,
+		this,
+		clip,
+		clip.top() <= 1,
+		false,
+		184);
 
 	if (_impl) {
 		int x = rtl() ? st::botKbScroll.width : _st->margin;

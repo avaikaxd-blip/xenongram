@@ -290,6 +290,29 @@ void KeyboardStyle::paintButtonBg(
 				r,
 				normal ? sti->msgServiceBg : colored.color(),
 				corners);
+			const auto rf = QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto path = Ui::ComplexRoundedRectPath(
+				rf,
+				radiuses[0],
+				radiuses[1],
+				radiuses[2],
+				radiuses[3]);
+			auto hq = PainterHighQualityEnabler(painter);
+			const auto isDark = (st::windowBg->c.lightness() < 128);
+			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 34 : 74));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(sheen);
+			painter.drawPath(path);
+
+			const auto acc = st::windowBgActive->c;
+			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 76 : 138));
+			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 68 : 48));
+			painter.setBrush(Qt::NoBrush);
+			painter.setPen(QPen(QBrush(rim), 1.0));
+			painter.drawPath(path);
 		}
 	}
 	p.drawImage(rect.topLeft(), cachedBg.image);

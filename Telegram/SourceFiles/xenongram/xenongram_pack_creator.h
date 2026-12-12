@@ -237,7 +237,8 @@ protected:
 		emojiRow->addWidget(new QLabel(QStringLiteral("Эмодзи-тег:"), itemsCard));
 		_emojiEdit = new QLineEdit(itemsCard);
 		_emojiEdit->setObjectName(QStringLiteral("XenonInput"));
-		_emojiEdit->setFixedWidth(68);
+		_emojiEdit->setMinimumWidth(72);
+		_emojiEdit->setMaximumWidth(112);
 		_emojiEdit->setMaxLength(16);
 		auto applyEmojiTag = [=](const QString &t) {
 			const int row = _itemsList ? _itemsList->currentRow() : -1;

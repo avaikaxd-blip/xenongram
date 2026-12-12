@@ -64,6 +64,9 @@ base::options::option<int> OptionStickerSize({
 	if (i != end(Cache) && i->second.size() == image.size()) {
 		return i->second;
 	}
+	if (Cache.size() >= 24) {
+		Cache.erase(Cache.begin());
+	}
 	Cache[key] = image;
 	return image;
 }
@@ -198,7 +201,10 @@ bool Sticker::readyToDrawAnimationFrame() {
 	const auto waitingForPremium = hasPremiumEffect()
 		&& _dataMedia->videoThumbnailContent().isEmpty();
 	if (!_player && loaded && !waitingForPremium && sticker->isAnimated()) {
-		setupPlayer();
+		const auto nowMs = uint64_t(std::max<crl::time>(0, crl::now()));
+		if (xg_anim_can_start_media_decode(nowMs)) {
+			setupPlayer();
+		}
 	}
 	return ready();
 }

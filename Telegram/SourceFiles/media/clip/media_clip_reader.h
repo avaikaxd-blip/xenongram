@@ -242,6 +242,7 @@ inline ReaderPointer MakeReader(Args&&... args) {
 	const QString &fname,
 	const QByteArray &data);
 
+void SetMinimizedPaused(bool paused);
 void Finish();
 
 } // namespace Clip

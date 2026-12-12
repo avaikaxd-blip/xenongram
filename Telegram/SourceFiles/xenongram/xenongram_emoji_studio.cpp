@@ -322,9 +322,13 @@ public:
 		auto *lbl = new QLabel(labelText, this);
 		lbl->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 		lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+		const bool dark = Xenongram::Theme::IsDarkPalette();
+		const auto pal = Xenongram::Theme::ActiveAccentPalette();
 		lbl->setStyleSheet(hasParent
-			? QStringLiteral("color: #A8C7FA; background: transparent; font-size: 11.5px;")
-			: QStringLiteral("color: #EAEAF2; background: transparent; font-size: 11.5px;"));
+			? QStringLiteral("color: %1; background: transparent; font-size: 11.5px; font-weight: 600;")
+				.arg((dark ? pal.bright : pal.deep).name(QColor::HexRgb))
+			: QStringLiteral("color: %1; background: transparent; font-size: 11.5px;")
+				.arg(dark ? QStringLiteral("#EAEAF2") : QStringLiteral("#181922")));
 		row->addWidget(lbl, 1);
 
 		auto *pvBtn = new QPushButton(
@@ -332,12 +336,18 @@ public:
 			this);
 		pvBtn->setCursor(Qt::PointingHandCursor);
 		pvBtn->setFixedHeight(22);
+		pvBtn->setMinimumWidth(58);
 		pvBtn->setToolTip(inSoloPreview
 			? QStringLiteral("Вернуться к полному виду эмодзи")
 			: QStringLiteral("Открыть превью только этого слоя"));
 		pvBtn->setStyleSheet(inSoloPreview
-			? QStringLiteral("padding: 1px 8px; font-size: 10.5px; font-weight: 700; background: #E11D48; border: 1px solid #FB7185; color: #FFFFFF; border-radius: 5px;")
-			: QStringLiteral("padding: 1px 8px; font-size: 10.5px; background: #1D1E28; color: #D4D9EC; border: 1px solid #323446; border-radius: 5px;"));
+			? QStringLiteral("padding: 1px 8px; font-size: 10.5px; font-weight: 700; background: %1; border: 1px solid %2; color: %3; border-radius: 6px;")
+				.arg(pal.primary.name(QColor::HexRgb), pal.bright.name(QColor::HexRgb), pal.textOnAccent.name(QColor::HexRgb))
+			: QStringLiteral("padding: 1px 8px; font-size: 10.5px; background: %1; color: %2; border: 1px solid %3; border-radius: 6px;")
+				.arg(
+					dark ? QStringLiteral("rgba(34, 38, 52, 210)") : QStringLiteral("rgba(232, 237, 248, 220)"),
+					dark ? QStringLiteral("#D4D9EC") : QStringLiteral("#232738"),
+					dark ? QStringLiteral("rgba(255, 255, 255, 36)") : QStringLiteral("rgba(18, 28, 48, 42)")));
 		QObject::connect(pvBtn, &QPushButton::clicked, this, [this, fn = std::move(onTogglePreview)] {
 			if (_list && _item) {
 				_list->setCurrentItem(_item);
@@ -1433,111 +1443,105 @@ private:
 	}
 
 	void applyObsidianTheme() {
+		const bool isDark = Theme::IsDarkPalette();
 		const auto pal = Theme::CurrentAccentPalette();
 		const QString pHex = pal.primary.name(QColor::HexRgb);
 		const QString bHex = pal.bright.name(QColor::HexRgb);
 		const QString dHex = pal.deep.name(QColor::HexRgb);
+		const QString fgHex = pal.contrastFg.name(QColor::HexRgb);
 
 		ApplyObsidianDarkPalette(_studioRoot);
 
 		const QString studioExtra = QStringLiteral(
-			"QWidget#XenonStudioRoot QLabel {"
-			"  color: #F0F1F6; background: transparent;"
-			"}"
-			"QFrame#StudioGlass {"
-			"  background-color: #121217;"
-			"  border: 1px solid #262630; border-radius: 10px;"
-			"}"
-			"QLabel#StudioTitle { color: #F4F4F6; font-size: 14px; font-weight: 700; }"
-			"QLabel#StudioSection { color: #9DA7BE; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; }"
-			"QLabel#StudioMuted { color: #9494A3; font-size: 11.5px; }"
+			"QWidget#XenonStudioRoot QLabel { color: %7; background: transparent; }"
+			"QFrame#StudioGlass { background-color: %8; border: 1px solid %9; border-radius: 12px; }"
+			"QLabel#StudioTitle { color: %10; font-size: 14px; font-weight: 700; }"
+			"QLabel#StudioSection { color: %11; font-size: 10px; font-weight: 700; letter-spacing: 0.7px; }"
+			"QLabel#StudioMuted { color: %12; font-size: 11.5px; }"
 			"QLabel#StudioBadgeOk {"
-			"  background: rgba(54,204,126,34); color: #6EF0A8;"
+			"  background: rgba(54,204,126,34); color: %13;"
 			"  border: 1px solid rgba(72,220,142,95); border-radius: 7px;"
 			"  padding: 3px 8px; font-size: 11px; font-weight: 700;"
 			"}"
 			"QLabel#StudioBadgeWarn {"
-			"  background: rgba(235,68,94,42); color: #FF94A6;"
+			"  background: rgba(235,68,94,42); color: %14;"
 			"  border: 1px solid rgba(245,88,114,115); border-radius: 7px;"
 			"  padding: 3px 8px; font-size: 11px; font-weight: 700;"
 			"}"
 			"QLabel#StudioBadgeInfo {"
-			"  background: #18181F; color: #D4DAEA;"
-			"  border: 1px solid #262630; border-radius: 7px;"
+			"  background: %15; color: %7;"
+			"  border: 1px solid %9; border-radius: 7px;"
 			"  padding: 3px 8px; font-size: 11px; font-weight: 600;"
 			"}"
 			"QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {"
-			"  background-color: #0E0E13; color: #F4F4F6;"
-			"  border: 1px solid #262630; border-radius: 7px;"
+			"  background-color: %16; color: %10;"
+			"  border: 1px solid %9; border-radius: 8px;"
 			"  padding: 4px 8px; font-size: 12px;"
-			"  selection-background-color: %1; selection-color: #FFFFFF;"
+			"  selection-background-color: %1; selection-color: %17;"
 			"}"
 			"QComboBox::drop-down { border: none; width: 18px; }"
 			"QComboBox QAbstractItemView {"
-			"  background-color: #101016; color: #F4F4F6;"
-			"  border: 1px solid #323242; outline: none;"
-			"  selection-background-color: %1; selection-color: #FFFFFF;"
+			"  background-color: %8; color: %10;"
+			"  border: 1px solid %18; outline: none;"
+			"  selection-background-color: %1; selection-color: %17;"
 			"}"
 			"QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {"
-			"  background-color: #181820; border-left: 1px solid #262630; width: 16px;"
+			"  background-color: %15; border-left: 1px solid %9; width: 16px;"
 			"}"
-			"QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {"
-			"  border-color: %2;"
-			"}"
-			"QListWidget {"
-			"  background-color: #0E0E13; color: #E8E8EE;"
-			"  border: 1px solid #262630; border-radius: 8px; padding: 4px; outline: none;"
-			"}"
-			"QListWidget::item { border-radius: 6px; padding: 4px 6px; margin: 1px 0; color: #E8E8EE; }"
-			"QListWidget::item:selected { background: rgba(%4,%5,%6,64); border: 1px solid %2; color: #FFFFFF; }"
-			"QListWidget::item:hover { background: #1A1A23; }"
-			"QTabWidget#XenonTabs::pane, QTabWidget#XenonTabs > QStackedWidget {"
-			"  background-color: #121217; border: 1px solid #262630; border-radius: 9px;"
-			"}"
-			"QTabBar::tab {"
-			"  background: #0E0E13; color: #9494A3;"
-			"  border: 1px solid #262630; border-bottom: none;"
-			"  border-top-left-radius: 7px; border-top-right-radius: 7px;"
-			"  padding: 5px 10px; margin-right: 3px; font-size: 11px; font-weight: 600;"
-			"}"
-			"QTabBar::tab:selected { background: %1; color: #FFFFFF; border-color: %2; }"
-			"QPushButton {"
-			"  background: #18181F; color: #E8E8EE;"
-			"  border: 1px solid #262630; border-radius: 7px;"
-			"  padding: 5px 9px; font-size: 11.5px; font-weight: 600;"
-			"}"
-			"QPushButton:hover { background: #22222C; border-color: #3A3A4A; }"
-			"QPushButton:checked, QPushButton#StudioPrimary { background: %1; border-color: %2; color: #FFFFFF; }"
+			"QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus { border-color: %2; }"
+			"QListWidget { background-color: %16; color: %7; border: 1px solid %9; border-radius: 9px; padding: 4px; outline: none; }"
+			"QListWidget::item { border-radius: 6px; padding: 4px 6px; margin: 1px 0; color: %7; }"
+			"QListWidget::item:selected { background: rgba(%4,%5,%6,58); border: 1px solid %2; color: %10; }"
+			"QListWidget::item:hover { background: %19; }"
+			"QTabWidget#XenonTabs::pane, QTabWidget#XenonTabs > QStackedWidget { background-color: %8; border: 1px solid %9; border-radius: 10px; }"
+			"QTabBar::tab { background: %16; color: %12; border: 1px solid %9; border-bottom: none; border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 5px 10px; margin-right: 3px; font-size: 11px; font-weight: 600; }"
+			"QTabBar::tab:selected { background: %1; color: %17; border-color: %2; }"
+			"QPushButton { background: %15; color: %7; border: 1px solid %9; border-radius: 8px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; }"
+			"QPushButton:hover { background: %19; border-color: %18; }"
+			"QPushButton:checked, QPushButton#StudioPrimary { background: %1; border-color: %2; color: %17; }"
 			"QPushButton#StudioPrimary:hover { background: %2; }"
-			"QPushButton#StudioDanger { background: rgba(214,34,64,34); border-color: rgba(245,76,108,100); color: #FFB6C2; }"
+			"QPushButton#StudioDanger { background: rgba(214,34,64,34); border-color: rgba(245,76,108,100); color: %14; }"
 			"QPushButton#StudioDanger:hover { background: rgba(214,34,64,62); }"
-			"QPushButton:disabled { color: #5C5C6C; background: #121217; border-color: #1E1E26; }"
-			"QCheckBox { color: #D4D4DF; font-size: 12px; spacing: 7px; background: transparent; }"
-			"QCheckBox::indicator { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid #525262; background: #0E0E13; }"
+			"QPushButton:disabled { color: %20; background: %8; border-color: %9; }"
+			"QCheckBox { color: %7; font-size: 12px; spacing: 7px; background: transparent; }"
+			"QCheckBox::indicator { width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid %21; background: %16; }"
 			"QCheckBox::indicator:checked { background: %1; border-color: %2; }"
-			"QSlider::groove:horizontal { height: 5px; border-radius: 2.5px; background: #23232E; }"
+			"QSlider::groove:horizontal { height: 5px; border-radius: 2.5px; background: %22; }"
 			"QSlider::sub-page:horizontal { border-radius: 2.5px; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %3, stop:1 %2); }"
-			"QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: #F4F4F6; border: 2px solid %1; }"
-			"QScrollArea, QScrollArea#XenonScrollArea, QWidget#XenonScrollContent, QWidget#qt_scrollarea_viewport {"
-			"  background-color: #121217; color: #F4F4F6; border: none;"
-			"}"
-			"QScrollBar:vertical { background: #0E0E13; width: 8px; margin: 2px; border-radius: 4px; }"
-			"QScrollBar::handle:vertical { background: #2D2D3B; min-height: 24px; border-radius: 4px; }"
-			"QScrollBar::handle:vertical:hover { background: #434357; }"
+			"QSlider::handle:horizontal { width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: #FFFFFF; border: 2px solid %1; }"
+			"QScrollArea, QScrollArea#XenonScrollArea, QWidget#XenonScrollContent, QWidget#qt_scrollarea_viewport { background-color: %8; color: %10; border: none; }"
+			"QScrollBar:vertical { background: %16; width: 8px; margin: 2px; border-radius: 4px; }"
+			"QScrollBar::handle:vertical { background: %23; min-height: 24px; border-radius: 4px; }"
+			"QScrollBar::handle:vertical:hover { background: %1; }"
 			"QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
 			"QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
-			"QMenu {"
-			"  background-color: #121218; color: #F4F4F6;"
-			"  border: 1px solid #323242; border-radius: 8px; padding: 4px;"
-			"}"
-			"QMenu::item { padding: 6px 14px; border-radius: 5px; color: #F4F4F6; }"
-			"QMenu::item:selected { background-color: %1; color: #FFFFFF; }"
-			"QMenu::separator { height: 1px; background: #262632; margin: 4px 8px; }"
-			"QSplitter::handle { background: #262630; width: 2px; }")
+			"QMenu { background-color: %8; color: %10; border: 1px solid %18; border-radius: 9px; padding: 4px; }"
+			"QMenu::item { padding: 6px 14px; border-radius: 6px; color: %10; }"
+			"QMenu::item:selected { background-color: %1; color: %17; }"
+			"QMenu::separator { height: 1px; background: %9; margin: 4px 8px; }"
+			"QSplitter::handle { background: %9; width: 2px; }")
 			.arg(pHex, bHex, dHex)
 			.arg(pal.primary.red())
 			.arg(pal.primary.green())
-			.arg(pal.primary.blue());
+			.arg(pal.primary.blue())
+			.arg(
+				isDark ? QStringLiteral("#EAECEF") : QStringLiteral("#1E2436"),
+				isDark ? QStringLiteral("#12141D") : QStringLiteral("#FFFFFF"),
+				isDark ? QStringLiteral("rgba(255,255,255,0.11)") : QStringLiteral("rgba(18,28,48,0.13)"),
+				isDark ? QStringLiteral("#F4F5FA") : QStringLiteral("#141824"),
+				isDark ? QStringLiteral("#9DA7BE") : QStringLiteral("#56617A"),
+				isDark ? QStringLiteral("#9499AC") : QStringLiteral("#5E677E"),
+				isDark ? QStringLiteral("#6EF0A8") : QStringLiteral("#15803D"),
+				isDark ? QStringLiteral("#FF94A6") : QStringLiteral("#B91C3C"),
+				isDark ? QStringLiteral("#191C28") : QStringLiteral("#EDF1F9"),
+				isDark ? QStringLiteral("#0D0F17") : QStringLiteral("#F8FAFE"),
+				fgHex,
+				isDark ? QStringLiteral("rgba(255,255,255,0.22)") : QStringLiteral("rgba(18,28,48,0.24)"),
+				isDark ? QStringLiteral("#232735") : QStringLiteral("#E2E8F4"),
+				isDark ? QStringLiteral("#5C6074") : QStringLiteral("#9AA3B5"),
+				isDark ? QStringLiteral("#525870") : QStringLiteral("#9BA5BA"),
+				isDark ? QStringLiteral("#232736") : QStringLiteral("#D7DFEE"),
+				isDark ? QStringLiteral("#2D3244") : QStringLiteral("#C4CDDF"));
 
 		_studioRoot->setStyleSheet(StudioModalStyleSheet() + studioExtra);
 	}
@@ -1780,19 +1784,32 @@ private:
 		stageLay->addLayout(stageHdr);
 
 		// Solo-layer preview banner with dedicated Exit button
+		const bool isDarkTheme = Xenongram::Theme::IsDarkPalette();
+		const auto accPal = Xenongram::Theme::ActiveAccentPalette();
 		_layerPreviewBanner = new QFrame(stageCard);
 		_layerPreviewBanner->setStyleSheet(QStringLiteral(
-			"QFrame { background: rgba(225, 29, 72, 36); border: 1px solid rgba(251, 113, 133, 130); border-radius: 8px; }"));
+			"QFrame { background: rgba(%1, %2, %3, %4); border: 1px solid rgba(%5, %6, %7, 150); border-radius: 9px; }")
+			.arg(accPal.primary.red())
+			.arg(accPal.primary.green())
+			.arg(accPal.primary.blue())
+			.arg(isDarkTheme ? 42 : 28)
+			.arg(accPal.bright.red())
+			.arg(accPal.bright.green())
+			.arg(accPal.bright.blue()));
 		auto *bannerRow = new QHBoxLayout(_layerPreviewBanner);
 		bannerRow->setContentsMargins(10, 5, 8, 5);
 		bannerRow->setSpacing(8);
 		_layerPreviewLabel = new QLabel(QStringLiteral("Превью только слоя"), _layerPreviewBanner);
-		_layerPreviewLabel->setStyleSheet(QStringLiteral("color: #FFE4E6; font-size: 11.5px; font-weight: 700; background: transparent; border: none;"));
+		_layerPreviewLabel->setStyleSheet(QStringLiteral(
+			"color: %1; font-size: 11.5px; font-weight: 700; background: transparent; border: none;")
+			.arg(isDarkTheme ? QStringLiteral("#FFF1F2") : QStringLiteral("#881337")));
 		bannerRow->addWidget(_layerPreviewLabel, 1);
 		auto *exitPreviewBtn = new QPushButton(QStringLiteral("Выйти из превью"), _layerPreviewBanner);
 		exitPreviewBtn->setCursor(Qt::PointingHandCursor);
+		exitPreviewBtn->setMinimumWidth(124);
 		exitPreviewBtn->setStyleSheet(QStringLiteral(
-			"padding: 4px 10px; font-size: 11px; font-weight: 700; background: #E11D48; border: 1px solid #FB7185; color: #FFFFFF; border-radius: 6px;"));
+			"padding: 4px 10px; font-size: 11px; font-weight: 700; background: %1; border: 1px solid %2; color: %3; border-radius: 7px;")
+			.arg(accPal.primary.name(QColor::HexRgb), accPal.bright.name(QColor::HexRgb), accPal.textOnAccent.name(QColor::HexRgb)));
 		QObject::connect(exitPreviewBtn, &QPushButton::clicked, this, [this] {
 			exitLayerSoloPreview();
 		});
@@ -1918,7 +1935,7 @@ private:
 
 		_playPauseBtn = new QPushButton(QStringLiteral("Пауза"), stageCard);
 		_playPauseBtn->setCursor(Qt::PointingHandCursor);
-		_playPauseBtn->setFixedWidth(74);
+		_playPauseBtn->setMinimumWidth(82);
 		QObject::connect(_playPauseBtn, &QPushButton::clicked, this, [this] {
 			if (!_canvas) {
 				return;
@@ -2450,7 +2467,7 @@ private:
 		auto makeSliderRow = [&](const QString &name, int minV, int maxV, int defV, const QString &unit, QSlider *&outS, QLabel *&outL) {
 			auto *row = new QHBoxLayout();
 			auto *nl = new QLabel(name, box);
-			nl->setFixedWidth(56);
+			nl->setMinimumWidth(62);
 			nl->setObjectName(QStringLiteral("StudioMuted"));
 			row->addWidget(nl);
 
@@ -2460,7 +2477,7 @@ private:
 			row->addWidget(outS, 1);
 
 			outL = new QLabel(QStringLiteral("%1%2").arg(defV).arg(unit), box);
-			outL->setFixedWidth(44);
+			outL->setMinimumWidth(48);
 			outL->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 			outL->setObjectName(QStringLiteral("StudioMuted"));
 			row->addWidget(outL);
@@ -2529,7 +2546,7 @@ private:
 		_colorTolSlider->setValue(28);
 		tolRow->addWidget(_colorTolSlider, 1);
 		_colorTolLabel = new QLabel(QStringLiteral("28"), box);
-		_colorTolLabel->setFixedWidth(26);
+		_colorTolLabel->setMinimumWidth(30);
 		_colorTolLabel->setObjectName(QStringLiteral("StudioMuted"));
 		tolRow->addWidget(_colorTolLabel);
 		QObject::connect(_colorTolSlider, &QSlider::valueChanged, this, [this](int val) {

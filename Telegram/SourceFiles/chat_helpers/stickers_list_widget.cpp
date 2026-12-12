@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/boxes/confirm_box.h"
 #include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 #include "ui/controls/tabbed_search.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/path_shift_gradient.h"
@@ -351,6 +352,16 @@ StickersListWidget::StickersListWidget(
 		if (isVisible()) {
 			updateItems();
 			readVisibleFeatured(getVisibleTop(), getVisibleBottom());
+		}
+	}, lifetime());
+
+	Xenongram::DeepMemoryTrimRequests(
+	) | rpl::on_next([=] {
+		for (auto &set : shownSets()) {
+			clearHeavyIn(set, true);
+		}
+		for (auto &set : _searchShortcutSets) {
+			clearHeavyIn(set, true);
 		}
 	}, lifetime());
 
@@ -2045,6 +2056,8 @@ void StickersListWidget::paintStickers(Painter &p, QRect clip) {
 		: &_selected);
 
 	const auto now = crl::now();
+	_paintDecoderInitsRemaining = int(xg_anim_max_sticker_inits_per_frame(
+		uint64_t(std::max<crl::time>(0, now))));
 	const auto paused = On(PowerSaving::kStickersPanel)
 		|| this->paused()
 		|| xg_anim_is_window_minimized();
@@ -2347,8 +2360,14 @@ void StickersListWidget::checkVisibleLottie() {
 	const auto destroyAfterDistance = (visibleBottom - visibleTop);
 	const auto destroyAbove = visibleTop - destroyAfterDistance;
 	const auto destroyBelow = visibleBottom + destroyAfterDistance;
+	const auto dropSavedDistance = std::max(destroyAfterDistance, 1) * 3;
+	const auto dropSavedAbove = visibleTop - dropSavedDistance;
+	const auto dropSavedBelow = visibleBottom + dropSavedDistance;
 	enumerateSections([&](const SectionInfo &info) {
-		if (destroyBelow <= info.rowsTop
+		if (dropSavedBelow <= info.rowsTop
+			|| dropSavedAbove >= info.rowsBottom) {
+			clearHeavyIn(shownSets()[info.section], true);
+		} else if (destroyBelow <= info.rowsTop
 			|| destroyAbove >= info.rowsBottom) {
 			clearHeavyIn(shownSets()[info.section]);
 		} else if (visibleBottom <= info.rowsTop
@@ -2672,15 +2691,22 @@ void StickersListWidget::paintSticker(
 	const auto scrollingRecently = (_lastScrolledAt > 0)
 		&& (now - _lastScrolledAt < kMinAfterScrollDelay);
 	if (!scrollingRecently && !paused) {
-		if (isLottie
-			&& !sticker.lottie
-			&& media->loaded()) {
-			setupLottie(set, section, index);
-		} else if (isWebm
+		const auto needLottie = isLottie && !sticker.lottie && media->loaded();
+		const auto needWebm = isWebm
 			&& !sticker.webm
 			&& !sticker.webm.isBad()
-			&& media->loaded()) {
-			setupWebm(set, section, index);
+			&& media->loaded();
+		if (needLottie || needWebm) {
+			if (_paintDecoderInitsRemaining > 0) {
+				--_paintDecoderInitsRemaining;
+				if (needLottie) {
+					setupLottie(set, section, index);
+				} else {
+					setupWebm(set, section, index);
+				}
+			} else if (!_updateItemsTimer.isActive()) {
+				_updateItemsTimer.callOnce(16);
+			}
 		}
 	}
 
@@ -3560,11 +3586,12 @@ void StickersListWidget::setSection(Section section) {
 }
 
 void StickersListWidget::clearHeavyData() {
+	const auto clearFrames = xg_anim_is_window_minimized();
 	for (auto &set : shownSets()) {
-		clearHeavyIn(set, false);
+		clearHeavyIn(set, clearFrames);
 	}
 	for (auto &set : _searchShortcutSets) {
-		clearHeavyIn(set, false);
+		clearHeavyIn(set, clearFrames);
 	}
 }
 

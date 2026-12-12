@@ -810,27 +810,39 @@ protected:
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing, true);
 
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const QRectF frameRect = rect().adjusted(1, 1, -1, -1);
 
 		QLinearGradient bg(frameRect.topLeft(), frameRect.bottomRight());
-		bg.setColorAt(0.0, QColor(9, 10, 16, 245));
-		bg.setColorAt(0.6, QColor(14, 15, 24, 245));
-		bg.setColorAt(1.0, QColor(
-			std::min(255, pal.deep.red() / 3 + 12),
-			std::min(255, pal.deep.green() / 3 + 12),
-			std::min(255, pal.deep.blue() / 3 + 18),
-			245));
-		p.setPen(QPen(QColor(255, 255, 255, 24), 1.0));
+		if (isDark) {
+			bg.setColorAt(0.0, QColor(9, 10, 16, 245));
+			bg.setColorAt(0.6, QColor(14, 15, 24, 245));
+			bg.setColorAt(1.0, QColor(
+				std::min(255, pal.deep.red() / 3 + 12),
+				std::min(255, pal.deep.green() / 3 + 12),
+				std::min(255, pal.deep.blue() / 3 + 18),
+				245));
+			p.setPen(QPen(QColor(255, 255, 255, 36), 1.0));
+		} else {
+			bg.setColorAt(0.0, QColor(238, 242, 250, 248));
+			bg.setColorAt(0.6, QColor(230, 236, 247, 248));
+			bg.setColorAt(1.0, QColor(
+				std::max(190, 232 + pal.bright.red() / 16),
+				std::max(190, 236 + pal.bright.green() / 16),
+				std::max(190, 244 + pal.bright.blue() / 16),
+				248));
+			p.setPen(QPen(QColor(18, 28, 48, 34), 1.0));
+		}
 		p.setBrush(bg);
 		p.drawRoundedRect(frameRect, 12.0, 12.0);
 
 		const qreal refW = std::clamp(frameRect.width() * 0.56, 190.0, 238.0);
 		const QRectF refBubble(16.0, 14.0, refW, 42.0);
-		p.setPen(QPen(QColor(255, 255, 255, 22), 1.0));
-		p.setBrush(QColor(26, 28, 39, 232));
+		p.setPen(QPen(isDark ? QColor(255, 255, 255, 28) : QColor(18, 28, 48, 22), 1.0));
+		p.setBrush(isDark ? QColor(26, 28, 39, 232) : QColor(255, 255, 255, 242));
 		p.drawRoundedRect(refBubble, 12.0, 12.0);
-		p.setPen(QColor(228, 232, 244, 235));
+		p.setPen(isDark ? QColor(228, 232, 244, 235) : QColor(20, 24, 36, 235));
 		QFont refFont = font();
 		refFont.setPixelSize(12);
 		p.setFont(refFont);
@@ -841,7 +853,7 @@ protected:
 		QFont timeFont = font();
 		timeFont.setPixelSize(10);
 		p.setFont(timeFont);
-		p.setPen(QColor(170, 178, 198, 200));
+		p.setPen(isDark ? QColor(170, 178, 198, 200) : QColor(94, 103, 126, 210));
 		p.drawText(
 			refBubble.adjusted(0.0, 0.0, -10.0, -7.0),
 			Qt::AlignBottom | Qt::AlignRight,

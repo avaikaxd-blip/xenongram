@@ -335,13 +335,21 @@ protected:
 		auto *content = new QWidget(this);
 		content->setObjectName(QStringLiteral("XenonStudioRoot"));
 		ApplyObsidianDarkPalette(content);
+		const bool isDark = Xenongram::Theme::IsDarkPalette();
 		content->setStyleSheet(StudioModalStyleSheet() + QStringLiteral(
-			"QFrame#XgPickerCard { background-color: #121217; border: 1px solid #262630; border-radius: 10px; }"
-			"QLabel { color: #D4D6E4; font-size: 12px; background: transparent; }"
-			"QRadioButton { color: #E8EAF4; font-size: 12px; spacing: 6px; }"
-			"QRadioButton::indicator { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid #52566A; background: #0C0D12; }"
+			"QFrame#XgPickerCard { background-color: %2; border: 1px solid %3; border-radius: 12px; }"
+			"QLabel { color: %4; font-size: 12px; background: transparent; }"
+			"QRadioButton { color: %5; font-size: 12px; spacing: 6px; }"
+			"QRadioButton::indicator { width: 14px; height: 14px; border-radius: 7px; border: 1.5px solid %6; background: %7; }"
 			"QRadioButton::indicator:checked { border-color: %1; background: %1; }"
-		).arg(accHex));
+		).arg(
+			accHex,
+			isDark ? QStringLiteral("#12141D") : QStringLiteral("#FFFFFF"),
+			isDark ? QStringLiteral("rgba(255,255,255,0.11)") : QStringLiteral("rgba(18,28,48,0.13)"),
+			isDark ? QStringLiteral("#D4D6E4") : QStringLiteral("#252D40"),
+			isDark ? QStringLiteral("#E8EAF4") : QStringLiteral("#141824"),
+			isDark ? QStringLiteral("#525870") : QStringLiteral("#9BA5BA"),
+			isDark ? QStringLiteral("#0D0F17") : QStringLiteral("#F8FAFE")));
 
 		auto *outer = new QVBoxLayout(content);
 		outer->setContentsMargins(12, 4, 12, 8);

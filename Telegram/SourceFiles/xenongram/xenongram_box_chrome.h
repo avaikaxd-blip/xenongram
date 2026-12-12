@@ -145,7 +145,8 @@ public:
 		_label = new QLabel(text, this);
 		_label->setWordWrap(true);
 		_label->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-		_label->setStyleSheet(QStringLiteral("color: #D8DAE8; background: transparent;"));
+		_label->setStyleSheet(QStringLiteral("color: %1; background: transparent;")
+			.arg(Theme::IsDarkPalette() ? QStringLiteral("#E2E5F2") : QStringLiteral("#182032")));
 		row->addWidget(_label, 1);
 	}
 
@@ -181,13 +182,14 @@ inline void ApplyObsidianDarkPalette(QWidget *w) {
 	if (!w) {
 		return;
 	}
+	const bool isDark = Theme::IsDarkPalette();
 	const auto palTheme = Theme::CurrentAccentPalette();
 	QPalette p = w->palette();
-	const QColor winBg(0x12, 0x12, 0x17);
-	const QColor baseBg(0x0E, 0x0E, 0x13);
-	const QColor altBg(0x18, 0x18, 0x1F);
-	const QColor fg(0xF4, 0xF4, 0xF6);
-	const QColor dimFg(0x78, 0x7A, 0x8C);
+	const QColor winBg = isDark ? QColor(0x11, 0x13, 0x1C) : QColor(0xF5, 0xF7, 0xFC);
+	const QColor baseBg = isDark ? QColor(0x0D, 0x0F, 0x17) : QColor(0xFF, 0xFF, 0xFF);
+	const QColor altBg = isDark ? QColor(0x18, 0x1B, 0x26) : QColor(0xEA, 0xEE, 0xF7);
+	const QColor fg = isDark ? QColor(0xF4, 0xF5, 0xFA) : QColor(0x14, 0x18, 0x24);
+	const QColor dimFg = isDark ? QColor(0x7E, 0x84, 0x99) : QColor(0x64, 0x70, 0x87);
 
 	for (const auto group : { QPalette::Active, QPalette::Inactive, QPalette::Disabled }) {
 		const bool disabled = (group == QPalette::Disabled);
@@ -197,8 +199,8 @@ inline void ApplyObsidianDarkPalette(QWidget *w) {
 		p.setColor(group, QPalette::AlternateBase, altBg);
 		p.setColor(group, QPalette::Text, disabled ? dimFg : fg);
 		p.setColor(group, QPalette::Button, altBg);
-		p.setColor(group, QPalette::ButtonText, disabled ? dimFg : QColor(0xE8, 0xE8, 0xEE));
-		p.setColor(group, QPalette::BrightText, Qt::white);
+		p.setColor(group, QPalette::ButtonText, disabled ? dimFg : fg);
+		p.setColor(group, QPalette::BrightText, isDark ? Qt::white : fg);
 		p.setColor(group, QPalette::Highlight, palTheme.primary);
 		p.setColor(group, QPalette::HighlightedText, palTheme.contrastFg);
 		p.setColor(group, QPalette::ToolTipBase, altBg);
@@ -210,7 +212,8 @@ inline void ApplyObsidianDarkPalette(QWidget *w) {
 		if (auto *vp = sa->viewport()) {
 			vp->setPalette(p);
 			vp->setAutoFillBackground(true);
-			vp->setStyleSheet(QStringLiteral("background-color: #121217; color: #F4F4F6;"));
+			vp->setStyleSheet(QStringLiteral("background-color: %1; color: %2;")
+				.arg(winBg.name(QColor::HexRgb), fg.name(QColor::HexRgb)));
 		}
 		if (auto *inner = sa->widget()) {
 			ApplyObsidianDarkPalette(inner);
@@ -261,12 +264,20 @@ protected:
 	void paintEvent(QPaintEvent *) override {
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing, true);
+		const bool isDark = Theme::IsDarkPalette();
+		const auto elev = isDark ? QColor(0x18, 0x1B, 0x26) : QColor(0xE8, 0xED, 0xF7);
+		const auto hov = isDark ? QColor(0x23, 0x27, 0x35) : QColor(0xDA, 0xE2, 0xF2);
+		const auto fg = isDark ? QColor(0xF4, 0xF5, 0xFA) : QColor(0x14, 0x18, 0x24);
+		const auto sub = isDark ? QColor(0x94, 0x99, 0xAC) : QColor(0x5E, 0x67, 0x7E);
 		if (isOver() || isDown()) {
 			p.setPen(Qt::NoPen);
-			p.setBrush(isDown() ? kModalHover : kModalElevated);
+			p.setBrush(isDown() ? hov : elev);
 			p.drawEllipse(QRectF(8, 8, 32, 32));
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QColor(255, 255, 255, isDark ? 64 : 150), 1.0));
+			p.drawEllipse(QRectF(8.5, 8.5, 31, 31));
 		}
-		QPen pen(isOver() ? kModalText : kModalSubText, 1.75);
+		QPen pen(isOver() ? fg : sub, 1.75);
 		pen.setCapStyle(Qt::RoundCap);
 		p.setPen(pen);
 		const auto c = rect().center();
@@ -278,13 +289,13 @@ protected:
 
 struct XenonModalStyles {
 	XenonModalStyles()
-	: bg(kModalBg)
-	, surfaceDark(kModalSurface)
-	, elevated(kModalElevated)
-	, hover(kModalHover)
-	, ripple(kModalRipple)
-	, textPrimary(kModalText)
-	, textSecondary(kModalSubText)
+	: bg(Theme::IsDarkPalette() ? QColor(0x09, 0x0A, 0x10) : QColor(0xF3, 0xF6, 0xFB))
+	, surfaceDark(Theme::IsDarkPalette() ? QColor(0x12, 0x14, 0x1D) : QColor(0xFF, 0xFF, 0xFF))
+	, elevated(Theme::IsDarkPalette() ? QColor(0x19, 0x1C, 0x28) : QColor(0xEA, 0xEE, 0xF7))
+	, hover(Theme::IsDarkPalette() ? QColor(0x23, 0x27, 0x35) : QColor(0xDF, 0xE6, 0xF3))
+	, ripple(Theme::IsDarkPalette() ? QColor(0x2E, 0x32, 0x42) : QColor(0xCD, 0xD6, 0xEA))
+	, textPrimary(Theme::IsDarkPalette() ? QColor(0xF4, 0xF5, 0xFA) : QColor(0x14, 0x18, 0x24))
+	, textSecondary(Theme::IsDarkPalette() ? QColor(0x94, 0x99, 0xAC) : QColor(0x5E, 0x67, 0x7E))
 	, accent(Theme::CurrentAccentPalette().primary)
 	, accentHover(Theme::CurrentAccentPalette().hover)
 	, accentRipple(Theme::CurrentAccentPalette().deep)
@@ -334,6 +345,7 @@ struct XenonModalStyles {
 };
 
 [[nodiscard]] inline QString StudioModalStyleSheet() {
+	const bool isDark = Theme::IsDarkPalette();
 	const auto pal = Theme::CurrentAccentPalette();
 	const auto accHex = pal.primary.name(QColor::HexRgb);
 	const auto hoverHex = pal.hover.name(QColor::HexRgb);
@@ -349,34 +361,34 @@ struct XenonModalStyles {
 	};
 	QString qss = QStringLiteral(R"(
 QWidget#XenonStudioRoot {
-	background-color: #09090B;
-	color: #F4F4F6;
+	background-color: @BG@;
+	color: @TEXT@;
 	font-size: 13px;
 }
 QWidget#XenonStudioRoot QLabel {
-	color: #E2E4EE;
+	color: @LABEL@;
 	background-color: transparent;
 }
 QFrame#XenonCard {
-	background-color: #121217;
-	border: 1px solid #262630;
-	border-radius: 10px;
+	background-color: @CARD@;
+	border: 1px solid @BORDER@;
+	border-radius: 12px;
 }
 QLabel#XenonSectionTitle {
-	color: #F4F4F6;
+	color: @TEXT@;
 	font-size: 12px;
-	font-weight: 600;
+	font-weight: 700;
 	letter-spacing: 0.4px;
 }
 QLabel#XenonMuted {
-	color: #9494A3;
+	color: @MUTED@;
 	font-size: 11px;
 }
 QLabel#XenonBadge {
-	background-color: #18181F;
-	border: 1px solid #262630;
-	border-radius: 6px;
-	color: #9494A3;
+	background-color: @ELEV@;
+	border: 1px solid @BORDER@;
+	border-radius: 7px;
+	color: @MUTED@;
 	padding: 3px 8px;
 	font-size: 11px;
 	font-weight: 600;
@@ -384,30 +396,30 @@ QLabel#XenonBadge {
 QLabel#XenonAccentBadge {
 	background-color: @ACC_18@;
 	border: 1px solid @ACC_55@;
-	border-radius: 6px;
-	color: @BRIGHT@;
+	border-radius: 7px;
+	color: @ACC_BADGE_FG@;
 	padding: 3px 8px;
 	font-size: 11px;
 	font-weight: 600;
 }
 QScrollArea#XenonScrollArea {
-	background-color: #121217;
+	background-color: @CARD@;
 	border: none;
 }
 QWidget#qt_scrollarea_viewport,
 QWidget#XenonScrollContent,
 QStackedWidget {
-	background-color: #121217;
-	color: #F4F4F6;
+	background-color: @CARD@;
+	color: @TEXT@;
 }
 QScrollBar:vertical {
-	background: #09090B;
+	background: @BG@;
 	width: 7px;
 	margin: 2px 0 2px 0;
 	border-radius: 3px;
 }
 QScrollBar::handle:vertical {
-	background: #2C2C38;
+	background: @SCROLL@;
 	min-height: 28px;
 	border-radius: 3px;
 }
@@ -420,13 +432,13 @@ QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
 	height: 0px;
 }
 QScrollBar:horizontal {
-	background: #09090B;
+	background: @BG@;
 	height: 6px;
 	margin: 0 2px 0 2px;
 	border-radius: 3px;
 }
 QScrollBar::handle:horizontal {
-	background: #2C2C38;
+	background: @SCROLL@;
 	min-width: 28px;
 	border-radius: 3px;
 }
@@ -439,25 +451,25 @@ QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {
 	width: 0px;
 }
 QPushButton#XenonBtn {
-	background-color: #18181F;
-	color: #E8E8EE;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @ELEV@;
+	color: @TEXT@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 	padding: 6px 11px;
 	font-size: 12px;
 	font-weight: 500;
 }
 QPushButton#XenonBtn:hover {
-	background-color: #22222C;
-	border-color: #3A3A4A;
+	background-color: @HOV_BG@;
+	border-color: @BORDER_STRONG@;
 }
 QPushButton#XenonBtn:pressed {
-	background-color: #14141A;
+	background-color: @CARD@;
 }
 QPushButton#XenonBtn:disabled {
-	color: #5C5C6C;
-	background-color: #121217;
-	border-color: #1E1E26;
+	color: @DIS_FG@;
+	background-color: @CARD@;
+	border-color: @BORDER@;
 }
 QPushButton#XenonBtn:checked {
 	background-color: @ACC@;
@@ -466,9 +478,9 @@ QPushButton#XenonBtn:checked {
 }
 QPushButton#XenonAccentBtn {
 	background-color: @ACC_18@;
-	color: #F4F4F6;
+	color: @TEXT@;
 	border: 1px solid @ACC_60@;
-	border-radius: 7px;
+	border-radius: 8px;
 	padding: 6px 11px;
 	font-size: 12px;
 	font-weight: 600;
@@ -478,15 +490,15 @@ QPushButton#XenonAccentBtn:hover {
 	border-color: @HOVER@;
 }
 QPushButton#XenonAccentBtn:disabled {
-	color: #5C5C6C;
-	background-color: #121217;
-	border-color: #1E1E26;
+	color: @DIS_FG@;
+	background-color: @CARD@;
+	border-color: @BORDER@;
 }
 QPushButton#XenonDangerBtn {
 	background-color: rgba(220, 45, 75, 0.16);
-	color: #FFBAC4;
+	color: @DANGER_FG@;
 	border: 1px solid rgba(240, 80, 108, 0.48);
-	border-radius: 7px;
+	border-radius: 8px;
 	padding: 6px 11px;
 	font-size: 12px;
 	font-weight: 600;
@@ -496,13 +508,13 @@ QPushButton#XenonDangerBtn:hover {
 	border-color: rgba(255, 110, 136, 0.72);
 }
 QPushButton#XenonDangerBtn:disabled {
-	color: #5C5C6C;
-	background-color: #121217;
-	border-color: #1E1E26;
+	color: @DIS_FG@;
+	background-color: @CARD@;
+	border-color: @BORDER@;
 }
 QPushButton#XenonIconDangerBtn {
 	background-color: rgba(220, 45, 75, 0.14);
-	color: #FFBAC4;
+	color: @DANGER_FG@;
 	border: 1px solid rgba(240, 80, 108, 0.42);
 	border-radius: 6px;
 	padding: 3px 7px;
@@ -514,22 +526,23 @@ QPushButton#XenonIconDangerBtn:hover {
 	border-color: rgba(255, 110, 136, 0.78);
 }
 QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @INPUT@;
+	color: @TEXT@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 	padding: 6px 9px;
 	font-size: 12px;
 	selection-background-color: @ACC@;
+	selection-color: @FG@;
 }
 QLineEdit#XenonInput:focus, QPlainTextEdit#XenonTextEdit:focus {
 	border-color: @ACC@;
 }
 QComboBox#XenonCombo {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @INPUT@;
+	color: @TEXT@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 	padding: 5px 28px 5px 10px;
 	font-size: 12px;
 	min-height: 22px;
@@ -542,16 +555,17 @@ QComboBox#XenonCombo::drop-down {
 	width: 22px;
 }
 QComboBox#XenonCombo QAbstractItemView {
-	background-color: #121217;
-	color: #F4F4F6;
-	border: 1px solid #2C2C38;
+	background-color: @CARD@;
+	color: @TEXT@;
+	border: 1px solid @BORDER_STRONG@;
 	selection-background-color: @ACC@;
+	selection-color: @FG@;
 }
 QSpinBox#XenonSpin, QDoubleSpinBox#XenonSpin {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @INPUT@;
+	color: @TEXT@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 	padding: 4px 8px;
 	font-size: 12px;
 	min-height: 22px;
@@ -560,16 +574,16 @@ QSpinBox#XenonSpin:focus, QDoubleSpinBox#XenonSpin:focus {
 	border-color: @ACC@;
 }
 QCheckBox#XenonCheck {
-	color: #D4D4DF;
+	color: @LABEL@;
 	spacing: 8px;
 	font-size: 12px;
 }
 QCheckBox#XenonCheck::indicator {
 	width: 15px;
 	height: 15px;
-	border: 1.5px solid #525262;
+	border: 1.5px solid @CHECK_BD@;
 	border-radius: 4px;
-	background-color: #0E0E13;
+	background-color: @INPUT@;
 }
 QCheckBox#XenonCheck::indicator:hover {
 	border-color: @ACC@;
@@ -579,12 +593,12 @@ QCheckBox#XenonCheck::indicator:checked {
 	background-color: @ACC@;
 }
 QCheckBox#XenonCheck:disabled {
-	color: #5C5C6C;
+	color: @DIS_FG@;
 }
 QSlider#XenonSlider::groove:horizontal {
 	height: 5px;
 	border-radius: 2.5px;
-	background: #23232E;
+	background: @GROOVE@;
 }
 QSlider#XenonSlider::sub-page:horizontal {
 	height: 5px;
@@ -596,14 +610,14 @@ QSlider#XenonSlider::handle:horizontal {
 	height: 14px;
 	margin: -5px 0;
 	border-radius: 7px;
-	background: #F4F4F6;
+	background: #FFFFFF;
 	border: 2px solid @ACC@;
 }
 QListWidget#XenonList {
-	background-color: #0E0E13;
-	border: 1px solid #262630;
-	border-radius: 8px;
-	color: #E8E8EE;
+	background-color: @INPUT@;
+	border: 1px solid @BORDER@;
+	border-radius: 9px;
+	color: @TEXT@;
 	font-size: 12px;
 	padding: 4px;
 	outline: none;
@@ -613,34 +627,34 @@ QListWidget#XenonList::item {
 	border-radius: 6px;
 }
 QListWidget#XenonList::item:hover {
-	background-color: #1A1A23;
+	background-color: @HOV_BG@;
 }
 QListWidget#XenonList::item:selected {
 	background-color: @ACC_24@;
 	border: 1px solid @ACC@;
-	color: #FFFFFF;
+	color: @TEXT@;
 }
 QTabWidget#XenonTabs::pane {
-	border: 1px solid #262630;
-	border-radius: 9px;
-	background-color: #121217;
+	border: 1px solid @BORDER@;
+	border-radius: 10px;
+	background-color: @CARD@;
 	top: -1px;
 }
 QTabBar::tab {
-	background-color: #0E0E13;
-	color: #9494A3;
-	border: 1px solid #262630;
+	background-color: @INPUT@;
+	color: @MUTED@;
+	border: 1px solid @BORDER@;
 	border-bottom: none;
-	border-top-left-radius: 7px;
-	border-top-right-radius: 7px;
+	border-top-left-radius: 8px;
+	border-top-right-radius: 8px;
 	padding: 6px 11px;
 	margin-right: 3px;
 	font-size: 11.5px;
 	font-weight: 600;
 }
 QTabBar::tab:hover {
-	color: #F4F4F6;
-	background-color: #18181F;
+	color: @TEXT@;
+	background-color: @ELEV@;
 }
 QTabBar::tab:selected {
 	color: @FG@;
@@ -648,6 +662,22 @@ QTabBar::tab:selected {
 	border-color: @HOVER@;
 }
 )");
+	qss.replace(QStringLiteral("@BG@"), isDark ? QStringLiteral("#090A10") : QStringLiteral("#F3F6FB"));
+	qss.replace(QStringLiteral("@CARD@"), isDark ? QStringLiteral("#12141D") : QStringLiteral("#FFFFFF"));
+	qss.replace(QStringLiteral("@ELEV@"), isDark ? QStringLiteral("#191C28") : QStringLiteral("#EDF1F9"));
+	qss.replace(QStringLiteral("@HOV_BG@"), isDark ? QStringLiteral("#232735") : QStringLiteral("#E2E8F4"));
+	qss.replace(QStringLiteral("@INPUT@"), isDark ? QStringLiteral("#0D0F17") : QStringLiteral("#F8FAFE"));
+	qss.replace(QStringLiteral("@BORDER@"), isDark ? QStringLiteral("rgba(255, 255, 255, 0.11)") : QStringLiteral("rgba(18, 28, 48, 0.13)"));
+	qss.replace(QStringLiteral("@BORDER_STRONG@"), isDark ? QStringLiteral("rgba(255, 255, 255, 0.22)") : QStringLiteral("rgba(18, 28, 48, 0.24)"));
+	qss.replace(QStringLiteral("@TEXT@"), isDark ? QStringLiteral("#F4F5FA") : QStringLiteral("#141824"));
+	qss.replace(QStringLiteral("@LABEL@"), isDark ? QStringLiteral("#E2E5F2") : QStringLiteral("#1E2436"));
+	qss.replace(QStringLiteral("@MUTED@"), isDark ? QStringLiteral("#9499AC") : QStringLiteral("#5E677E"));
+	qss.replace(QStringLiteral("@DIS_FG@"), isDark ? QStringLiteral("#5C6074") : QStringLiteral("#9AA3B5"));
+	qss.replace(QStringLiteral("@SCROLL@"), isDark ? QStringLiteral("#2D3244") : QStringLiteral("#C4CDDF"));
+	qss.replace(QStringLiteral("@CHECK_BD@"), isDark ? QStringLiteral("#525870") : QStringLiteral("#9BA5BA"));
+	qss.replace(QStringLiteral("@GROOVE@"), isDark ? QStringLiteral("#232736") : QStringLiteral("#D7DFEE"));
+	qss.replace(QStringLiteral("@ACC_BADGE_FG@"), isDark ? brightHex : accHex);
+	qss.replace(QStringLiteral("@DANGER_FG@"), isDark ? QStringLiteral("#FFBAC4") : QStringLiteral("#B91C3C"));
 	qss.replace(QStringLiteral("@ACC@"), accHex);
 	qss.replace(QStringLiteral("@HOVER@"), hoverHex);
 	qss.replace(QStringLiteral("@BRIGHT@"), brightHex);

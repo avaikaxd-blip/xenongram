@@ -717,6 +717,7 @@ struct XenonBoxStyles {
 };
 
 [[nodiscard]] QString StudioStyleSheet() {
+	const bool isDark = Theme::IsDarkPalette();
 	const auto pal = Theme::CurrentAccentPalette();
 	const auto rgb = QStringLiteral("%1, %2, %3")
 		.arg(pal.primary.red())
@@ -727,40 +728,11 @@ struct XenonBoxStyles {
 	const auto hexBright = pal.bright.name(QColor::HexRgb);
 	const auto hexFg = pal.contrastFg.name(QColor::HexRgb);
 	auto qss = QStringLiteral(R"(
-QWidget#XenonStudioRoot {
-	background-color: #09090B;
-	color: #F4F4F6;
-	font-size: 13px;
-}
-QFrame#XenonCard {
-	background-color: #121217;
-	border: 1px solid #262630;
-	border-radius: 10px;
-}
-QLabel#XenonSectionTitle {
-	color: #F4F4F6;
-	font-size: 12px;
-	font-weight: 600;
-	letter-spacing: 0.4px;
-}
-QLabel#XenonMuted {
-	color: #9494A3;
-	font-size: 12px;
-}
-QLabel#XenonBadge {
-	background-color: #18181F;
-	border: 1px solid #262630;
-	border-radius: 6px;
-	color: #9494A3;
-	padding: 3px 8px;
-	font-size: 11px;
-	font-weight: 600;
-}
 QLabel#XenonBadgeAnimated {
 	background-color: rgba(200, 30, 58, 0.16);
 	border: 1px solid rgba(200, 30, 58, 0.55);
-	border-radius: 6px;
-	color: #FF6B84;
+	border-radius: 7px;
+	color: @ACC_BADGE_FG@;
 	padding: 3px 8px;
 	font-size: 11px;
 	font-weight: 600;
@@ -768,99 +740,15 @@ QLabel#XenonBadgeAnimated {
 QLabel#XenonOneOffBadge {
 	background-color: rgba(200, 30, 58, 0.14);
 	border: 1px solid rgba(200, 30, 58, 0.5);
-	border-radius: 6px;
-	color: #F4F4F6;
+	border-radius: 7px;
+	color: @TEXT@;
 	padding: 4px 8px;
 	font-size: 12px;
 }
-QScrollArea#XenonScrollArea {
-	background-color: transparent;
-	border: none;
-}
-QWidget#XenonScrollContent {
-	background-color: transparent;
-}
-QScrollBar:vertical {
-	background: #09090B;
-	width: 7px;
-	margin: 2px 0 2px 0;
-	border-radius: 3px;
-}
-QScrollBar::handle:vertical {
-	background: #2C2C38;
-	min-height: 28px;
-	border-radius: 3px;
-}
-QScrollBar::handle:vertical:hover {
-	background: #C81E3A;
-}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
-QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
-	background: none;
-	height: 0px;
-}
-QPushButton#XenonBtn {
-	background-color: #18181F;
-	color: #E8E8EE;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 6px 11px;
-	font-size: 12px;
-	font-weight: 500;
-}
-QPushButton#XenonBtn:hover {
-	background-color: #22222C;
-	border-color: #3A3A4A;
-}
-QPushButton#XenonBtn:pressed {
-	background-color: #14141A;
-}
-QPushButton#XenonBtn:disabled {
-	color: #5C5C6C;
-	background-color: #121217;
-	border-color: #1E1E26;
-}
-QPushButton#XenonBtn:checked {
-	background-color: rgba(200, 30, 58, 0.18);
-	border-color: #C81E3A;
-	color: #FFFFFF;
-	font-weight: 600;
-}
-QPushButton#XenonAccentBtn {
-	background-color: rgba(200, 30, 58, 0.16);
-	color: #F4F4F6;
-	border: 1px solid rgba(200, 30, 58, 0.6);
-	border-radius: 7px;
-	padding: 7px 12px;
-	font-size: 12px;
-	font-weight: 600;
-}
-QPushButton#XenonAccentBtn:hover {
-	background-color: rgba(200, 30, 58, 0.28);
-	border-color: #E12748;
-}
-QPushButton#XenonAccentBtn:checked {
-	background-color: #C81E3A;
-	border-color: #E12748;
-	color: __ACCENT_FG__;
-}
-QPushButton#XenonIconDangerBtn {
-	background-color: transparent;
-	color: #9494A3;
-	border: none;
-	border-radius: 4px;
-	font-size: 13px;
-	font-weight: 600;
-	padding: 0px;
-}
-QPushButton#XenonIconDangerBtn:hover {
-	background-color: rgba(200, 30, 58, 0.24);
-	color: #FF6B84;
-}
 QFrame#XenonStyleCard {
-	background-color: #18181F;
-	border: 1px solid #262630;
-	border-radius: 7px;
+	background-color: @ELEV@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
 }
 QFrame#XenonStyleCard[active="true"] {
 	background-color: rgba(200, 30, 58, 0.16);
@@ -869,32 +757,20 @@ QFrame#XenonStyleCard[active="true"] {
 QPushButton#XenonStyleSelect {
 	background-color: transparent;
 	border: none;
-	color: #E8E8EE;
+	color: @TEXT@;
 	text-align: left;
 	font-size: 12px;
 	font-weight: 500;
 	padding: 4px 2px;
 }
 QPushButton#XenonStyleSelect:hover {
-	color: #FFFFFF;
-}
-QLineEdit#XenonInput, QPlainTextEdit#XenonTextEdit {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 6px 9px;
-	font-size: 12px;
-	selection-background-color: #C81E3A;
-}
-QLineEdit#XenonInput:focus, QPlainTextEdit#XenonTextEdit:focus {
-	border-color: #C81E3A;
+	color: #C81E3A;
 }
 QListWidget#XenonPeerList {
-	background-color: #0E0E13;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	color: #F4F4F6;
+	background-color: @INPUT@;
+	border: 1px solid @BORDER@;
+	border-radius: 8px;
+	color: @TEXT@;
 	outline: none;
 	padding: 2px;
 }
@@ -903,121 +779,78 @@ QListWidget#XenonPeerList::item {
 	padding: 4px 6px;
 }
 QListWidget#XenonPeerList::item:hover {
-	background-color: #18181F;
+	background-color: @HOV_BG@;
 }
 QListWidget#XenonPeerList::item:selected {
 	background-color: rgba(200, 30, 58, 0.22);
-	color: #FFFFFF;
+	color: @TEXT@;
 }
-QRadioButton#XenonRadio, QCheckBox#XenonCheck {
-	color: #D4D4DF;
+QRadioButton#XenonRadio {
+	color: @LABEL@;
 	spacing: 6px;
 	font-size: 12px;
 }
-QRadioButton#XenonRadio::indicator, QCheckBox#XenonCheck::indicator {
+QRadioButton#XenonRadio::indicator {
 	width: 14px;
 	height: 14px;
-	border: 1.5px solid #525262;
-	background-color: #0E0E13;
-}
-QRadioButton#XenonRadio::indicator {
+	border: 1.5px solid @CHECK_BD@;
+	background-color: @INPUT@;
 	border-radius: 8px;
 }
-QCheckBox#XenonCheck::indicator {
-	border-radius: 4px;
-}
-QRadioButton#XenonRadio::indicator:checked, QCheckBox#XenonCheck::indicator:checked {
+QRadioButton#XenonRadio::indicator:checked {
 	border-color: #C81E3A;
 	background-color: #C81E3A;
 }
-QSlider#XenonSlider::groove:horizontal {
-	height: 5px;
-	background: #262630;
-	border-radius: 2px;
-}
-QSlider#XenonSlider::sub-page:horizontal {
-	background: #C81E3A;
-	border-radius: 2px;
-}
-QSlider#XenonSlider::handle:horizontal {
-	background: #F4F4F6;
-	border: 2px solid #C81E3A;
-	width: 14px;
-	height: 14px;
-	margin: -5px 0;
-	border-radius: 8px;
-}
 QPushButton#XenonTabBtn {
-	background-color: #121217;
-	color: #9494A3;
-	border: 1px solid #262630;
-	border-radius: 8px;
+	background-color: @CARD@;
+	color: @MUTED@;
+	border: 1px solid @BORDER@;
+	border-radius: 9px;
 	padding: 8px 12px;
 	font-size: 12px;
 	font-weight: 600;
 }
 QPushButton#XenonTabBtn:hover {
-	background-color: #1A1A22;
-	color: #E8E8EE;
+	background-color: @HOV_BG@;
+	color: @TEXT@;
 }
 QPushButton#XenonTabBtn:checked {
 	background-color: #C81E3A;
 	border-color: #E12748;
 	color: __ACCENT_FG__;
 }
-QComboBox#XenonCombo, QSpinBox#XenonSpin {
-	background-color: #0E0E13;
-	color: #F4F4F6;
-	border: 1px solid #262630;
-	border-radius: 7px;
-	padding: 4px 8px;
-	font-size: 12px;
-	min-height: 22px;
-}
-QComboBox#XenonCombo:focus, QSpinBox#XenonSpin:focus {
-	border-color: #C81E3A;
-}
-QComboBox#XenonCombo::drop-down {
-	border: none;
-	width: 20px;
-}
-QComboBox#XenonCombo QAbstractItemView {
-	background-color: #121217;
-	color: #F4F4F6;
-	border: 1px solid #3A3A4A;
-	selection-background-color: rgba(200, 30, 58, 0.35);
-	selection-color: #FFFFFF;
-	outline: none;
-}
-QSpinBox#XenonSpin::up-button, QSpinBox#XenonSpin::down-button {
-	background-color: #18181F;
-	border-left: 1px solid #262630;
-	width: 14px;
-}
-QSpinBox#XenonSpin::up-button:hover, QSpinBox#XenonSpin::down-button:hover {
-	background-color: #24242F;
-}
 )");
+	qss.replace(QStringLiteral("@CARD@"), isDark ? QStringLiteral("#12141D") : QStringLiteral("#FFFFFF"));
+	qss.replace(QStringLiteral("@ELEV@"), isDark ? QStringLiteral("#191C28") : QStringLiteral("#EDF1F9"));
+	qss.replace(QStringLiteral("@HOV_BG@"), isDark ? QStringLiteral("#232735") : QStringLiteral("#E2E8F4"));
+	qss.replace(QStringLiteral("@INPUT@"), isDark ? QStringLiteral("#0D0F17") : QStringLiteral("#F8FAFE"));
+	qss.replace(QStringLiteral("@BORDER@"), isDark ? QStringLiteral("rgba(255, 255, 255, 0.11)") : QStringLiteral("rgba(18, 28, 48, 0.13)"));
+	qss.replace(QStringLiteral("@TEXT@"), isDark ? QStringLiteral("#F4F5FA") : QStringLiteral("#141824"));
+	qss.replace(QStringLiteral("@LABEL@"), isDark ? QStringLiteral("#E2E5F2") : QStringLiteral("#1E2436"));
+	qss.replace(QStringLiteral("@MUTED@"), isDark ? QStringLiteral("#9499AC") : QStringLiteral("#5E677E"));
+	qss.replace(QStringLiteral("@CHECK_BD@"), isDark ? QStringLiteral("#525870") : QStringLiteral("#9BA5BA"));
+	qss.replace(QStringLiteral("@ACC_BADGE_FG@"), isDark ? hexBright : hexBase);
 	qss.replace(QStringLiteral("200, 30, 58"), rgb);
 	qss.replace(QStringLiteral("#C81E3A"), hexBase);
 	qss.replace(QStringLiteral("#E12748"), hexHover);
 	qss.replace(QStringLiteral("#FF6B84"), hexBright);
 	qss.replace(QStringLiteral("__ACCENT_FG__"), hexFg);
-	return qss;
+	return StudioModalStyleSheet() + qss;
 }
 
 void UpdateColorButtonSwatch(not_null<QPushButton*> button, const QColor &color, bool withText = false) {
 	const QColor use = color.isValid() ? color : kXenonCrimson;
 	const auto luminance = 0.299 * use.redF() + 0.587 * use.greenF() + 0.114 * use.blueF();
 	const QString textColor = (luminance > 0.62) ? QStringLiteral("#09090B") : QStringLiteral("#F4F4F6");
+	const QString hoverBorder = (luminance > 0.62) ? QStringLiteral("#18181B") : QStringLiteral("#F4F4F6");
 	if (withText) {
 		button->setText(HexString(use));
 	}
 	button->setStyleSheet(QStringLiteral(
-		"QPushButton { background-color: %1; color: %2; border: 1px solid #3A3A4A; "
-		"border-radius: 6px; padding: 4px 8px; font-size: 11px; font-weight: 600; }"
-		"QPushButton:hover { border-color: #F4F4F6; }"
-	).arg(HexString(use), textColor));
+		"QPushButton { background-color: %1; color: %2; border: 1px solid rgba(128,128,148,140); "
+		"border-radius: 7px; padding: 4px 8px; font-size: 11px; font-weight: 600; }"
+		"QPushButton:hover { border-color: %3; }"
+	).arg(HexString(use), textColor, hoverBorder));
 }
 
 class QuoteBox final : public Ui::BoxContent {
@@ -2245,7 +2078,7 @@ void QuoteBox::buildNickEffectSection(not_null<QVBoxLayout*> parentLayout) {
 		QStringLiteral("%1%").arg(initialPct),
 		_rgbPanel);
 	_glowPercentLabel->setObjectName(QStringLiteral("XenonMuted"));
-	_glowPercentLabel->setFixedWidth(40);
+	_glowPercentLabel->setMinimumWidth(46);
 	_glowPercentLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 
 	QObject::connect(_glowSlider, &QSlider::valueChanged, this, [=](int val) {

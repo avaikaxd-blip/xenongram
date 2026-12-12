@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 
 #include "styles/style_media_view.h"
+#include "xenongram/xenongram_theme.h"
 
 namespace Media {
 namespace View {
@@ -540,6 +541,12 @@ void PlaybackControls::paintEvent(QPaintEvent *e) {
 		_childrenHidden = false;
 	}
 	Ui::FillRoundRect(p, rect(), st::mediaviewSaveMsgBg, Ui::MediaviewSaveCorners);
+	Xenongram::Theme::PaintGlassPanel(
+		p,
+		QRectF(rect()),
+		qreal(st::mediaviewControllerRadius),
+		false,
+		154);
 }
 
 void PlaybackControls::mousePressEvent(QMouseEvent *e) {

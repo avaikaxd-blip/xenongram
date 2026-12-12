@@ -41,6 +41,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/popup_menu.h"
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
+#include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_ram_optimizer.h"
 
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
@@ -142,6 +144,11 @@ GifsListWidget::GifsListWidget(
 		if (!paused()) {
 			updateInlineItems();
 		}
+	}, lifetime());
+
+	Xenongram::DeepMemoryTrimRequests(
+	) | rpl::on_next([=] {
+		clearHeavyData();
 	}, lifetime());
 
 	sizeValue(
@@ -364,7 +371,7 @@ void GifsListWidget::paintInlineItems(Painter &p, QRect clip) {
 		p.drawText(QRect(0, 0, width(), (height() / 3) * 2 + st::normalFont->height), text, style::al_center);
 		return;
 	}
-	const auto gifPaused = paused();
+	const auto gifPaused = paused() || xg_anim_is_window_minimized();
 	using namespace InlineBots::Layout;
 	PaintContext context(crl::now(), false, gifPaused, false);
 

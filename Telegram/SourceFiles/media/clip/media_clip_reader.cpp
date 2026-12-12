@@ -22,6 +22,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QtCore/QThread>
 #include <QtCore/QFileInfo>
 
+#include <atomic>
+
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -62,15 +64,22 @@ QImage PrepareFrame(
 		cache = QImage(size, QImage::Format_ARGB32_Premultiplied);
 		cache.setDevicePixelRatio(factor);
 	}
-	if (hasAlpha && request.keepAlpha) {
+	const auto framew = request.frame.width();
+	const auto outerw = size.width();
+	const auto frameh = request.frame.height();
+	const auto outerh = size.height();
+	const auto fullOverlap = (framew == outerw)
+		&& (frameh == outerh)
+		&& !needRounding
+		&& (!needResize || (factor > 0));
+	if (hasAlpha && request.keepAlpha && !fullOverlap) {
 		cache.fill(Qt::transparent);
 	}
 	{
 		auto p = QPainter(&cache);
-		const auto framew = request.frame.width();
-		const auto outerw = size.width();
-		const auto frameh = request.frame.height();
-		const auto outerh = size.height();
+		if (hasAlpha && request.keepAlpha && fullOverlap) {
+			p.setCompositionMode(QPainter::CompositionMode_Source);
+		}
 		if (needNewCache && (!hasAlpha || !request.keepAlpha)) {
 			if (framew < outerw) {
 				p.fillRect(0, 0, (outerw - framew) / (2 * factor), cache.height() / factor, st::imageBg);
@@ -148,6 +157,7 @@ public:
 	void append(Reader *reader, const Core::FileLocation &location, const QByteArray &data);
 	void start(Reader *reader);
 	void update(Reader *reader);
+	void wake();
 	void stop(Reader *reader);
 	bool carries(Reader *reader) const;
 
@@ -200,6 +210,7 @@ struct Worker {
 };
 
 std::vector<std::unique_ptr<Worker>> Workers;
+std::atomic<bool> MinimizedPaused = false;
 
 } // namespace
 
@@ -732,6 +743,10 @@ void Manager::update(Reader *reader) {
 	InvokeQueued(this, [=] { process(); });
 }
 
+void Manager::wake() {
+	InvokeQueued(this, [=] { process(); });
+}
+
 void Manager::stop(Reader *reader) {
 	QMutexLocker lock(&_readerPointersMutex);
 	if (!_readerPointers.remove(reader)) {
@@ -891,6 +906,19 @@ void Manager::process() {
 	}
 
 	_timer.stop();
+	if (MinimizedPaused.load(std::memory_order_acquire)) {
+		for (auto i = _readers.begin(), e = _readers.end(); i != e;) {
+			QMutexLocker lock(&_readerPointersMutex);
+			if (constUnsafeFindReaderPointer(i.key()) == _readerPointers.cend()) {
+				deletePrivate(i.key());
+				i = _readers.erase(i);
+			} else {
+				++i;
+			}
+		}
+		_needReProcess = false;
+		return;
+	}
 	_processingInThread = thread();
 
 	bool checkAllReaders = false;
@@ -1047,6 +1075,15 @@ Ui::PreparedFileInformation PrepareForSending(
 		}
 	}
 	return { .media = result };
+}
+
+void SetMinimizedPaused(bool paused) {
+	const auto was = MinimizedPaused.exchange(paused, std::memory_order_acq_rel);
+	if (was != paused) {
+		for (const auto &worker : Workers) {
+			worker->manager.wake();
+		}
+	}
 }
 
 void Finish() {

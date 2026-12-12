@@ -104,10 +104,21 @@ index 1dc37f4..15215b0 100644
  
  void CompressFromRaw(QByteArray &to, const EncodedStorage &from) {
 diff --git a/lottie/details/lottie_frame_renderer.cpp b/lottie/details/lottie_frame_renderer.cpp
-index ae4f9a8..b98079e 100644
+index ae4f9a8..e04f8cf 100644
 --- a/lottie/details/lottie_frame_renderer.cpp
 +++ b/lottie/details/lottie_frame_renderer.cpp
-@@ -53,6 +53,7 @@ private:
+@@ -17,6 +17,10 @@
+ #include <range/v3/algorithm/find.hpp>
+ #include <range/v3/algorithm/count_if.hpp>
+ 
++extern "C" {
++bool xg_anim_is_window_minimized();
++} // extern "C"
++
+ namespace Lottie {
+ namespace {
+ 
+@@ -53,6 +57,7 @@ private:
  
  	crl::weak_on_queue<FrameRendererObject> _weak;
  	std::vector<Entry> _entries;
@@ -115,7 +126,19 @@ index ae4f9a8..b98079e 100644
  	bool _queued = false;
  
  };
-@@ -106,6 +107,10 @@ QImage PrepareFrameByRequest(
+@@ -83,10 +88,9 @@ private:
+ 	if (!GoodStorageForFrame(storage, size)) {
+ 		storage = CreateFrameStorage(size);
+ 	}
+-	storage.fill(Qt::transparent);
+-
+ 	{
+ 		QPainter p(&storage);
++		p.setCompositionMode(QPainter::CompositionMode_Source);
+ 		p.setRenderHint(QPainter::Antialiasing);
+ 		p.setRenderHint(QPainter::SmoothPixmapTransform);
+ 		p.drawImage(QRect(QPoint(), size), original);
+@@ -106,6 +110,10 @@ QImage PrepareFrameByRequest(
  	Expects(!frame->original.isNull());
  
  	if (GoodForRequest(frame->original, frame->request)) {
@@ -126,7 +149,17 @@ index ae4f9a8..b98079e 100644
  		return frame->original;
  	} else if (frame->prepared.isNull() || !useExistingPrepared) {
  		frame->prepared = PrepareByRequest(
-@@ -156,7 +161,26 @@ void FrameRendererObject::generateFrames() {
+@@ -148,6 +156,9 @@ void FrameRendererObject::remove(not_null<SharedState*> entry) {
+ }
+ 
+ void FrameRendererObject::generateFrames() {
++	if (xg_anim_is_window_minimized()) {
++		return;
++	}
+ 	auto players = base::flat_map<Player*, base::weak_ptr<Player>>();
+ 	const auto renderOne = [&](const Entry &entry) {
+ 		const auto result = entry.state->renderNextFrame(entry.request);
+@@ -156,7 +167,26 @@ void FrameRendererObject::generateFrames() {
  		}
  		return result.rendered;
  	};

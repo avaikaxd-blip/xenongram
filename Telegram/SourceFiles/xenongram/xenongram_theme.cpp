@@ -9,6 +9,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/painter.h"
 #include "ui/rp_widget.h"
 #include "ui/style/style_core_scale.h"
+#include "ui/ui_utility.h"
 #include "window/themes/window_theme.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
@@ -48,10 +49,6 @@ constexpr auto kLiveCaptureScale = 0.20;
 constexpr auto kMaxBubbleRimCache = 96;
 
 std::atomic<uint64_t> gThemeEpoch{1};
-
-[[nodiscard]] bool IsDarkPalette() {
-	return st::windowBg->c.lightness() < 128;
-}
 
 struct BubbleRimCacheKey {
 	QSize size;
@@ -872,6 +869,10 @@ void LoadThemePreferences(const QString &workingDir) {
 			35,
 			160);
 	}
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		prefs.transparencyPct,
+		prefs.glowPct);
 }
 
 void SaveThemePreferences() {
@@ -888,6 +889,10 @@ void SaveThemePreferences() {
 	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
 		file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
 	}
+}
+
+bool IsDarkPalette() {
+	return st::windowBg->c.lightness() < 128;
 }
 
 QColor DefaultAccentColor() {
@@ -917,6 +922,10 @@ void SetAccentColor(const QColor &color, bool persist) {
 	auto &prefs = PrefsStorage();
 	prefs.accent = color.toRgb();
 	prefs.hasExplicitAccent = true;
+	Ui::SetLiquidGlassParams(
+		prefs.accent.rgba(),
+		prefs.transparencyPct,
+		prefs.glowPct);
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -930,6 +939,10 @@ void ResetAccentColor(bool persist) {
 	prefs.hasExplicitAccent = true;
 	prefs.transparencyPct = kDefaultTransparencyPct;
 	prefs.glowPct = kDefaultGlowPct;
+	Ui::SetLiquidGlassParams(
+		prefs.accent.rgba(),
+		prefs.transparencyPct,
+		prefs.glowPct);
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -948,6 +961,10 @@ void SetGlassTransparencyPercent(int percent, bool persist) {
 		return;
 	}
 	prefs.transparencyPct = clamped;
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		prefs.transparencyPct,
+		prefs.glowPct);
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -966,6 +983,10 @@ void SetGlassGlowPercent(int percent, bool persist) {
 		return;
 	}
 	prefs.glowPct = clamped;
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		prefs.transparencyPct,
+		prefs.glowPct);
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -977,14 +998,8 @@ void SetGlassGlowPercent(int percent, bool persist) {
 void RepaintAllWindows() {
 	TrimCachedBackdrops(false);
 	for (auto *w : QApplication::topLevelWidgets()) {
-		if (!w || !w->isVisible()) {
-			continue;
-		}
-		w->update();
-		for (auto *child : w->findChildren<QWidget*>()) {
-			if (child && child->isVisible()) {
-				child->update();
-			}
+		if (w && w->isVisible()) {
+			w->update();
 		}
 	}
 }

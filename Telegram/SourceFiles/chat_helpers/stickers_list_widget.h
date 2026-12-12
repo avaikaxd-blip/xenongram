@@ -592,6 +592,7 @@ private:
 	mtpRequestId _searchSetsRequestId = 0;
 	mtpRequestId _searchStickersRequestId = 0;
 	bool _searchLoading = false;
+	int _paintDecoderInitsRemaining = 3;
 
 	rpl::event_stream<FileChosen> _chosen;
 	rpl::event_stream<> _photoRequests;

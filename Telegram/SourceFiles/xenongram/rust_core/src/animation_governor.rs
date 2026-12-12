@@ -142,6 +142,42 @@ pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 
     }
 }
 
+/// Caps simultaneous new Lottie/WebM sticker/emoji decoder initializations within one paint pass
+/// so opening huge animated sticker packs or scrolling fast never spikes the main thread.
+#[no_mangle]
+pub extern "C" fn xg_anim_max_sticker_inits_per_frame(now_ms: u64) -> u32 {
+    if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
+        return 0;
+    }
+    let pressure = xg_anim_current_pressure();
+    if WINDOW_INACTIVE.load(Ordering::Relaxed) {
+        return if pressure >= 8 { 0 } else { 1 };
+    }
+    if xg_anim_is_scrolling(now_ms) {
+        return if pressure >= 18 { 0 } else { 1 };
+    }
+    if pressure >= 30 {
+        1
+    } else if pressure >= 12 {
+        2
+    } else {
+        3
+    }
+}
+
+/// Gates heavy animated media decoder startup (Lottie/WebM players) while minimized or during
+/// high-pressure active scroll bursts so list scrolling remains 60fps locked.
+#[no_mangle]
+pub extern "C" fn xg_anim_can_start_media_decode(now_ms: u64) -> bool {
+    if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
+        return false;
+    }
+    if xg_anim_is_scrolling(now_ms) && xg_anim_current_pressure() >= 8 {
+        return false;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +227,35 @@ mod tests {
         assert!(xg_anim_is_scrolling(5_129));
         assert!(!xg_anim_is_scrolling(5_130));
         xg_anim_notify_scroll(0);
+    }
+
+    #[test]
+    fn sticker_init_and_media_decode_gates_respect_scroll_and_minimize() {
+        let _g = TEST_GUARD.lock().unwrap();
+        xg_anim_set_window_minimized(false);
+        xg_anim_set_window_inactive(false);
+        xg_anim_notify_scroll(0);
+
+        xg_anim_lottie_pace_ms(1, 10_000);
+        xg_anim_quantize_emoji_ms(10_000, 10_016, 1);
+        assert_eq!(xg_anim_max_sticker_inits_per_frame(10_000), 3);
+        assert!(xg_anim_can_start_media_decode(10_000));
+
+        // High animation pressure throttles simultaneous inits and defers decode on scroll.
+        xg_anim_lottie_pace_ms(12, 10_000);
+        assert_eq!(xg_anim_max_sticker_inits_per_frame(10_000), 1);
+        xg_anim_notify_scroll(10_000);
+        assert_eq!(xg_anim_max_sticker_inits_per_frame(10_040), 0);
+        assert!(!xg_anim_can_start_media_decode(10_040));
+
+        // Minimized completely blocks new decoder startup.
+        xg_anim_set_window_minimized(true);
+        assert_eq!(xg_anim_max_sticker_inits_per_frame(10_500), 0);
+        assert!(!xg_anim_can_start_media_decode(10_500));
+
+        xg_anim_set_window_minimized(false);
+        xg_anim_notify_scroll(0);
+        xg_anim_lottie_pace_ms(0, 11_000);
+        xg_anim_quantize_emoji_ms(11_000, 11_016, 0);
     }
 }

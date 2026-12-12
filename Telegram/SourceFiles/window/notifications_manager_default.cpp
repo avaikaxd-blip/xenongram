@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
 #include "window/window_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_dialogs.h"
 #include "styles/style_layers.h"
@@ -659,9 +660,12 @@ void Background::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 
 	p.fillRect(rect(), st::notificationBg);
-	p.fillRect(0, 0, st::notifyBorderWidth, height(), st::notifyBorder);
-	p.fillRect(width() - st::notifyBorderWidth, 0, st::notifyBorderWidth, height(), st::notifyBorder);
-	p.fillRect(st::notifyBorderWidth, height() - st::notifyBorderWidth, width() - 2 * st::notifyBorderWidth, st::notifyBorderWidth, st::notifyBorder);
+	Xenongram::Theme::PaintGlassPanel(
+		p,
+		QRectF(rect()),
+		0.,
+		false,
+		118);
 }
 
 Notification::Notification(
@@ -1365,10 +1369,12 @@ void HideAllButton::paintEvent(QPaintEvent *e) {
 	p.setClipRect(e->rect());
 
 	p.fillRect(rect(), _mouseOver ? st::lightButtonBgOver : st::lightButtonBg);
-	p.fillRect(0, 0, width(), st::notifyBorderWidth, st::notifyBorder);
-	p.fillRect(0, height() - st::notifyBorderWidth, width(), st::notifyBorderWidth, st::notifyBorder);
-	p.fillRect(0, st::notifyBorderWidth, st::notifyBorderWidth, height() - 2 * st::notifyBorderWidth, st::notifyBorder);
-	p.fillRect(width() - st::notifyBorderWidth, st::notifyBorderWidth, st::notifyBorderWidth, height() - 2 * st::notifyBorderWidth, st::notifyBorder);
+	Xenongram::Theme::PaintGlassPanel(
+		p,
+		QRectF(rect()),
+		0.,
+		_mouseOver,
+		110);
 
 	p.setFont(st::defaultLinkButton.font);
 	p.setPen(_mouseOver ? st::lightButtonFgOver : st::lightButtonFg);

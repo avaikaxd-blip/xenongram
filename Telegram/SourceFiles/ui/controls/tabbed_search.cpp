@@ -17,6 +17,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/rect.h"
 #include "ui/ui_utility.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -598,8 +599,13 @@ void SearchWithGroups::initEdges() {
 			p.setBrush(_st.bg);
 			const auto radius = height() / 2.;
 			p.drawRoundedRect(rect(), radius, radius);
+			Xenongram::Theme::PaintGlassServicePillRim(
+				p,
+				rect(),
+				int(radius));
 		} else {
 			p.fillRect(clip, _st.bg);
+			Xenongram::Theme::PaintFrostedBar(p, rect(), false);
 		}
 	}, lifetime());
 
