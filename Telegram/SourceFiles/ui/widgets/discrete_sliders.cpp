@@ -447,7 +447,7 @@ void SettingsSlider::paintEvent(QPaintEvent *e) {
 		if (active && rect.width() > 6 && rect.height() >= 2) {
 			auto hq = PainterHighQualityEnabler(p);
 			const auto rf = QRectF(rect);
-			const auto acc = Xenongram::Theme::GlassAccent(st::windowBgActive->c);
+			const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
 			auto sheen = QLinearGradient(rf.topLeft(), rf.bottomLeft());
 			sheen.setColorAt(0.0, QColor(255, 255, 255, 100));
 			sheen.setColorAt(0.7, QColor(acc.red(), acc.green(), acc.blue(), 42));

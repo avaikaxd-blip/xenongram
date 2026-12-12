@@ -36,6 +36,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include <QAction>
 #include <QtSvg/QSvgRenderer>
 
+#include <algorithm>
+
 namespace Settings {
 namespace {
 

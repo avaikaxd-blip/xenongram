@@ -1006,17 +1006,27 @@ void TabbedSelector::paintContent(QPainter &p) {
 		}
 		p.fillRect(0, _footerTop, width(), _st.footer, footerBg);
 	}
-	if (_tabsSlider && !_dropDown) {
-		Xenongram::Theme::PaintFrostedBar(
-			p,
-			QRect(0, 0, width(), _tabsSlider->height()),
-			true);
-	}
-	if (!_noFooter) {
-		Xenongram::Theme::PaintFrostedBar(
-			p,
-			QRect(0, _footerTop, width(), _st.footer),
-			false);
+	if (!_roundRadius) {
+		if (_tabsSlider && !_dropDown) {
+			Xenongram::Theme::PaintFrostedBar(
+				p,
+				this,
+				QRect(0, 0, width(), _tabsSlider->height()),
+				false,
+				true,
+				152);
+		}
+		if (!_noFooter) {
+			Xenongram::Theme::PaintFrostedBar(
+				p,
+				this,
+				QRect(0, _footerTop, width(), _st.footer),
+				true,
+				false,
+				152);
+		}
+	} else {
+		Xenongram::Theme::PaintGlassServicePillRim(p, rect(), _roundRadius);
 	}
 
 	auto sidesTop = marginTop();

@@ -323,7 +323,7 @@ public:
 		lbl->setAttribute(Qt::WA_TransparentForMouseEvents, true);
 		lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 		const bool dark = Xenongram::Theme::IsDarkPalette();
-		const auto pal = Xenongram::Theme::ActiveAccentPalette();
+		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		lbl->setStyleSheet(hasParent
 			? QStringLiteral("color: %1; background: transparent; font-size: 11.5px; font-weight: 600;")
 				.arg((dark ? pal.bright : pal.deep).name(QColor::HexRgb))
@@ -342,7 +342,7 @@ public:
 			: QStringLiteral("Открыть превью только этого слоя"));
 		pvBtn->setStyleSheet(inSoloPreview
 			? QStringLiteral("padding: 1px 8px; font-size: 10.5px; font-weight: 700; background: %1; border: 1px solid %2; color: %3; border-radius: 6px;")
-				.arg(pal.primary.name(QColor::HexRgb), pal.bright.name(QColor::HexRgb), pal.textOnAccent.name(QColor::HexRgb))
+				.arg(pal.primary.name(QColor::HexRgb), pal.bright.name(QColor::HexRgb), pal.contrastFg.name(QColor::HexRgb))
 			: QStringLiteral("padding: 1px 8px; font-size: 10.5px; background: %1; color: %2; border: 1px solid %3; border-radius: 6px;")
 				.arg(
 					dark ? QStringLiteral("rgba(34, 38, 52, 210)") : QStringLiteral("rgba(232, 237, 248, 220)"),
@@ -1785,7 +1785,7 @@ private:
 
 		// Solo-layer preview banner with dedicated Exit button
 		const bool isDarkTheme = Xenongram::Theme::IsDarkPalette();
-		const auto accPal = Xenongram::Theme::ActiveAccentPalette();
+		const auto accPal = Xenongram::Theme::CurrentAccentPalette();
 		_layerPreviewBanner = new QFrame(stageCard);
 		_layerPreviewBanner->setStyleSheet(QStringLiteral(
 			"QFrame { background: rgba(%1, %2, %3, %4); border: 1px solid rgba(%5, %6, %7, 150); border-radius: 9px; }")
@@ -1809,7 +1809,7 @@ private:
 		exitPreviewBtn->setMinimumWidth(124);
 		exitPreviewBtn->setStyleSheet(QStringLiteral(
 			"padding: 4px 10px; font-size: 11px; font-weight: 700; background: %1; border: 1px solid %2; color: %3; border-radius: 7px;")
-			.arg(accPal.primary.name(QColor::HexRgb), accPal.bright.name(QColor::HexRgb), accPal.textOnAccent.name(QColor::HexRgb)));
+			.arg(accPal.primary.name(QColor::HexRgb), accPal.bright.name(QColor::HexRgb), accPal.contrastFg.name(QColor::HexRgb)));
 		QObject::connect(exitPreviewBtn, &QPushButton::clicked, this, [this] {
 			exitLayerSoloPreview();
 		});

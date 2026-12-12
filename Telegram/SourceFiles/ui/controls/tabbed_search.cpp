@@ -605,7 +605,13 @@ void SearchWithGroups::initEdges() {
 				int(radius));
 		} else {
 			p.fillRect(clip, _st.bg);
-			Xenongram::Theme::PaintFrostedBar(p, rect(), false);
+			Xenongram::Theme::PaintFrostedBar(
+				p,
+				this,
+				rect(),
+				false,
+				true,
+				136);
 		}
 	}, lifetime());
 
