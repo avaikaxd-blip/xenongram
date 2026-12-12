@@ -669,7 +669,7 @@ ListWidget::ListWidget(
 	) | rpl::on_next([=] {
 		_userpics.clear();
 		_userpicsCache.clear();
-		session().data().unloadHeavyViewParts(
+		_session->data().unloadHeavyViewParts(
 			this,
 			_visibleTop,
 			_visibleBottom);
