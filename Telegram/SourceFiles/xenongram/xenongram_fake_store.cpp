@@ -312,19 +312,14 @@ void RemoveFromSessionArchive(
 }
 
 [[nodiscard]] QString SanitizeFileId(const QString &input) {
-	QString out;
-	out.reserve(input.size());
-	for (const QChar ch : input) {
-		if (ch.isLetterOrNumber() || ch == u'_' || ch == u'-') {
-			out.append(ch);
-		} else if (ch.isSpace()) {
-			out.append(u'_');
-		}
-	}
-	if (out.isEmpty()) {
-		out = QStringLiteral("tpl");
-	}
-	return out.left(48);
+	const QByteArray in = input.toUtf8();
+	std::vector<uint8_t> buf(size_t(in.size()) + 16);
+	const size_t n = xg_sanitize_file_id(
+		reinterpret_cast<const uint8_t*>(in.constData()),
+		size_t(in.size()),
+		buf.data(),
+		buf.size());
+	return QString::fromUtf8(reinterpret_cast<const char*>(buf.data()), int(n));
 }
 
 [[nodiscard]] QString SenderKindToString(FakeSenderKind kind) {

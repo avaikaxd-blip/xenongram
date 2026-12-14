@@ -3,6 +3,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_lottie_editor.h"
 
+#include "xenongram/rust_core/xenongram_rust.h"
+
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonValue>
@@ -25,11 +27,7 @@ namespace {
 constexpr auto kMaxUnpackedBytes = 4 * 1024 * 1024;
 
 [[nodiscard]] double Round3(double v) {
-	if (!std::isfinite(v)) {
-		return 0.0;
-	}
-	const double r = std::round(v * 1000.0) / 1000.0;
-	return (r == -0.0) ? 0.0 : r;
+	return xg_lottie_round3(v);
 }
 
 [[nodiscard]] QJsonValue RoundJsonValue(const QJsonValue &val) {
@@ -55,10 +53,12 @@ constexpr auto kMaxUnpackedBytes = 4 * 1024 * 1024;
 }
 
 [[nodiscard]] QJsonArray MakeRgbArray(const QColor &c) {
+	double rgb[3] = { 0.0, 0.0, 0.0 };
+	xg_lottie_argb_to_norm_rgb(uint32_t(c.rgba()), rgb);
 	QJsonArray arr;
-	arr.append(Round3(c.redF()));
-	arr.append(Round3(c.greenF()));
-	arr.append(Round3(c.blueF()));
+	arr.append(rgb[0]);
+	arr.append(rgb[1]);
+	arr.append(rgb[2]);
 	arr.append(1);
 	return arr;
 }
@@ -81,20 +81,12 @@ constexpr auto kMaxUnpackedBytes = 4 * 1024 * 1024;
 	if (arr.size() < 3) {
 		return false;
 	}
-	double r = arr[0].toDouble();
-	double g = arr[1].toDouble();
-	double b = arr[2].toDouble();
-	// Some Lottie exports store 0..255 instead of 0..1.
-	if (r > 1.001 || g > 1.001 || b > 1.001) {
-		r /= 255.0;
-		g /= 255.0;
-		b /= 255.0;
-	}
+	const uint32_t argb = xg_lottie_norm_rgb_to_argb(
+		arr[0].toDouble(),
+		arr[1].toDouble(),
+		arr[2].toDouble());
 	if (out) {
-		out->setRgbF(
-			float(std::clamp(r, 0.0, 1.0)),
-			float(std::clamp(g, 0.0, 1.0)),
-			float(std::clamp(b, 0.0, 1.0)));
+		*out = QColor::fromRgba(QRgb(argb));
 	}
 	return true;
 }
@@ -172,14 +164,28 @@ void ShiftAnimatableVector(QJsonObject &prop, int idx, double delta, bool multip
 	auto applyScalar = [&](double v) {
 		return Round3(multiply ? (v * delta) : (v + delta));
 	};
+	auto transformJsonArray = [&](QJsonArray &arr, bool mulFlag) {
+		if (idx < 0 || idx >= arr.size() || !arr[idx].isDouble()) {
+			return false;
+		}
+		std::vector<double> vals;
+		vals.reserve(size_t(arr.size()));
+		for (int j = 0; j < arr.size(); ++j) {
+			vals.push_back(arr[j].toDouble());
+		}
+		if (!xg_lottie_transform_vec_f64(vals.data(), vals.size(), size_t(idx), delta, mulFlag)) {
+			return false;
+		}
+		arr[idx] = vals[size_t(idx)];
+		return true;
+	};
 	if (animated == 0) {
 		QJsonValue k = prop.value(QStringLiteral("k"));
 		if (k.isDouble() && idx == 0) {
 			prop.insert(QStringLiteral("k"), applyScalar(k.toDouble()));
 		} else if (k.isArray()) {
 			QJsonArray arr = k.toArray();
-			if (idx >= 0 && idx < arr.size() && arr[idx].isDouble()) {
-				arr[idx] = applyScalar(arr[idx].toDouble());
+			if (transformJsonArray(arr, multiply)) {
 				prop.insert(QStringLiteral("k"), arr);
 			}
 		}
@@ -199,8 +205,7 @@ void ShiftAnimatableVector(QJsonObject &prop, int idx, double delta, bool multip
 					kf.insert(key, applyScalar(kv.toDouble()));
 				} else if (kv.isArray()) {
 					QJsonArray arr = kv.toArray();
-					if (idx >= 0 && idx < arr.size() && arr[idx].isDouble()) {
-						arr[idx] = applyScalar(arr[idx].toDouble());
+					if (transformJsonArray(arr, multiply)) {
 						kf.insert(key, arr);
 					}
 				}
@@ -211,8 +216,7 @@ void ShiftAnimatableVector(QJsonObject &prop, int idx, double delta, bool multip
 						continue;
 					}
 					QJsonArray arr = kf.value(tKey).toArray();
-					if (idx >= 0 && idx < arr.size() && arr[idx].isDouble()) {
-						arr[idx] = Round3(arr[idx].toDouble() * delta);
+					if (transformJsonArray(arr, true)) {
 						kf.insert(tKey, arr);
 					}
 				}
@@ -763,8 +767,10 @@ QByteArray UnpackTgsBytes(const QByteArray &bytes) {
 	if (bytes.isEmpty()) {
 		return {};
 	}
-	// If already plain JSON, return directly.
-	if (bytes.size() >= 2 && uint8_t(bytes[0]) != 0x1F) {
+	// If already plain JSON (not gzip magic 0x1F 0x8B), return directly.
+	if (!xg_lottie_is_gzip(
+			reinterpret_cast<const uint8_t*>(bytes.constData()),
+			size_t(bytes.size()))) {
 		return bytes;
 	}
 	z_stream zs{};

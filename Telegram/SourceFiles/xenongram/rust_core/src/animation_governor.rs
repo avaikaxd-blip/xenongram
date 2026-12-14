@@ -59,13 +59,13 @@ pub extern "C" fn xg_anim_lottie_pace_ms(active_count: u32, now_ms: u64) -> u32 
 
     if scrolling_recently {
         // Prioritize silky 60fps scroll responsiveness when user is actively scrolling past stickers.
-        if active_count >= 12 {
-            return 50;
+        if active_count >= 10 {
+            return 60;
         }
-        if active_count >= 4 {
-            return 33;
+        if active_count >= 3 {
+            return 45;
         }
-        return 16;
+        return 33;
     }
 
     match active_count {
@@ -124,20 +124,20 @@ pub extern "C" fn xg_anim_backdrop_interval_ms(is_geometry_moving: bool) -> u32 
     let pressure = xg_anim_current_pressure();
     if is_geometry_moving {
         if pressure >= 24 {
-            60
+            180
         } else if pressure >= 12 {
-            45
+            145
         } else {
-            33
+            115
         }
     } else {
-        // Stationary glass bar: animations behind the bar don't need 40fps full widget-tree re-renders!
+        // Stationary glass bar: animations behind the bar never need high-frequency full widget-tree renders.
         if pressure >= 24 {
-            280
+            360
         } else if pressure >= 8 {
-            200
+            260
         } else {
-            140
+            220
         }
     }
 }
@@ -193,7 +193,7 @@ mod tests {
         xg_anim_notify_scroll(0);
         assert_eq!(xg_anim_lottie_pace_ms(2, 10_000), 0);
         assert!(xg_anim_lottie_pace_ms(16, 10_000) >= 42);
-        assert_eq!(xg_anim_backdrop_interval_ms(true), 60);
+        assert_eq!(xg_anim_backdrop_interval_ms(true), 180);
         xg_anim_set_window_inactive(true);
         assert_eq!(xg_anim_lottie_pace_ms(1, 10_000), 250);
         assert_eq!(xg_anim_backdrop_interval_ms(false), 1000);

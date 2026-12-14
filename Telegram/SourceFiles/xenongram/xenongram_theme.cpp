@@ -29,7 +29,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPaintEvent>
 #include <QtGui/QPainterPath>
-#include <QtGui/QRadialGradient>
 #include <QtWidgets/QApplication>
 #include <QtWidgets/QWidget>
 
@@ -40,14 +39,16 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <limits>
 #include <list>
 #include <unordered_map>
+#include <vector>
 
 namespace Xenongram::Theme {
 namespace {
 
-constexpr auto kBlurSampleSize = 256;
-constexpr auto kBlurRadius = 14;
-constexpr auto kLiveCaptureScale = 0.42;
+constexpr auto kBlurSampleSize = 192;
+constexpr auto kBlurRadius = 12;
+constexpr auto kLiveCaptureScale = 0.25;
 constexpr auto kMaxBubbleRimCache = 96;
+constexpr auto kMaxDialogRowCache = 20;
 
 std::atomic<uint64_t> gThemeEpoch{1};
 
@@ -108,24 +109,77 @@ struct BubbleRimLruCache {
 	static BubbleRimLruCache cache;
 	return cache;
 }
+
+struct DialogRowCacheKey {
+	QSize size;
+	int dprScaled = 100;
+	bool active = false;
+	bool dark = true;
+	QRgb accentRgb = 0;
+	uint64_t epoch = 0;
+
+	bool operator==(const DialogRowCacheKey &other) const = default;
+};
+
+struct DialogRowCacheKeyHash {
+	size_t operator()(const DialogRowCacheKey &k) const noexcept {
+		uint64_t h = uint64_t(uint32_t(k.size.width()))
+			| (uint64_t(uint32_t(k.size.height())) << 32);
+		h = xg_fast_hash64(
+			h ^ (uint64_t(uint32_t(k.dprScaled)) << 16)
+			^ (k.active ? 1ULL : 0ULL)
+			^ (k.dark ? 2ULL : 0ULL));
+		h ^= xg_fast_hash64(uint64_t(k.accentRgb) ^ (k.epoch * 0x9E3779B97F4A7C15ULL));
+		return size_t(h);
+	}
+};
+
+struct DialogRowCacheEntry {
+	DialogRowCacheKey key;
+	QImage image;
+};
+
+struct DialogRowLruCache {
+	using List = std::list<DialogRowCacheEntry>;
+	List lru;
+	std::unordered_map<DialogRowCacheKey, List::iterator, DialogRowCacheKeyHash> index;
+
+	void clear() {
+		index.clear();
+		lru.clear();
+	}
+};
+
+[[nodiscard]] DialogRowLruCache &DialogRowCacheStorage() {
+	static DialogRowLruCache cache;
+	return cache;
+}
+
 constexpr auto kMaxBackdropCacheEntries = 24;
 constexpr auto kMaxBackdropSlotsPerWidget = 4;
 constexpr auto kMaxAvatarHeroCacheEntries = 3;
 
-constexpr auto kDefaultTransparencyPct = 66;
-constexpr auto kDefaultGlowPct = 105;
-
-struct ThemePrefsState {
-	QString prefsPath;
-	QColor accent = kGlassCrimsonAccent;
-	bool hasExplicitAccent = false;
-	int transparencyPct = kDefaultTransparencyPct;
-	int glowPct = kDefaultGlowPct;
+struct ThemePrefsPaths {
+	QString binPath;
+	QString legacyJsonPath;
+	uint64_t lastOpticsSig = 0;
 };
 
-[[nodiscard]] ThemePrefsState &PrefsStorage() {
-	static ThemePrefsState state;
+[[nodiscard]] ThemePrefsPaths &PrefsPathsStorage() {
+	static ThemePrefsPaths state;
 	return state;
+}
+
+[[nodiscard]] uint64_t CurrentOpticsSignature() {
+	const uint64_t a = uint64_t(xg_cfg_accent_argb())
+		| (uint64_t(xg_cfg_has_explicit_accent() ? 1u : 0u) << 32)
+		| (uint64_t(xg_cfg_adaptive_chat_tint() ? 1u : 0u) << 33);
+	const uint64_t b = uint64_t(uint32_t(xg_cfg_glass_transparency()))
+		| (uint64_t(uint32_t(xg_cfg_glass_glow())) << 10)
+		| (uint64_t(uint32_t(xg_cfg_glass_blur())) << 20)
+		| (uint64_t(uint32_t(xg_cfg_glass_vibrancy())) << 30)
+		| (uint64_t(uint32_t(xg_cfg_glass_refract())) << 40);
+	return xg_fast_hash64(a ^ (b * 0x9E3779B97F4A7C15ULL));
 }
 
 [[nodiscard]] QColor WithAlpha(QColor c, int alpha) {
@@ -146,50 +200,27 @@ struct ThemePrefsState {
 	const auto c = (baseColor.isValid() && baseColor.alpha() > 0)
 		? baseColor.toRgb()
 		: kGlassCrimsonAccent;
-	int h = 0;
-	int s = 0;
-	int l = 0;
-	c.getHsl(&h, &s, &l);
-	const bool achromatic = (h < 0) || (s < 10);
-	const int safeH = achromatic ? 0 : h;
-	const int safeS = achromatic ? 0 : s;
-
-	const auto primary = c;
-	const auto bright = QColor::fromHsl(
-		safeH,
-		achromatic ? 0 : std::min(255, safeS + 26),
-		std::min(216, l + 44)).toRgb();
-	const auto hover = QColor::fromHsl(
-		safeH,
-		achromatic ? 0 : std::min(255, safeS + 16),
-		std::min(196, l + 20)).toRgb();
-	const auto deep = QColor::fromHsl(
-		safeH,
-		achromatic ? 0 : std::min(255, safeS + 12),
-		std::max(36, l - 56)).toRgb();
-
-	const auto luma = (0.299 * c.red() + 0.587 * c.green() + 0.114 * c.blue()) / 255.0;
-	const auto contrastFg = (luma > 0.67) ? QColor(12, 12, 18) : QColor(255, 255, 255);
-
+	uint32_t out[5] = {};
+	xg_build_accent_palette(uint32_t(c.rgba()), out);
 	return {
-		.primary = primary,
-		.bright = bright,
-		.deep = deep,
-		.hover = hover,
-		.contrastFg = contrastFg,
+		.primary = QColor::fromRgba(out[0]),
+		.bright = QColor::fromRgba(out[1]),
+		.deep = QColor::fromRgba(out[2]),
+		.hover = QColor::fromRgba(out[3]),
+		.contrastFg = QColor::fromRgba(out[4]),
 	};
 }
 
 [[nodiscard]] qreal TransparencyAlphaScale() {
 	// 15% transparent -> 1.12x (more frosted)
-	// 66% transparent (default) -> 0.61x (crystalline Ultra Liquid Glass)
+	// 66% transparent (default) -> 0.61x (crystalline Liquid Glass 2.0)
 	// 85% transparent -> 0.42x (maximum transparency)
-	const auto pct = std::clamp(PrefsStorage().transparencyPct, 15, 85);
+	const auto pct = std::clamp(int(xg_cfg_glass_transparency()), 15, 85);
 	return std::clamp(1.27 - (pct / 100.0), 0.40, 1.15);
 }
 
 [[nodiscard]] qreal GlowScale() {
-	return std::clamp(PrefsStorage().glowPct, 35, 160) / 100.0;
+	return std::clamp(int(xg_cfg_glass_glow()), 35, 160) / 100.0;
 }
 
 [[nodiscard]] int ScaleGlassAlpha(int nominal, int minA = 38, int maxA = 232) {
@@ -217,7 +248,9 @@ struct BlurredWallpaperCache {
 	uint64 paperId = 0;
 	QSize sourceSize;
 	QRgb samplePixel = 0;
-	QRgb accentRgb = 0;
+	int blurPct = 100;
+	int vibPct = 125;
+	QRgb dominantAccent = 0;
 	QImage blurred;
 };
 
@@ -246,12 +279,14 @@ struct BlurredWallpaperCache {
 			^ source.pixel((source.width() * 4) / 5, (source.height() * 3) / 10))
 		: QRgb(0);
 	const auto paperId = bg->id();
-	const auto accentRgb = AccentColor().rgb();
+	const int blurPct = std::clamp(int(xg_cfg_glass_blur()), 25, 150);
+	const int vibPct = std::clamp(int(xg_cfg_glass_vibrancy()), 80, 165);
 	if (!cache.blurred.isNull()
 		&& cache.paperId == paperId
 		&& cache.sourceSize == source.size()
 		&& cache.samplePixel == sample
-		&& cache.accentRgb == accentRgb) {
+		&& cache.blurPct == blurPct
+		&& cache.vibPct == vibPct) {
 		return cache.blurred;
 	}
 	auto small = source.scaled(
@@ -268,23 +303,52 @@ struct BlurredWallpaperCache {
 		small = std::move(small).convertToFormat(
 			QImage::Format_ARGB32_Premultiplied);
 	}
+	// Extract dominant wallpaper accent BEFORE blurring so chroma stays vivid for Adaptive Tint.
+	const uint32_t dominant = xg_extract_dominant_accent_argb32(
+		small.constBits(),
+		small.width(),
+		small.height(),
+		int(small.bytesPerLine()));
+	const int blurR = std::clamp(
+		int(std::lround(kBlurRadius * (blurPct / 100.0))),
+		3,
+		22);
+	const int satQ8 = std::clamp((vibPct * 256) / 100, 192, 448);
+	const int contrastQ8 = std::clamp(256 + ((vibPct - 100) * 18) / 100, 244, 280);
 	xg_liquid_glass_process_rgba(
 		small.bits(),
 		small.width(),
 		small.height(),
 		int(small.bytesPerLine()),
-		kBlurRadius,
-		3,
-		342,
-		264,
+		blurR,
+		2,
+		satQ8,
+		contrastQ8,
 		0u,
 		0);
 	cache.paperId = paperId;
 	cache.sourceSize = source.size();
 	cache.samplePixel = sample;
-	cache.accentRgb = accentRgb;
+	cache.blurPct = blurPct;
+	cache.vibPct = vibPct;
+	cache.dominantAccent = QRgb(dominant);
 	cache.blurred = std::move(small);
 	return cache.blurred;
+}
+
+[[nodiscard]] QRgb AdaptiveWallpaperAccent() {
+	if (!xg_cfg_adaptive_chat_tint()) {
+		return 0;
+	}
+	auto &cache = WallpaperCacheStorage();
+	const auto bg = Window::Theme::Background();
+	if (!bg) {
+		return 0;
+	}
+	if (cache.blurred.isNull() || cache.paperId != bg->id()) {
+		(void)ResolveBlurredWallpaper();
+	}
+	return cache.dominantAccent;
 }
 
 void DrawBlurredWallpaperMapped(
@@ -628,19 +692,29 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 		&& entry.dirtySeq == seq;
 	const auto minInterval = crl::time(xg_anim_backdrop_interval_ms(moved));
 	const bool scrolling = xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)));
-	const auto effectiveInterval = scrolling
-		? std::clamp(minInterval, crl::time(24), crl::time(42))
-		: minInterval;
-	if (scrolling && dirtyFilter) {
-		dirtyFilter->ensureTrailingCapture();
+	// Zero-lag scroll governor:
+	// - Small floating orbs never re-render widget trees mid-scroll (1 crisp trailing capture on settle).
+	// - Bars throttle to ~8 Hz max during scroll AND share a 28ms global per-frame render budget
+	//   so TopBar + ComposeBar + PinnedBar + SearchBar never stack software renders in one frame.
+	static crl::time gLastLiveRenderMs = 0;
+	if (scrolling && !entry.blurred.isNull()) {
+		if (dirtyFilter) {
+			dirtyFilter->ensureTrailingCapture();
+		}
+		if (isOrbLike || (now - gLastLiveRenderMs) < 28) {
+			return &entry;
+		}
 	}
+	const auto effectiveInterval = scrolling
+		? std::max<crl::time>(minInterval, 120)
+		: std::max<crl::time>(minInterval, moved ? 115 : 220);
 	if (unchanged
 		|| (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < effectiveInterval)) {
 		return &entry;
 	}
 
-	const auto imgW = std::clamp(int(std::lround(glassRect.width() * kLiveCaptureScale)), 36, 560);
-	const auto imgH = std::clamp(int(std::lround(glassRect.height() * kLiveCaptureScale)), 36, 360);
+	const auto imgW = std::clamp(int(std::lround(glassRect.width() * kLiveCaptureScale)), 24, 224);
+	const auto imgH = std::clamp(int(std::lround(glassRect.height() * kLiveCaptureScale)), 24, 96);
 	if (entry.blurred.isNull()
 		|| entry.blurred.width() != imgW
 		|| entry.blurred.height() != imgH
@@ -656,7 +730,7 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	{
 		CaptureGuard guard;
 		QPainter cp(&entry.blurred);
-		cp.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+		cp.setRenderHint(QPainter::SmoothPixmapTransform, true);
 		const auto sx = qreal(imgW) / std::max(1., glassRect.width());
 		const auto sy = qreal(imgH) / std::max(1., glassRect.height());
 		cp.scale(sx, sy);
@@ -677,23 +751,34 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 				QWidget::DrawChildren);
 		}
 	}
+	gLastLiveRenderMs = now;
 
-	// True 3-stage Rust optical Liquid Glass pipeline:
-	// AVX2 multi-pass Gaussian blur + subtle curved-lens edge refraction + Apple vibrancy saturation!
+	// Fast Rust v0.5 AVX2 Liquid Glass 2.0 optics pipeline (2-pass blur + O(perimeter) refraction + SIMD vibrancy).
+	const int blurPct = std::clamp(int(xg_cfg_glass_blur()), 25, 150);
+	const int vibPct = std::clamp(int(xg_cfg_glass_vibrancy()), 80, 165);
+	const int cfgRefract = std::clamp(int(xg_cfg_glass_refract()), 0, 4);
 	const int blurR = std::clamp(
-		int(std::lround(std::min(imgW, imgH) * 0.22)),
-		5,
+		int(std::lround(std::min(imgW, imgH) * 0.22 * (blurPct / 100.0))),
+		2,
 		15);
-	const int satQ8 = isDark ? 364 : 348;
-	const int contrastQ8 = isDark ? 268 : 262;
-	const int refractPx = (std::min(imgW, imgH) >= 36) ? 2 : 1;
+	const int satQ8 = std::clamp(
+		int(std::lround((vibPct * 256.0) / 100.0)) + (isDark ? 16 : 0),
+		192,
+		448);
+	const int contrastQ8 = std::clamp(
+		256 + ((vibPct - 100) * 18) / 100 + (isDark ? 8 : 4),
+		244,
+		284);
+	const int refractPx = (cfgRefract > 0 && std::min(imgW, imgH) >= 24)
+		? std::min(cfgRefract, std::max(1, std::min(imgW, imgH) / 12))
+		: 0;
 	xg_liquid_glass_process_rgba(
 		entry.blurred.bits(),
 		entry.blurred.width(),
 		entry.blurred.height(),
 		int(entry.blurred.bytesPerLine()),
 		blurR,
-		3,
+		2,
 		satQ8,
 		contrastQ8,
 		0u,
@@ -750,9 +835,9 @@ struct AvatarHeroEntry {
 		scaled.width(),
 		scaled.height(),
 		int(scaled.bytesPerLine()),
-		15,
-		3,
-		340,
+		13,
+		2,
+		336,
 		260,
 		0u,
 		0);
@@ -768,7 +853,9 @@ void DrawSpecularBorder(
 		const QPainterPath &path,
 		const QRectF &rect,
 		qreal accentMix,
-		qreal hover = 0.) {
+		qreal hover = 0.,
+		qreal radius = -1.,
+		bool isEllipse = false) {
 	const auto pal = CurrentAccentPalette();
 	const auto mix = std::clamp(accentMix, 0., 1.);
 	const bool isDark = IsDarkPalette();
@@ -777,16 +864,16 @@ void DrawSpecularBorder(
 	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomRight());
 
 	const auto topNeutral = isDark
-		? QColor(255, 255, 255, int(172 + hover * 48))
-		: QColor(255, 255, 255, int(218 + hover * 28));
+		? QColor(255, 255, 255, int(176 + hover * 48))
+		: QColor(255, 255, 255, int(222 + hover * 28));
 	const auto topAccent = isDark
 		? MixColors(
-			QColor(255, 255, 255, int(214 + hover * 34)),
-			WithAlpha(pal.bright, int(224 + hover * 26)),
+			QColor(255, 255, 255, int(218 + hover * 34)),
+			WithAlpha(pal.bright, int(226 + hover * 26)),
 			0.30)
 		: MixColors(
-			QColor(255, 255, 255, int(228 + hover * 22)),
-			WithAlpha(pal.bright, int(164 + hover * 32)),
+			QColor(255, 255, 255, int(230 + hover * 22)),
+			WithAlpha(pal.bright, int(166 + hover * 32)),
 			0.30);
 
 	const auto midNeutral = isDark
@@ -812,41 +899,45 @@ void DrawSpecularBorder(
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawPath(path);
 
-	// Pass 2: Subtle inner refractive glass thickness rim (1px inside top-left bevel).
+	// Pass 2: Fast unclipped 1px inner refractive bevel (zero software setClipPath allocation!).
 	if (rect.width() >= 28. && rect.height() >= 22.) {
 		const auto insetRect = rect.adjusted(1.0, 1.0, -1.0, -1.0);
 		auto innerGrad = QLinearGradient(insetRect.topLeft(), insetRect.bottomRight());
-		innerGrad.setColorAt(0.0, QColor(255, 255, 255, isDark ? int(52 + hover * 22) : int(118 + hover * 28)));
-		innerGrad.setColorAt(0.38, QColor(255, 255, 255, 0));
+		innerGrad.setColorAt(0.0, QColor(255, 255, 255, isDark ? int(48 + hover * 22) : int(112 + hover * 28)));
+		innerGrad.setColorAt(0.36, QColor(255, 255, 255, 0));
 		innerGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(isDark ? 24 : 18)));
-		p.save();
-		p.setClipPath(path);
 		p.setPen(QPen(QBrush(innerGrad), 1.0));
-		p.drawPath(path.translated(0., 0.8));
-		p.restore();
+		if (isEllipse) {
+			p.drawEllipse(insetRect);
+		} else {
+			const auto innerR = (radius >= 0.)
+				? std::max(0., std::min({ radius - 1.0, insetRect.width() * 0.5, insetRect.height() * 0.5 }))
+				: std::min({ 14.0, insetRect.width() * 0.45, insetRect.height() * 0.45 });
+			p.drawRoundedRect(insetRect, innerR, innerR);
+		}
 	}
 
-	// Pass 3: Micro top-edge optical specular catchlight inset safely inside rounded corners.
-	const auto cornerSafeInset = std::max(14., std::min(22., rect.width() * 0.16));
-	if (rect.width() > cornerSafeInset * 2. + 12. && rect.height() >= 20.) {
-		p.save();
-		p.setClipPath(path);
-		const auto x0 = rect.left() + cornerSafeInset;
-		const auto x1 = rect.right() - cornerSafeInset;
-		auto topRidge = QLinearGradient(
-			QPointF(x0, rect.top() + 1.0),
-			QPointF(x1, rect.top() + 1.0));
-		const int ridgeAlpha = int((isDark ? 72 : 148) + mix * 38 + hover * 24);
-		topRidge.setColorAt(0.0, QColor(255, 255, 255, 0));
-		topRidge.setColorAt(0.24, QColor(255, 255, 255, std::min(235, ridgeAlpha)));
-		topRidge.setColorAt(0.50, QColor(255, 255, 255, std::min(250, ridgeAlpha + 26)));
-		topRidge.setColorAt(0.76, QColor(255, 255, 255, std::min(235, ridgeAlpha)));
-		topRidge.setColorAt(1.0, QColor(255, 255, 255, 0));
-		p.setPen(QPen(QBrush(topRidge), 1.0));
-		p.drawLine(
-			QPointF(x0, rect.top() + 1.0),
-			QPointF(x1, rect.top() + 1.0));
-		p.restore();
+	// Pass 3: Fast unclipped top-edge optical catchlight safely inset past the corner arcs.
+	if (!isEllipse) {
+		const auto rSafe = (radius >= 0.) ? (radius + 2.0) : 16.0;
+		const auto cornerSafeInset = std::max({ 14., rSafe, std::min(24., rect.width() * 0.16) });
+		if (rect.width() > cornerSafeInset * 2. + 12. && rect.height() >= 20.) {
+			const auto x0 = rect.left() + cornerSafeInset;
+			const auto x1 = rect.right() - cornerSafeInset;
+			auto topRidge = QLinearGradient(
+				QPointF(x0, rect.top() + 1.0),
+				QPointF(x1, rect.top() + 1.0));
+			const int ridgeAlpha = int((isDark ? 74 : 150) + mix * 38 + hover * 24);
+			topRidge.setColorAt(0.0, QColor(255, 255, 255, 0));
+			topRidge.setColorAt(0.24, QColor(255, 255, 255, std::min(235, ridgeAlpha)));
+			topRidge.setColorAt(0.50, QColor(255, 255, 255, std::min(250, ridgeAlpha + 26)));
+			topRidge.setColorAt(0.76, QColor(255, 255, 255, std::min(235, ridgeAlpha)));
+			topRidge.setColorAt(1.0, QColor(255, 255, 255, 0));
+			p.setPen(QPen(QBrush(topRidge), 1.0));
+			p.drawLine(
+				QPointF(x0, rect.top() + 1.0),
+				QPointF(x1, rect.top() + 1.0));
+		}
 	}
 }
 
@@ -940,62 +1031,57 @@ void DrawSpecularBorder(
 } // namespace
 
 void LoadThemePreferences(const QString &workingDir) {
-	auto &prefs = PrefsStorage();
+	auto &paths = PrefsPathsStorage();
 	if (!workingDir.isEmpty()) {
-		prefs.prefsPath = workingDir + QStringLiteral("tdata/xenon_accent.json");
+		paths.binPath = workingDir + QStringLiteral("tdata/xenongram_settings.bin");
+		paths.legacyJsonPath = workingDir + QStringLiteral("tdata/xenon_accent.json");
 	}
-	if (prefs.prefsPath.isEmpty()) {
+	if (paths.binPath.isEmpty()) {
 		return;
 	}
-	QFile file(prefs.prefsPath);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return;
-	}
-	const auto doc = QJsonDocument::fromJson(file.readAll());
-	if (!doc.isObject()) {
-		return;
-	}
-	const auto obj = doc.object();
-	if (const auto hex = obj.value(QStringLiteral("accent")).toString();
-			!hex.isEmpty()) {
-		const QColor parsed(hex);
-		if (parsed.isValid()) {
-			prefs.accent = parsed.toRgb();
-			prefs.hasExplicitAccent = true;
+	const QByteArray binUtf8 = paths.binPath.toUtf8();
+	const bool loadedBin = xg_settings_load(binUtf8.constData());
+	// Seamless one-time migration from legacy v10 tdata/xenon_accent.json if binary store didn't exist yet.
+	if (!loadedBin && !paths.legacyJsonPath.isEmpty()) {
+		QFile file(paths.legacyJsonPath);
+		if (file.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(file.readAll());
+			if (doc.isObject()) {
+				const auto obj = doc.object();
+				if (const auto hex = obj.value(QStringLiteral("accent")).toString();
+						!hex.isEmpty()) {
+					const QColor parsed(hex);
+					if (parsed.isValid()) {
+						xg_cfg_set_accent_argb(uint32_t(parsed.toRgb().rgba()), true);
+					}
+				}
+				if (obj.contains(QStringLiteral("transparency"))) {
+					xg_cfg_set_glass_transparency(
+						int32_t(obj.value(QStringLiteral("transparency")).toInt(66)));
+				}
+				if (obj.contains(QStringLiteral("glow"))) {
+					xg_cfg_set_glass_glow(
+						int32_t(obj.value(QStringLiteral("glow")).toInt(105)));
+				}
+				SaveThemePreferences();
+			}
 		}
 	}
-	if (obj.contains(QStringLiteral("transparency"))) {
-		prefs.transparencyPct = std::clamp(
-			obj.value(QStringLiteral("transparency")).toInt(kDefaultTransparencyPct),
-			15,
-			85);
-	}
-	if (obj.contains(QStringLiteral("glow"))) {
-		prefs.glowPct = std::clamp(
-			obj.value(QStringLiteral("glow")).toInt(kDefaultGlowPct),
-			35,
-			160);
-	}
+	paths.lastOpticsSig = CurrentOpticsSignature();
 	Ui::SetLiquidGlassParams(
 		AccentColor().rgba(),
-		prefs.transparencyPct,
-		prefs.glowPct);
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 }
 
 void SaveThemePreferences() {
-	const auto &prefs = PrefsStorage();
-	if (prefs.prefsPath.isEmpty()) {
+	const auto &paths = PrefsPathsStorage();
+	if (paths.binPath.isEmpty()) {
 		return;
 	}
-	QDir().mkpath(QFileInfo(prefs.prefsPath).absolutePath());
-	QJsonObject obj;
-	obj.insert(QStringLiteral("accent"), prefs.accent.name(QColor::HexRgb));
-	obj.insert(QStringLiteral("transparency"), prefs.transparencyPct);
-	obj.insert(QStringLiteral("glow"), prefs.glowPct);
-	QFile file(prefs.prefsPath);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-	}
+	QDir().mkpath(QFileInfo(paths.binPath).absolutePath());
+	const QByteArray binUtf8 = paths.binPath.toUtf8();
+	xg_settings_save(binUtf8.constData());
 }
 
 bool IsDarkPalette() {
@@ -1007,15 +1093,22 @@ QColor DefaultAccentColor() {
 }
 
 QColor AccentColor() {
-	const auto &prefs = PrefsStorage();
-	if (prefs.hasExplicitAccent && prefs.accent.isValid()) {
-		return prefs.accent;
+	QColor base = kGlassCrimsonAccent;
+	if (xg_cfg_has_explicit_accent()) {
+		const QColor parsed = QColor::fromRgba(QRgb(xg_cfg_accent_argb()));
+		if (parsed.isValid() && parsed.alpha() > 0) {
+			base = parsed;
+		}
+	} else {
+		const auto paletteAccent = st::windowBgActive->c;
+		if (paletteAccent.isValid() && paletteAccent.alpha() > 0) {
+			base = paletteAccent;
+		}
 	}
-	const auto paletteAccent = st::windowBgActive->c;
-	if (paletteAccent.isValid() && paletteAccent.alpha() > 0) {
-		return paletteAccent;
+	if (const QRgb adaptive = AdaptiveWallpaperAccent(); adaptive != 0) {
+		return MixColors(base, QColor::fromRgba(adaptive), 0.36);
 	}
-	return kGlassCrimsonAccent;
+	return base;
 }
 
 AccentPalette CurrentAccentPalette() {
@@ -1026,13 +1119,11 @@ void SetAccentColor(const QColor &color, bool persist) {
 	if (!color.isValid()) {
 		return;
 	}
-	auto &prefs = PrefsStorage();
-	prefs.accent = color.toRgb();
-	prefs.hasExplicitAccent = true;
+	xg_cfg_set_accent_argb(uint32_t(color.toRgb().rgba()), true);
 	Ui::SetLiquidGlassParams(
-		prefs.accent.rgba(),
-		prefs.transparencyPct,
-		prefs.glowPct);
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -1041,15 +1132,11 @@ void SetAccentColor(const QColor &color, bool persist) {
 }
 
 void ResetAccentColor(bool persist) {
-	auto &prefs = PrefsStorage();
-	prefs.accent = kGlassCrimsonAccent;
-	prefs.hasExplicitAccent = true;
-	prefs.transparencyPct = kDefaultTransparencyPct;
-	prefs.glowPct = kDefaultGlowPct;
+	xg_cfg_reset_design_defaults();
 	Ui::SetLiquidGlassParams(
-		prefs.accent.rgba(),
-		prefs.transparencyPct,
-		prefs.glowPct);
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 	if (persist) {
 		SaveThemePreferences();
 	}
@@ -1058,52 +1145,64 @@ void ResetAccentColor(bool persist) {
 }
 
 int GlassTransparencyPercent() {
-	return PrefsStorage().transparencyPct;
+	return int(xg_cfg_glass_transparency());
 }
 
 void SetGlassTransparencyPercent(int percent, bool persist) {
-	auto &prefs = PrefsStorage();
-	const auto clamped = std::clamp(percent, 15, 85);
-	if (prefs.transparencyPct == clamped) {
+	const auto clamped = int32_t(std::clamp(percent, 15, 85));
+	if (xg_cfg_glass_transparency() == clamped) {
 		return;
 	}
-	prefs.transparencyPct = clamped;
+	xg_cfg_set_glass_transparency(clamped);
 	Ui::SetLiquidGlassParams(
 		AccentColor().rgba(),
-		prefs.transparencyPct,
-		prefs.glowPct);
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 	if (persist) {
 		SaveThemePreferences();
 	}
 	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
+	DialogRowCacheStorage().clear();
 	RepaintAllWindows();
 }
 
 int GlassGlowPercent() {
-	return PrefsStorage().glowPct;
+	return int(xg_cfg_glass_glow());
 }
 
 void SetGlassGlowPercent(int percent, bool persist) {
-	auto &prefs = PrefsStorage();
-	const auto clamped = std::clamp(percent, 35, 160);
-	if (prefs.glowPct == clamped) {
+	const auto clamped = int32_t(std::clamp(percent, 35, 160));
+	if (xg_cfg_glass_glow() == clamped) {
 		return;
 	}
-	prefs.glowPct = clamped;
+	xg_cfg_set_glass_glow(clamped);
 	Ui::SetLiquidGlassParams(
 		AccentColor().rgba(),
-		prefs.transparencyPct,
-		prefs.glowPct);
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 	if (persist) {
 		SaveThemePreferences();
 	}
 	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
 	BubbleRimCacheStorage().clear();
+	DialogRowCacheStorage().clear();
 	RepaintAllWindows();
 }
 
 void RepaintAllWindows() {
-	TrimCachedBackdrops(false);
+	auto &paths = PrefsPathsStorage();
+	const auto sig = CurrentOpticsSignature();
+	const bool opticsChanged = (paths.lastOpticsSig != sig);
+	paths.lastOpticsSig = sig;
+	if (opticsChanged) {
+		Ui::SetLiquidGlassParams(
+			AccentColor().rgba(),
+			int(xg_cfg_glass_transparency()),
+			int(xg_cfg_glass_glow()));
+		TrimCachedBackdrops(true);
+	} else {
+		TrimCachedBackdrops(false);
+	}
 	for (auto *w : QApplication::topLevelWidgets()) {
 		if (w && w->isVisible()) {
 			w->update();
@@ -1158,6 +1257,7 @@ void TrimCachedBackdrops(bool aggressive) {
 		gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
 		AvatarHeroCacheStorage().clear();
 		BubbleRimCacheStorage().clear();
+		DialogRowCacheStorage().clear();
 		WallpaperCacheStorage() = {};
 	} else {
 		auto &heroes = AvatarHeroCacheStorage();
@@ -1204,39 +1304,42 @@ void PaintLiquidGlassSurface(
 	}
 
 	// Layer 2: Clipped live scene backdrop + Rust optical Gaussian blur + curved-lens refraction + vibrancy.
-	p.save();
-	p.setClipPath(path);
-
 	double luma = isDark ? 0.14 : 0.84;
 	const bool allowWallpaperFallback = glassWidget
 		&& glassWidget->property("xgAllowWallpaperFallback").toBool();
-	if (const auto *entry = AcquireLiveBackdrop(
-			glassWidget,
-			rect,
-			sourceInner,
-			sourceViewport)) {
-		luma = entry->luma;
-		const auto zoomSrc = (rect.height() <= 160.)
-			? QRectF(entry->blurred.rect()).adjusted(
-				entry->blurred.width() * 0.025,
-				entry->blurred.height() * 0.025,
-				-entry->blurred.width() * 0.025,
-				-entry->blurred.height() * 0.025)
-			: QRectF(entry->blurred.rect());
-		p.drawImage(inner, entry->blurred, zoomSrc);
-	} else if (allowWallpaperFallback) {
-		p.fillPath(
-			path,
-			isDark
-				? QColor(10, 10, 18, ScaleGlassAlpha(64, 26, 120))
-				: QColor(246, 248, 253, ScaleGlassAlpha(124, 58, 178)));
-		const qreal prevOp = p.opacity();
-		p.setOpacity(prevOp * (isDark ? 0.90 : 0.62));
-		DrawBlurredWallpaperMapped(p, glassWidget, rect);
-		p.setOpacity(prevOp);
+	const auto *entry = AcquireLiveBackdrop(
+		glassWidget,
+		rect,
+		sourceInner,
+		sourceViewport);
+	const bool needsClip = (entry != nullptr) || allowWallpaperFallback;
+	if (needsClip) {
+		p.save();
+		p.setClipPath(path);
+		if (entry) {
+			luma = entry->luma;
+			const auto zoomSrc = (rect.height() <= 160.)
+				? QRectF(entry->blurred.rect()).adjusted(
+					entry->blurred.width() * 0.025,
+					entry->blurred.height() * 0.025,
+					-entry->blurred.width() * 0.025,
+					-entry->blurred.height() * 0.025)
+				: QRectF(entry->blurred.rect());
+			p.drawImage(inner, entry->blurred, zoomSrc);
+		} else {
+			p.fillPath(
+				path,
+				isDark
+					? QColor(10, 10, 18, ScaleGlassAlpha(64, 26, 120))
+					: QColor(246, 248, 253, ScaleGlassAlpha(124, 58, 178)));
+			const qreal prevOp = p.opacity();
+			p.setOpacity(prevOp * (isDark ? 0.90 : 0.62));
+			DrawBlurredWallpaperMapped(p, glassWidget, rect);
+			p.setOpacity(prevOp);
+		}
 	}
 
-	// Layer 3: Luminance-adaptive translucent Liquid Glass crystal veil (crisp & luminous in BOTH Dark & Light).
+	// Layer 3: Luminance-adaptive translucent Liquid Glass 2.0 crystal veil.
 	const auto adapt = isDark ? std::clamp(luma / 0.65, 0., 1.) : std::clamp((1. - luma) * 0.6, 0., 0.55);
 	const auto alpha = ScaleGlassAlpha(
 		int(style.baseAlpha - 18 + adapt * 34 + style.hover * 16),
@@ -1260,25 +1363,26 @@ void PaintLiquidGlassSurface(
 		veil.setColorAt(0.0, WithAlpha(pearlTop, std::min(188, alpha + 18)));
 		veil.setColorAt(1.0, WithAlpha(pearlBot, std::min(202, alpha + 30)));
 	}
-	p.fillRect(inner, veil);
+	const auto fillSurface = [&](const QBrush &brush) {
+		if (needsClip) {
+			p.fillRect(inner, brush);
+		} else {
+			p.setPen(Qt::NoPen);
+			p.setBrush(brush);
+			p.drawPath(path);
+		}
+	};
+	fillSurface(veil);
 
-	// Layer 4: Curved optical lens caustic dome + delicate diagonal crystal sheen.
+	// Layer 4: Fast zero-sqrt diagonal crystal specular sheen (replaces CPU-heavy QRadialGradient).
 	if (style.drawCaustic) {
 		auto caustic = QLinearGradient(
 			inner.topLeft(),
-			QPointF(inner.left(), inner.top() + inner.height() * 0.50));
-		caustic.setColorAt(0.0, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 104 : int(66 + style.hover * 28)));
-		caustic.setColorAt(0.38, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 34 : 18));
+			QPointF(inner.left() + inner.width() * 0.22, inner.top() + inner.height() * 0.56));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 116 : int(76 + style.hover * 28)));
+		caustic.setColorAt(0.36, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 38 : 22));
 		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
-		p.fillRect(inner, caustic);
-
-		auto dome = QRadialGradient(
-			QPointF(inner.left() + inner.width() * 0.34, inner.top() - inner.height() * 0.15),
-			std::max(inner.width() * 0.58, inner.height() * 1.15));
-		dome.setColorAt(0.0, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 68 : int(38 + style.hover * 18)));
-		dome.setColorAt(0.55, QColor(255, 255, 255, 14));
-		dome.setColorAt(1.0, QColor(255, 255, 255, 0));
-		p.fillRect(inner, dome);
+		fillSurface(caustic);
 	}
 
 	// Layer 5: Dynamic lower optical accent prism refraction bounce inside crystal glass.
@@ -1290,13 +1394,15 @@ void PaintLiquidGlassSurface(
 		bounce.setColorAt(1.0, WithAlpha(
 			pal.bright,
 			ScaleGlowAlpha(style.activeCrimson ? 78 : int(48 + style.hover * 28))));
-		p.fillRect(inner, bounce);
+		fillSurface(bounce);
 	}
 
-	p.restore();
+	if (needsClip) {
+		p.restore();
+	}
 
-	// Layer 6: 1px asymmetric optical Fresnel specular border.
-	DrawSpecularBorder(p, path, inner, style.activeCrimson ? 1.0 : 0.0, style.hover);
+	// Layer 6: 1px asymmetric optical Fresnel specular border (zero setClipPath!).
+	DrawSpecularBorder(p, path, inner, style.activeCrimson ? 1.0 : 0.0, style.hover, r, false);
 	p.restore();
 }
 
@@ -1375,12 +1481,12 @@ void PaintLiquidGlassOrb(
 	fill.setColorAt(1.0, botCol);
 	p.fillRect(inner, fill);
 
-	// Top curved crystal caustic dome reflection.
-	auto dome = QRadialGradient(
-		QPointF(inner.center().x(), inner.top() + inner.height() * 0.14),
-		inner.width() * 0.68);
-	dome.setColorAt(0.0, QColor(255, 255, 255, int(68 + mix * 40 + hover * 20)));
-	dome.setColorAt(0.52, QColor(255, 255, 255, int(16 + mix * 12)));
+	// Top curved crystal caustic reflection (zero-sqrt linear sweep).
+	auto dome = QLinearGradient(
+		QPointF(inner.left() + inner.width() * 0.25, inner.top()),
+		QPointF(inner.center().x(), inner.top() + inner.height() * 0.56));
+	dome.setColorAt(0.0, QColor(255, 255, 255, int(74 + mix * 40 + hover * 22)));
+	dome.setColorAt(0.48, QColor(255, 255, 255, int(18 + mix * 12)));
 	dome.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.fillRect(inner, dome);
 
@@ -1396,7 +1502,7 @@ void PaintLiquidGlassOrb(
 
 	p.restore();
 
-	DrawSpecularBorder(p, path, inner, mix, hover);
+	DrawSpecularBorder(p, path, inner, mix, hover, inner.width() * 0.5, true);
 	p.restore();
 }
 
@@ -1460,10 +1566,11 @@ void PaintAvatarAmbientBackdrop(
 	p.fillRect(rect, veil);
 
 	const auto auraAlphaScale = std::max(0.2, 1.0 - scrollProgress * 0.65);
-	const auto center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.38);
-	auto aura = QRadialGradient(center, std::max(rect.width(), rect.height()) * 0.68);
-	aura.setColorAt(0.0, WithAlpha(pal.primary, ScaleGlowAlpha(int(64 * auraAlphaScale))));
-	aura.setColorAt(0.58, WithAlpha(pal.deep, ScaleGlowAlpha(int(26 * auraAlphaScale))));
+	auto aura = QLinearGradient(
+		QPointF(rect.left(), rect.top()),
+		QPointF(rect.right(), rect.bottom()));
+	aura.setColorAt(0.0, WithAlpha(pal.primary, ScaleGlowAlpha(int(58 * auraAlphaScale))));
+	aura.setColorAt(0.55, WithAlpha(pal.deep, ScaleGlowAlpha(int(24 * auraAlphaScale))));
 	aura.setColorAt(1.0, QColor(7, 7, 11, 0));
 	p.fillRect(rect, aura);
 
@@ -1525,7 +1632,7 @@ void PaintGlassCard(
 	p.setBrush(caustic);
 	p.drawPath(path);
 
-	DrawSpecularBorder(p, path, inner, crimsonTint ? 0.65 : 0.0, hover);
+	DrawSpecularBorder(p, path, inner, crimsonTint ? 0.65 : 0.0, hover, r, false);
 	p.restore();
 }
 
@@ -1557,7 +1664,7 @@ void PaintRoundedCardCornerMask(
 	if (paintRim) {
 		QPainterPath rimPath;
 		rimPath.addRoundedRect(inner, r, r);
-		DrawSpecularBorder(p, rimPath, inner, crimsonRim ? 0.65 : 0.0, 0.);
+		DrawSpecularBorder(p, rimPath, inner, crimsonRim ? 0.65 : 0.0, 0., r, false);
 	}
 	p.restore();
 }
@@ -1662,7 +1769,7 @@ void InstallGlassCardDecoration(
 			rimPath.addRoundedRect(rf, rad, rad);
 			p.save();
 			PainterHighQualityEnabler hq(p);
-			DrawSpecularBorder(p, rimPath, rf, _crimsonRim ? 0.65 : 0.0, 0.);
+			DrawSpecularBorder(p, rimPath, rf, _crimsonRim ? 0.65 : 0.0, 0., rad, false);
 			p.restore();
 		}
 
@@ -1805,7 +1912,7 @@ void PaintLiquidGlassTabPill(
 	p.setBrush(gloss);
 	p.drawPath(path);
 
-	DrawSpecularBorder(p, path, inner, 1.0, active * 0.5);
+	DrawSpecularBorder(p, path, inner, 1.0, active * 0.5, r, false);
 	p.restore();
 }
 
@@ -1911,7 +2018,7 @@ void PaintGlassPanel(
 	p.setBrush(sheen);
 	p.drawPath(path);
 
-	DrawSpecularBorder(p, path, inner, crimsonAccent ? 1.0 : 0.0);
+	DrawSpecularBorder(p, path, inner, crimsonAccent ? 1.0 : 0.0, 0., r, false);
 	p.restore();
 }
 
@@ -1947,92 +2054,125 @@ void PaintGlassDialogRow(
 	}
 	const auto pal = CurrentAccentPalette();
 	const bool isDark = IsDarkPalette();
-	const auto inset = (geometry.width() > 96) ? 6.0 : 4.0;
-	const auto card = QRectF(geometry).adjusted(inset, 2.0, -inset, -2.0);
-	const auto radius = (card.height() < 44.0) ? 12.0 : 16.0;
-	const auto inner = card.adjusted(0.5, 0.5, -0.5, -0.5);
-	const auto r = std::min({ radius, inner.width() * 0.5, inner.height() * 0.5 });
+	const qreal dpr = p.device()
+		? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
+		: 1.0;
+	const auto epoch = gThemeEpoch.load(std::memory_order_relaxed);
+	const DialogRowCacheKey key{
+		.size = geometry.size(),
+		.dprScaled = int(std::lround(dpr * 100.0)),
+		.active = active,
+		.dark = isDark,
+		.accentRgb = pal.primary.rgba(),
+		.epoch = epoch,
+	};
 
-	if (active) {
-		// Saturated luminous Accent Liquid Glass so white active dialog text is crystal-clear in BOTH Dark & Light!
-		p.save();
-		auto hq = PainterHighQualityEnabler(p);
+	auto &cache = DialogRowCacheStorage();
+	if (const auto mapIt = cache.index.find(key); mapIt != cache.index.end()) [[likely]] {
+		const auto listIt = mapIt->second;
+		p.drawImage(geometry.topLeft(), listIt->image);
+		if (listIt != cache.lru.begin()) {
+			cache.lru.splice(cache.lru.begin(), cache.lru, listIt);
+		}
+		return;
+	}
+
+	const int pw = std::max(1, int(std::ceil(geometry.width() * dpr)));
+	const int ph = std::max(1, int(std::ceil(geometry.height() * dpr)));
+	QImage cachedImg(pw, ph, QImage::Format_ARGB32_Premultiplied);
+	cachedImg.setDevicePixelRatio(dpr);
+	cachedImg.fill(Qt::transparent);
+
+	{
+		QPainter cp(&cachedImg);
+		auto hq = PainterHighQualityEnabler(cp);
+		const auto localGeo = QRect(QPoint(0, 0), geometry.size());
+		const auto inset = (localGeo.width() > 96) ? 6.0 : 4.0;
+		const auto card = QRectF(localGeo).adjusted(inset, 2.0, -inset, -2.0);
+		const auto radius = (card.height() < 44.0) ? 12.0 : 16.0;
+		const auto inner = card.adjusted(0.5, 0.5, -0.5, -0.5);
+		const auto r = std::min({ radius, inner.width() * 0.5, inner.height() * 0.5 });
 		QPainterPath path;
 		path.addRoundedRect(inner, r, r);
 
-		auto fill = QLinearGradient(inner.topLeft(), inner.bottomRight());
-		if (isDark) {
-			const auto topCol = MixColors(pal.primary, pal.bright, 0.16);
-			const auto botCol = MixColors(pal.deep, QColor(12, 12, 20), 0.24);
-			fill.setColorAt(0.0, WithAlpha(topCol, 198));
-			fill.setColorAt(1.0, WithAlpha(botCol, 224));
+		if (active) {
+			auto fill = QLinearGradient(inner.topLeft(), inner.bottomRight());
+			if (isDark) {
+				const auto topCol = MixColors(pal.primary, pal.bright, 0.16);
+				const auto botCol = MixColors(pal.deep, QColor(12, 12, 20), 0.24);
+				fill.setColorAt(0.0, WithAlpha(topCol, 198));
+				fill.setColorAt(1.0, WithAlpha(botCol, 224));
+			} else {
+				const auto topCol = MixColors(pal.primary, pal.bright, 0.10);
+				const auto botCol = pal.deep;
+				fill.setColorAt(0.0, WithAlpha(topCol, 226));
+				fill.setColorAt(1.0, WithAlpha(botCol, 240));
+			}
+			cp.setPen(Qt::NoPen);
+			cp.setBrush(fill);
+			cp.drawPath(path);
+
+			auto sheen = QLinearGradient(
+				inner.topLeft(),
+				QPointF(inner.left(), inner.top() + inner.height() * 0.45));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 54 : 68));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			cp.setBrush(sheen);
+			cp.drawPath(path);
+
+			auto leftGlow = QLinearGradient(
+				QPointF(inner.left(), inner.center().y()),
+				QPointF(inner.left() + std::min(inner.width() * 0.42, 92.0), inner.center().y()));
+			leftGlow.setColorAt(0.0, WithAlpha(QColor(255, 255, 255), ScaleGlowAlpha(46)));
+			leftGlow.setColorAt(0.45, WithAlpha(pal.bright, ScaleGlowAlpha(22)));
+			leftGlow.setColorAt(1.0, WithAlpha(pal.primary, 0));
+			cp.setBrush(leftGlow);
+			cp.drawPath(path);
+
+			if (card.height() >= 20.0) {
+				const auto pillW = 3.2;
+				const auto pillH = std::min(card.height() * 0.52, 28.0);
+				const auto pill = QRectF(
+					card.left() + 4.0,
+					card.center().y() - pillH * 0.5,
+					pillW,
+					pillH);
+				auto pillGrad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
+				pillGrad.setColorAt(0.0, QColor(255, 255, 255, 244));
+				pillGrad.setColorAt(0.45, WithAlpha(pal.bright, 255));
+				pillGrad.setColorAt(1.0, QColor(255, 255, 255, 210));
+				cp.setPen(Qt::NoPen);
+				cp.setBrush(pillGrad);
+				cp.drawRoundedRect(pill, 1.6, 1.6);
+			}
+
+			DrawSpecularBorder(cp, path, inner, 1.0, 0.35, r, false);
 		} else {
-			// Day/Blue themes use #FFFFFF for dialogsNameFgActive -> guarantee strong saturated accent backdrop!
-			const auto topCol = MixColors(pal.primary, pal.bright, 0.10);
-			const auto botCol = pal.deep;
-			fill.setColorAt(0.0, WithAlpha(topCol, 226));
-			fill.setColorAt(1.0, WithAlpha(botCol, 240));
+			auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
+			if (isDark) {
+				fill.setColorAt(0.0, QColor(255, 255, 255, 20));
+				fill.setColorAt(1.0, QColor(255, 255, 255, 8));
+			} else {
+				fill.setColorAt(0.0, WithAlpha(pal.primary, 22));
+				fill.setColorAt(1.0, WithAlpha(pal.primary, 10));
+			}
+			cp.setPen(Qt::NoPen);
+			cp.setBrush(fill);
+			cp.drawPath(path);
+			DrawSpecularBorder(cp, path, inner, 0.15, 0.25, r, false);
 		}
-		p.setPen(Qt::NoPen);
-		p.setBrush(fill);
-		p.drawPath(path);
+	}
 
-		p.save();
-		p.setClipPath(path);
-		auto sheen = QLinearGradient(
-			inner.topLeft(),
-			QPointF(inner.left(), inner.top() + inner.height() * 0.45));
-		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 54 : 68));
-		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-		p.fillRect(inner, sheen);
+	p.drawImage(geometry.topLeft(), cachedImg);
 
-		auto leftAura = QRadialGradient(
-			QPointF(card.left() + 8.0, card.center().y()),
-			std::max(card.height() * 1.45, 76.0));
-		leftAura.setColorAt(0.0, WithAlpha(QColor(255, 255, 255), ScaleGlowAlpha(56)));
-		leftAura.setColorAt(0.55, WithAlpha(pal.bright, ScaleGlowAlpha(28)));
-		leftAura.setColorAt(1.0, WithAlpha(pal.primary, 0));
-		p.fillRect(card, leftAura);
-
-		if (card.height() >= 20.0) {
-			const auto pillW = 3.2;
-			const auto pillH = std::min(card.height() * 0.52, 28.0);
-			const auto pill = QRectF(
-				card.left() + 4.0,
-				card.center().y() - pillH * 0.5,
-				pillW,
-				pillH);
-			auto pillGrad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-			pillGrad.setColorAt(0.0, QColor(255, 255, 255, 244));
-			pillGrad.setColorAt(0.45, WithAlpha(pal.bright, 255));
-			pillGrad.setColorAt(1.0, QColor(255, 255, 255, 210));
-			p.setPen(Qt::NoPen);
-			p.setBrush(pillGrad);
-			p.drawRoundedRect(pill, 1.6, 1.6);
-		}
-		p.restore();
-
-		DrawSpecularBorder(p, path, inner, 1.0, 0.35);
-		p.restore();
-	} else {
-		// Subtle hover crystal glass highlight preserving full readability.
-		p.save();
-		auto hq = PainterHighQualityEnabler(p);
-		QPainterPath path;
-		path.addRoundedRect(inner, r, r);
-		auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
-		if (isDark) {
-			fill.setColorAt(0.0, QColor(255, 255, 255, 20));
-			fill.setColorAt(1.0, QColor(255, 255, 255, 8));
-		} else {
-			fill.setColorAt(0.0, WithAlpha(pal.primary, 22));
-			fill.setColorAt(1.0, WithAlpha(pal.primary, 10));
-		}
-		p.setPen(Qt::NoPen);
-		p.setBrush(fill);
-		p.drawPath(path);
-		DrawSpecularBorder(p, path, inner, 0.15, 0.25);
-		p.restore();
+	cache.lru.push_front(DialogRowCacheEntry{
+		.key = key,
+		.image = std::move(cachedImg),
+	});
+	cache.index[key] = cache.lru.begin();
+	while (cache.lru.size() > kMaxDialogRowCache) {
+		cache.index.erase(cache.lru.back().key);
+		cache.lru.pop_back();
 	}
 }
 
@@ -2275,11 +2415,11 @@ void PaintProfileTopBarBackdrop(
 	}
 	p.fillRect(rect, baseGrad);
 
-	const auto center = QPointF(rect.center().x(), rect.top() + rect.height() * 0.36);
-	const auto glowRadius = std::max(rect.width(), rect.height()) * 0.75;
-	auto accentGlow = QRadialGradient(center, glowRadius);
-	accentGlow.setColorAt(0.0, WithAlpha(isDark ? pal.primary : pal.bright, ScaleGlowAlpha(isDark ? 84 : 62)));
-	accentGlow.setColorAt(0.55, WithAlpha(isDark ? pal.deep : pal.primary, ScaleGlowAlpha(28)));
+	auto accentGlow = QLinearGradient(
+		QPointF(rect.left(), rect.top()),
+		QPointF(rect.right(), rect.bottom()));
+	accentGlow.setColorAt(0.0, WithAlpha(isDark ? pal.primary : pal.bright, ScaleGlowAlpha(isDark ? 72 : 54)));
+	accentGlow.setColorAt(0.52, WithAlpha(isDark ? pal.deep : pal.primary, ScaleGlowAlpha(24)));
 	accentGlow.setColorAt(1.0, WithAlpha(baseBg, 0));
 	p.fillRect(rect, accentGlow);
 

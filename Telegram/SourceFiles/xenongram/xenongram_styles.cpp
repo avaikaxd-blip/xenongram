@@ -3,6 +3,8 @@ This file is part of Xenongram (based on Telegram Desktop).
 */
 #include "xenongram/xenongram_styles.h"
 
+#include "xenongram/rust_core/xenongram_rust.h"
+
 #include <QtCore/QDir>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
@@ -16,15 +18,15 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QUuid>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <iterator>
+#include <vector>
 
 namespace Xenongram {
 namespace {
 
 constexpr auto kIndexFileName = "index.json";
-constexpr auto kMaxStyleIdLength = 128;
+constexpr auto kBinIndexFileName = "index.bin";
 constexpr auto kMaxSavedImageSide = 1024;
 constexpr auto kMaxIndexFileBytes = 8 * 1024 * 1024;
 
@@ -33,142 +35,12 @@ QMutex &StylesMutex() {
 	return mutex;
 }
 
-[[nodiscard]] std::vector<QuoteStyle> BuiltinStyles() {
-	return {
-		QuoteStyle{
-			.id = QStringLiteral("default"),
-			.name = QStringLiteral("Стандарт"),
-			.isBuiltin = true,
-			.bgColor = QColor(0x18, 0x25, 0x33),
-			.bgColorEnd = QColor(0x18, 0x25, 0x33),
-			.borderColor = QColor(0x27, 0x39, 0x4D),
-			.textColor = QColor(0xF5, 0xF5, 0xF5),
-			.nameColor = QColor(0x64, 0xB5, 0xF6),
-			.glowColor = QColor(),
-			.replyAccent = QColor(0x64, 0xB5, 0xF6),
-			.replyBg = QColor(0x1F, 0x30, 0x42),
-			.animatedTheme = false,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("xenon"),
-			.name = QStringLiteral("Xenon"),
-			.isBuiltin = true,
-			.bgColor = QColor(0x12, 0x0D, 0x11),
-			.bgColorEnd = QColor(0x17, 0x0D, 0x13),
-			.borderColor = QColor(0xC8, 0x1E, 0x3A),
-			.textColor = QColor(0xF5, 0xF5, 0xF5),
-			.nameColor = QColor(0xFF, 0x3B, 0x5C),
-			.glowColor = QColor(0xC8, 0x1E, 0x3A),
-			.replyAccent = QColor(0xFF, 0x3B, 0x5C),
-			.replyBg = QColor(0x2A, 0x12, 0x1B),
-			.animatedTheme = false,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("gay"),
-			.name = QStringLiteral("Гейский"),
-			.isBuiltin = true,
-			.bgColor = QColor(0xE4, 0x03, 0x03),
-			.bgColorEnd = QColor(0x73, 0x29, 0x82),
-			.borderColor = QColor(255, 255, 255, 200),
-			.textColor = QColor(255, 255, 255),
-			.nameColor = QColor(255, 255, 255),
-			.glowColor = QColor(255, 96, 176),
-			.replyAccent = QColor(0xFF, 0xD5, 0x4F),
-			.replyBg = QColor(12, 10, 18, 130),
-			.animatedTheme = true,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("neon"),
-			.name = QStringLiteral("Неон"),
-			.isBuiltin = true,
-			.bgColor = QColor(0x0A, 0x1A, 0x28),
-			.bgColorEnd = QColor(0x06, 0x11, 0x1B),
-			.borderColor = QColor(0x00, 0xEB, 0xFF),
-			.textColor = QColor(0xEB, 0xFB, 0xFF),
-			.nameColor = QColor(0x00, 0xEB, 0xFF),
-			.glowColor = QColor(0x00, 0xEB, 0xFF),
-			.replyAccent = QColor(0x00, 0xEB, 0xFF),
-			.replyBg = QColor(0x0D, 0x29, 0x3D),
-			.animatedTheme = true,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("fire"),
-			.name = QStringLiteral("Огонь"),
-			.isBuiltin = true,
-			.bgColor = QColor(0x30, 0x10, 0x0A),
-			.bgColorEnd = QColor(0x18, 0x09, 0x08),
-			.borderColor = QColor(0xFF, 0x6E, 0x1E),
-			.textColor = QColor(0xFF, 0xF3, 0xEC),
-			.nameColor = QColor(0xFF, 0x85, 0x33),
-			.glowColor = QColor(0xFF, 0x6E, 0x1E),
-			.replyAccent = QColor(0xFF, 0x85, 0x33),
-			.replyBg = QColor(0x3D, 0x17, 0x0F),
-			.animatedTheme = true,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("gold"),
-			.name = QStringLiteral("Золото"),
-			.isBuiltin = true,
-			.bgColor = QColor(0x2C, 0x22, 0x0C),
-			.bgColorEnd = QColor(0x16, 0x11, 0x07),
-			.borderColor = QColor(0xEB, 0xB9, 0x37),
-			.textColor = QColor(0xFF, 0xF9, 0xE6),
-			.nameColor = QColor(0xF5, 0xCA, 0x4E),
-			.glowColor = QColor(0xEB, 0xB9, 0x37),
-			.replyAccent = QColor(0xF5, 0xCA, 0x4E),
-			.replyBg = QColor(0x38, 0x2B, 0x10),
-			.animatedTheme = true,
-		},
-		QuoteStyle{
-			.id = QStringLiteral("light"),
-			.name = QStringLiteral("Светлый"),
-			.isBuiltin = true,
-			.bgColor = QColor(0xFF, 0xFF, 0xFF),
-			.bgColorEnd = QColor(0xFF, 0xFF, 0xFF),
-			.borderColor = QColor(0xD7, 0xDC, 0xE3),
-			.textColor = QColor(0x14, 0x18, 0x1F),
-			.nameColor = QColor(0x1E, 0x6F, 0xEB),
-			.glowColor = QColor(),
-			.replyAccent = QColor(0x1E, 0x6F, 0xEB),
-			.replyBg = QColor(0xEE, 0xF2, 0xF7),
-			.animatedTheme = false,
-		},
-	};
-}
-
-[[nodiscard]] bool IsBuiltinId(const QString &id) {
-	static const auto kIds = std::array{
-		QStringLiteral("default"),
-		QStringLiteral("xenon"),
-		QStringLiteral("gay"),
-		QStringLiteral("neon"),
-		QStringLiteral("fire"),
-		QStringLiteral("gold"),
-		QStringLiteral("light"),
-	};
-	return std::ranges::find(kIds, id) != kIds.end();
-}
-
-[[nodiscard]] bool IsAsciiIdToken(const QString &value) {
-	if (value.isEmpty() || value.size() > kMaxStyleIdLength) {
-		return false;
-	}
-	for (const auto ch : value) {
-		const auto u = ch.unicode();
-		const auto ok = (u >= u'a' && u <= u'z')
-			|| (u >= u'A' && u <= u'Z')
-			|| (u >= u'0' && u <= u'9')
-			|| (u == u'_')
-			|| (u == u'-');
-		if (!ok) {
-			return false;
-		}
-	}
-	return true;
-}
-
 [[nodiscard]] bool IsSafeCustomStyleId(const QString &id) {
-	return IsAsciiIdToken(id) && !IsBuiltinId(id);
+	const QByteArray utf8 = id.toUtf8();
+	return !utf8.isEmpty()
+		&& xg_style_is_safe_custom_id(
+			reinterpret_cast<const uint8_t*>(utf8.constData()),
+			size_t(utf8.size()));
 }
 
 [[nodiscard]] bool IsPathInsideDir(
@@ -189,27 +61,62 @@ QMutex &StylesMutex() {
 	const auto candidate = rawName.isEmpty()
 		? (id + QStringLiteral(".png"))
 		: rawName;
-	if (candidate.contains(u'/')
-		|| candidate.contains(u'\\')
-		|| candidate.contains(QStringLiteral(".."))
-		|| candidate.contains(QChar(0))) {
-		return {};
-	}
-	if (QFileInfo(candidate).fileName() != candidate) {
-		return {};
-	}
-	if (!candidate.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)) {
-		return {};
-	}
-	const auto stem = candidate.chopped(4);
-	if (!IsAsciiIdToken(stem)) {
+	const QByteArray utf8 = candidate.toUtf8();
+	if (utf8.isEmpty()
+		|| !xg_style_is_safe_png_name(
+			reinterpret_cast<const uint8_t*>(utf8.constData()),
+			size_t(utf8.size()))) {
 		return {};
 	}
 	return candidate;
 }
 
-[[nodiscard]] QString SerializeColor(const QColor &color) {
-	return color.isValid() ? color.name(QColor::HexArgb) : QString();
+[[nodiscard]] QuoteStyle StyleFromFFI(const XgQuoteStyleFFI &ffi, const QString &dir) {
+	QuoteStyle s;
+	if (ffi.id_ptr && ffi.id_len > 0) {
+		s.id = QString::fromUtf8(reinterpret_cast<const char*>(ffi.id_ptr), int(ffi.id_len));
+	}
+	if (ffi.name_ptr && ffi.name_len > 0) {
+		s.name = QString::fromUtf8(reinterpret_cast<const char*>(ffi.name_ptr), int(ffi.name_len));
+	}
+	s.isBuiltin = ffi.is_builtin;
+	s.animatedTheme = ffi.animated_theme;
+	s.bgColor = QColor::fromRgba(QRgb(ffi.bg_color));
+	s.bgColorEnd = QColor::fromRgba(QRgb(ffi.bg_color_end));
+	s.borderColor = QColor::fromRgba(QRgb(ffi.border_color));
+	s.textColor = QColor::fromRgba(QRgb(ffi.text_color));
+	s.nameColor = QColor::fromRgba(QRgb(ffi.name_color));
+	s.glowColor = (ffi.glow_color != 0) ? QColor::fromRgba(QRgb(ffi.glow_color)) : QColor();
+	s.replyAccent = QColor::fromRgba(QRgb(ffi.reply_accent));
+	s.replyBg = QColor::fromRgba(QRgb(ffi.reply_bg));
+	if (!s.isBuiltin && !dir.isEmpty() && ffi.png_ptr && ffi.png_len > 0) {
+		const auto rawPng = QString::fromUtf8(
+			reinterpret_cast<const char*>(ffi.png_ptr),
+			int(ffi.png_len));
+		const auto pngName = SafePngFileName(rawPng, s.id);
+		if (!pngName.isEmpty()) {
+			const auto fullPath = dir + pngName;
+			if (IsPathInsideDir(dir, fullPath) && QFileInfo::exists(fullPath)) {
+				s.customPngPath = fullPath;
+			}
+		}
+	}
+	return s;
+}
+
+[[nodiscard]] std::vector<QuoteStyle> BuiltinStyles() {
+	std::vector<QuoteStyle> out;
+	out.reserve(8);
+	xg_styles_for_each_builtin(
+		[](const XgQuoteStyleFFI *ffi, void *ud) {
+			if (!ffi || !ud) {
+				return;
+			}
+			auto *vec = static_cast<std::vector<QuoteStyle>*>(ud);
+			vec->push_back(StyleFromFFI(*ffi, QString()));
+		},
+		&out);
+	return out;
 }
 
 [[nodiscard]] QColor ParseColor(
@@ -236,33 +143,19 @@ QMutex &StylesMutex() {
 	if (tiny.isNull()) {
 		return QColor(24, 24, 30);
 	}
-	double sumR = 0.0;
-	double sumG = 0.0;
-	double sumB = 0.0;
-	double weight = 0.0;
-	for (int y = 0; y < tiny.height(); ++y) {
-		const auto *row = reinterpret_cast<const QRgb*>(tiny.constScanLine(y));
-		for (int x = 0; x < tiny.width(); ++x) {
-			const auto alpha = qAlpha(row[x]) / 255.0;
-			if (alpha <= 0.05) {
-				continue;
-			}
-			sumR += qRed(row[x]) * alpha;
-			sumG += qGreen(row[x]) * alpha;
-			sumB += qBlue(row[x]) * alpha;
-			weight += alpha;
-		}
-	}
-	if (weight <= 0.01) {
-		return QColor(24, 24, 30);
-	}
-	return QColor(
-		std::clamp(int(std::lround(sumR / weight)), 0, 255),
-		std::clamp(int(std::lround(sumG / weight)), 0, 255),
-		std::clamp(int(std::lround(sumB / weight)), 0, 255));
+	const uint32_t avg = xg_sample_average_argb32(
+		tiny.constBits(),
+		tiny.width(),
+		tiny.height(),
+		int(tiny.bytesPerLine()));
+	return QColor::fromRgba(QRgb(avg));
 }
 
-[[nodiscard]] std::vector<QuoteStyle> ReadCustomStylesLocked(const QString &dir) {
+bool WriteCustomStylesLocked(
+		const QString &dir,
+		const std::vector<QuoteStyle> &styles);
+
+[[nodiscard]] std::vector<QuoteStyle> ReadLegacyJsonStylesLocked(const QString &dir) {
 	auto result = std::vector<QuoteStyle>();
 	auto file = QFile(dir + QString::fromLatin1(kIndexFileName));
 	if (!file.exists() || !file.open(QIODevice::ReadOnly)) {
@@ -312,32 +205,17 @@ QMutex &StylesMutex() {
 			style.name = QStringLiteral("Custom");
 		}
 		style.isBuiltin = false;
-		style.bgColor = ParseColor(
-			obj,
-			QStringLiteral("bgColor"),
-			QColor(24, 24, 30));
-		style.bgColorEnd = ParseColor(
-			obj,
-			QStringLiteral("bgColorEnd"),
-			style.bgColor);
-		style.borderColor = ParseColor(
-			obj,
-			QStringLiteral("borderColor"),
-			QColor(56, 56, 66));
-		style.textColor = ParseColor(
-			obj,
-			QStringLiteral("textColor"),
-			QColor(245, 245, 245));
+		style.bgColor = ParseColor(obj, QStringLiteral("bgColor"), QColor(24, 24, 30));
+		style.bgColorEnd = ParseColor(obj, QStringLiteral("bgColorEnd"), style.bgColor);
+		style.borderColor = ParseColor(obj, QStringLiteral("borderColor"), QColor(56, 56, 66));
+		style.textColor = ParseColor(obj, QStringLiteral("textColor"), QColor(245, 245, 245));
 		const auto isDarkText = (style.textColor.lightness() < 128);
 		style.nameColor = ParseColor(
 			obj,
 			QStringLiteral("nameColor"),
 			isDarkText ? QColor(0x1E, 0x6F, 0xEB) : QColor(0x64, 0xB5, 0xF6));
 		style.glowColor = ParseColor(obj, QStringLiteral("glowColor"), QColor());
-		style.replyAccent = ParseColor(
-			obj,
-			QStringLiteral("replyAccent"),
-			style.nameColor);
+		style.replyAccent = ParseColor(obj, QStringLiteral("replyAccent"), style.nameColor);
 		style.replyBg = ParseColor(
 			obj,
 			QStringLiteral("replyBg"),
@@ -351,13 +229,51 @@ QMutex &StylesMutex() {
 	return result;
 }
 
+[[nodiscard]] std::vector<QuoteStyle> ReadCustomStylesLocked(const QString &dir) {
+	struct ReadCtx {
+		QString dir;
+		std::vector<QuoteStyle> out;
+	};
+	ReadCtx ctx{ dir, {} };
+	const QString binPath = dir + QString::fromLatin1(kBinIndexFileName);
+	if (QFileInfo::exists(binPath)) {
+		const QByteArray binUtf8 = binPath.toUtf8();
+		xg_styles_read_custom_bin(
+			binUtf8.constData(),
+			[](const XgQuoteStyleFFI *ffi, void *ud) {
+				if (!ffi || !ud) {
+					return;
+				}
+				auto *c = static_cast<ReadCtx*>(ud);
+				c->out.push_back(StyleFromFFI(*ffi, c->dir));
+			},
+			&ctx);
+		return ctx.out;
+	}
+	// Seamless one-time migration from legacy JSON index into Rust XGY1 binary index.
+	auto legacy = ReadLegacyJsonStylesLocked(dir);
+	if (!legacy.empty()) {
+		WriteCustomStylesLocked(dir, legacy);
+	}
+	return legacy;
+}
+
 bool WriteCustomStylesLocked(
 		const QString &dir,
 		const std::vector<QuoteStyle> &styles) {
 	if (!QDir().mkpath(dir)) {
 		return false;
 	}
-	auto array = QJsonArray();
+	struct Backing {
+		QByteArray id;
+		QByteArray name;
+		QByteArray png;
+	};
+	std::vector<Backing> storage;
+	storage.reserve(styles.size());
+	std::vector<XgQuoteStyleFFI> items;
+	items.reserve(styles.size());
+
 	for (const auto &style : styles) {
 		if (!IsSafeCustomStyleId(style.id)) {
 			continue;
@@ -365,35 +281,36 @@ bool WriteCustomStylesLocked(
 		const auto pngName = style.customPngPath.isEmpty()
 			? QString()
 			: SafePngFileName(QFileInfo(style.customPngPath).fileName(), style.id);
-		auto obj = QJsonObject{
-			{ QStringLiteral("id"), style.id },
-			{ QStringLiteral("name"), style.name },
-			{ QStringLiteral("png"), pngName },
-			{ QStringLiteral("bgColor"), SerializeColor(style.bgColor) },
-			{ QStringLiteral("bgColorEnd"), SerializeColor(style.bgColorEnd) },
-			{ QStringLiteral("borderColor"), SerializeColor(style.borderColor) },
-			{ QStringLiteral("textColor"), SerializeColor(style.textColor) },
-			{ QStringLiteral("nameColor"), SerializeColor(style.nameColor) },
-			{ QStringLiteral("glowColor"), SerializeColor(style.glowColor) },
-			{ QStringLiteral("replyAccent"), SerializeColor(style.replyAccent) },
-			{ QStringLiteral("replyBg"), SerializeColor(style.replyBg) },
-		};
-		array.append(obj);
+		storage.push_back(Backing{
+			style.id.toUtf8(),
+			style.name.toUtf8(),
+			pngName.toUtf8(),
+		});
+		const auto &b = storage.back();
+		XgQuoteStyleFFI ffi{};
+		ffi.id_ptr = reinterpret_cast<const uint8_t*>(b.id.constData());
+		ffi.id_len = size_t(b.id.size());
+		ffi.name_ptr = reinterpret_cast<const uint8_t*>(b.name.constData());
+		ffi.name_len = size_t(b.name.size());
+		ffi.png_ptr = b.png.isEmpty() ? nullptr : reinterpret_cast<const uint8_t*>(b.png.constData());
+		ffi.png_len = size_t(b.png.size());
+		ffi.is_builtin = false;
+		ffi.animated_theme = style.animatedTheme;
+		ffi.bg_color = uint32_t(style.bgColor.rgba());
+		ffi.bg_color_end = uint32_t(style.bgColorEnd.rgba());
+		ffi.border_color = uint32_t(style.borderColor.rgba());
+		ffi.text_color = uint32_t(style.textColor.rgba());
+		ffi.name_color = uint32_t(style.nameColor.rgba());
+		ffi.glow_color = style.glowColor.isValid() ? uint32_t(style.glowColor.rgba()) : 0u;
+		ffi.reply_accent = uint32_t(style.replyAccent.rgba());
+		ffi.reply_bg = uint32_t(style.replyBg.rgba());
+		items.push_back(ffi);
 	}
-	const auto root = QJsonObject{
-		{ QStringLiteral("version"), 1 },
-		{ QStringLiteral("styles"), array },
-	};
-	auto file = QSaveFile(dir + QString::fromLatin1(kIndexFileName));
-	if (!file.open(QIODevice::WriteOnly)) {
-		return false;
-	}
-	const auto json = QJsonDocument(root).toJson(QJsonDocument::Indented);
-	if (file.write(json) != json.size()) {
-		file.cancelWriting();
-		return false;
-	}
-	return file.commit();
+	const QByteArray binUtf8 = (dir + QString::fromLatin1(kBinIndexFileName)).toUtf8();
+	return xg_styles_write_custom_bin(
+		binUtf8.constData(),
+		items.empty() ? nullptr : items.data(),
+		items.size());
 }
 
 } // namespace

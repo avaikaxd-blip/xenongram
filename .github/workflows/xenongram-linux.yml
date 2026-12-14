@@ -119,6 +119,7 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/info_top_bar.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/info_profile_actions.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/tabs/info_profile_tabs_strip.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/player/media_player_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_overlay_protection.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_overlay_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_playback_controls.cpp.o \

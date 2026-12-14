@@ -28,6 +28,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
+#include "xenongram/xenongram_settings.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtCore/QDir>
@@ -62,13 +63,6 @@ namespace Xenongram {
 namespace {
 
 constexpr auto kDefaultDeletedTransparencyPct = 75;
-
-struct AntiDeletePrefs {
-	bool loaded = false;
-	bool enabled = true;
-	bool selfEnabled = false;
-	int transparencyPct = kDefaultDeletedTransparencyPct;
-};
 
 struct DeletedSnapshot {
 	quint64 ownerUserId = 0;
@@ -111,39 +105,40 @@ struct SessionDeletedState {
 	return StorageDir() + QStringLiteral("/antidelete_archive.bin");
 }
 
-AntiDeletePrefs &Prefs() {
-	static AntiDeletePrefs prefs;
-	if (!prefs.loaded) {
-		prefs.loaded = true;
-		QFile f(PrefsPath());
-		if (f.open(QIODevice::ReadOnly)) {
-			const auto doc = QJsonDocument::fromJson(f.readAll());
-			if (doc.isObject()) {
-				const auto obj = doc.object();
-				prefs.enabled = obj.value(QStringLiteral("enabled")).toBool(true);
-				prefs.selfEnabled = obj.value(QStringLiteral("self_enabled")).toBool(false);
-				prefs.transparencyPct = std::clamp(
+void EnsureAntiDeletePrefsMigrated() {
+	static bool gMigrated = false;
+	if (gMigrated) {
+		return;
+	}
+	gMigrated = true;
+	QFile f(PrefsPath());
+	if (f.open(QIODevice::ReadOnly)) {
+		const auto doc = QJsonDocument::fromJson(f.readAll());
+		if (doc.isObject()) {
+			const auto obj = doc.object();
+			if (obj.contains(QStringLiteral("enabled"))) {
+				xg_cfg_set_antidelete_enabled(
+					obj.value(QStringLiteral("enabled")).toBool(true));
+			}
+			if (obj.contains(QStringLiteral("self_enabled"))) {
+				xg_cfg_set_antidelete_self(
+					obj.value(QStringLiteral("self_enabled")).toBool(false));
+			}
+			if (obj.contains(QStringLiteral("transparency_pct"))) {
+				xg_cfg_set_antidelete_transparency(int32_t(std::clamp(
 					obj.value(QStringLiteral("transparency_pct")).toInt(kDefaultDeletedTransparencyPct),
 					15,
-					90);
+					90)));
 			}
+			Settings::Save();
+			f.close();
+			QFile::remove(PrefsPath());
 		}
 	}
-	return prefs;
 }
 
 void SavePrefs() {
-	const auto &p = Prefs();
-	QDir().mkpath(StorageDir());
-	QJsonObject obj;
-	obj.insert(QStringLiteral("enabled"), p.enabled);
-	obj.insert(QStringLiteral("self_enabled"), p.selfEnabled);
-	obj.insert(QStringLiteral("transparency_pct"), p.transparencyPct);
-	QSaveFile sf(PrefsPath());
-	if (sf.open(QIODevice::WriteOnly)) {
-		sf.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-		sf.commit();
-	}
+	Settings::Save();
 }
 
 void UpsertIntoRustStore(const DeletedSnapshot &snap) {
@@ -310,42 +305,42 @@ void RepaintAllLiveDeletedItems() {
 } // namespace
 
 bool AntiDeleteEnabled() {
-	return Prefs().enabled;
+	EnsureAntiDeletePrefsMigrated();
+	return xg_cfg_antidelete_enabled();
 }
 
 void SetAntiDeleteEnabled(bool enabled) {
-	auto &p = Prefs();
-	if (p.enabled == enabled) {
+	EnsureAntiDeletePrefsMigrated();
+	if (!xg_cfg_set_antidelete_enabled(enabled)) {
 		return;
 	}
-	p.enabled = enabled;
 	SavePrefs();
 }
 
 bool AntiDeleteSelfEnabled() {
-	return Prefs().selfEnabled;
+	EnsureAntiDeletePrefsMigrated();
+	return xg_cfg_antidelete_self();
 }
 
 void SetAntiDeleteSelfEnabled(bool enabled) {
-	auto &p = Prefs();
-	if (p.selfEnabled == enabled) {
+	EnsureAntiDeletePrefsMigrated();
+	if (!xg_cfg_set_antidelete_self(enabled)) {
 		return;
 	}
-	p.selfEnabled = enabled;
 	SavePrefs();
 }
 
 int DeletedTransparencyPercent() {
-	return Prefs().transparencyPct;
+	EnsureAntiDeletePrefsMigrated();
+	return int(xg_cfg_antidelete_transparency());
 }
 
 void SetDeletedTransparencyPercent(int percent) {
-	const int clamped = std::clamp(percent, 15, 90);
-	auto &p = Prefs();
-	if (p.transparencyPct == clamped) {
+	EnsureAntiDeletePrefsMigrated();
+	const int32_t clamped = int32_t(std::clamp(percent, 15, 90));
+	if (!xg_cfg_set_antidelete_transparency(clamped)) {
 		return;
 	}
-	p.transparencyPct = clamped;
 	SavePrefs();
 	RepaintAllLiveDeletedItems();
 }
@@ -989,7 +984,7 @@ protected:
 	void prepare() override {
 		setStyle(_styles.box);
 		setNoContentMargin(true);
-		setTitle(rpl::single(QStringLiteral("Xenongram · Удалённые сообщения")));
+		setTitle(rpl::single(QStringLiteral("Удалённые сообщения")));
 
 		auto closeBtn = object_ptr<XenonModalCloseButton>(this);
 		closeBtn->setClickedCallback([=] {
@@ -1016,13 +1011,6 @@ protected:
 		auto *body = new QVBoxLayout(scrollInner);
 		body->setContentsMargins(2, 2, 6, 4);
 		body->setSpacing(10);
-
-		auto *subtitle = new QLabel(
-			QStringLiteral("Перехваченные удаления остаются в чате с заданной прозрачностью и иконкой корзины рядом с временем."),
-			scrollInner);
-		subtitle->setObjectName(QStringLiteral("XenonMuted"));
-		subtitle->setWordWrap(true);
-		body->addWidget(subtitle);
 
 		auto *previewCard = new QFrame(scrollInner);
 		previewCard->setObjectName(QStringLiteral("XenonCard"));
@@ -1056,14 +1044,14 @@ protected:
 		controlsLayout->addWidget(controlsTitle);
 
 		auto *enableWrap = new XenonWrapCheck(
-			QStringLiteral("Сохранять сообщения, удалённые собеседником или сервером"),
+			QStringLiteral("Сохранять удалённые сообщения"),
 			controlsCard);
 		auto *enableCheck = enableWrap->check();
 		enableCheck->setChecked(AntiDeleteEnabled());
 		controlsLayout->addWidget(enableWrap);
 
 		auto *selfWrap = new XenonWrapCheck(
-			QStringLiteral("Сохранять также мои собственные удаления («Удалить у всех»)"),
+			QStringLiteral("Сохранять свои удаления"),
 			controlsCard);
 		auto *selfCheck = selfWrap->check();
 		selfCheck->setChecked(AntiDeleteSelfEnabled());
@@ -1122,7 +1110,7 @@ protected:
 
 		auto refreshArchiveUi = [countLabel, clearBtn] {
 			const int cnt = PreservedDeletedCount();
-			countLabel->setText(QStringLiteral("Сохранённых снимков на диске: %1").arg(cnt));
+			countLabel->setText(QStringLiteral("В архиве: %1").arg(cnt));
 			clearBtn->setEnabled(cnt > 0);
 		};
 		refreshArchiveUi();

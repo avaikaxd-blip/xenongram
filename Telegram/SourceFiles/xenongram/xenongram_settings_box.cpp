@@ -31,7 +31,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "xenongram/xenongram_paint_box.h"
 #include "xenongram/xenongram_profile_box.h"
 #include "xenongram/xenongram_quote_box.h"
-#include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_settings.h"
 #include "xenongram/xenongram_theme.h"
 
@@ -57,6 +56,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <algorithm>
 #include <array>
 #include <climits>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -71,21 +71,12 @@ struct DcMeta {
 };
 
 constexpr std::array<DcMeta, 5> kTelegramDcs = {{
-	{ 1, "DC 1 · Майами", "США (Восток)", "149.154.175.50" },
-	{ 2, "DC 2 · Амстердам", "Европа (Нидерланды)", "149.154.167.51" },
-	{ 3, "DC 3 · Майами", "США (Восток)", "149.154.175.100" },
-	{ 4, "DC 4 · Амстердам", "Европа (Нидерланды)", "149.154.167.91" },
-	{ 5, "DC 5 · Сингапур", "Азия", "149.154.171.5" },
+	{ 1, "DC 1 · Майами", "США", "149.154.175.50" },
+	{ 2, "DC 2 · Амстердам", "Нидерланды", "149.154.167.51" },
+	{ 3, "DC 3 · Майами", "США", "149.154.175.100" },
+	{ 4, "DC 4 · Амстердам", "Нидерланды", "149.154.167.91" },
+	{ 5, "DC 5 · Сингапур", "Сингапур", "149.154.171.5" },
 }};
-
-[[nodiscard]] QString ReadCpuSimdSummary() {
-	uint8_t buf[160] = {};
-	const auto len = xg_cpu_simd_summary(buf, sizeof(buf));
-	if (len > 0) {
-		return QString::fromUtf8(reinterpret_cast<const char*>(buf), int(len));
-	}
-	return QStringLiteral("Rust Core v0.4 · LTO");
-}
 
 void ForceImmediateOfflineIfNeeded(Window::SessionController *controller) {
 	if (!controller || !Settings::GhostAlwaysOffline()) {
@@ -145,7 +136,7 @@ public:
 protected:
 	void prepare() override {
 		setStyle(_styles.box);
-		setTitle(rpl::single(QStringLiteral("Пинг серверов Telegram (DC1–DC5)")));
+		setTitle(rpl::single(QStringLiteral("Пинг серверов Telegram")));
 
 		auto *root = new QWidget(this);
 		root->setObjectName(QStringLiteral("XenonStudioRoot"));
@@ -158,8 +149,7 @@ protected:
 
 		const int activeDc = int(_controller->session().mainDcId());
 		_summaryLabel = new QLabel(
-			QStringLiteral("Активный дата-центр сессии: DC %1 · Измеряем TCP RTT в 5 потоках Rust...")
-				.arg(activeDc),
+			QStringLiteral("Активный сервер: DC %1").arg(activeDc),
 			root);
 		_summaryLabel->setObjectName(QStringLiteral("XenonMuted"));
 		_summaryLabel->setWordWrap(true);
@@ -185,7 +175,7 @@ protected:
 			topRow->setSpacing(8);
 
 			const auto titleStr = isCurrent
-				? QStringLiteral("%1  ★ ВАШ DC").arg(QString::fromUtf8(meta.city))
+				? QStringLiteral("%1 · активный").arg(QString::fromUtf8(meta.city))
 				: QString::fromUtf8(meta.city);
 			auto *nameLbl = new QLabel(titleStr, card);
 			nameLbl->setStyleSheet(isCurrent
@@ -194,15 +184,13 @@ protected:
 				: QStringLiteral("font-weight: 700; font-size: 13px;"));
 			topRow->addWidget(nameLbl, 1);
 
-			auto *pingLbl = new QLabel(QStringLiteral("Замер..."), card);
+			auto *pingLbl = new QLabel(QStringLiteral("..."), card);
 			pingLbl->setStyleSheet(QStringLiteral(
 				"font-family: monospace; font-weight: 700; font-size: 13px;"));
 			topRow->addWidget(pingLbl, 0);
 			cardLayout->addLayout(topRow);
 
-			auto *subLbl = MakeMutedHint(
-				QStringLiteral("%1 · ожидание ответа TCP:443").arg(QString::fromUtf8(meta.region)),
-				card);
+			auto *subLbl = MakeMutedHint(QString::fromUtf8(meta.region), card);
 			cardLayout->addWidget(subLbl);
 
 			auto *bar = new QProgressBar(card);
@@ -227,7 +215,7 @@ protected:
 		wrap->addWidget(root);
 
 		addLeftButton(
-			rpl::single(QStringLiteral("Повторить тест")),
+			rpl::single(QStringLiteral("Обновить")),
 			[=] { runPingTest(); },
 			_styles.cancelButton);
 		addButton(
@@ -235,7 +223,7 @@ protected:
 			[=] { closeBox(); },
 			_styles.primaryButton);
 
-		setDimensions(560, 520, true);
+		setDimensions(540, 500, true);
 		runPingTest();
 	}
 
@@ -252,9 +240,7 @@ private:
 		}
 		_probing = true;
 		const int activeDc = int(_controller->session().mainDcId());
-		_summaryLabel->setText(QStringLiteral(
-			"Активный DC %1 · Выполняется параллельный замер TCP RTT (3 пакета на каждый DC)...")
-			.arg(activeDc));
+		_summaryLabel->setText(QStringLiteral("Активный сервер: DC %1 · Замер...").arg(activeDc));
 
 		std::array<std::string, 5> ips;
 		std::array<uint16_t, 5> ports{};
@@ -276,7 +262,7 @@ private:
 				_rows[i].pingLabel->setText(QStringLiteral("..."));
 			}
 			if (_rows[i].subLabel) {
-				_rows[i].subLabel->setText(QStringLiteral("%1 · %2:%3 · замер...")
+				_rows[i].subLabel->setText(QStringLiteral("%1 · %2:%3")
 					.arg(QString::fromUtf8(meta.region))
 					.arg(QString::fromStdString(ips[i]))
 					.arg(ports[i]));
@@ -343,17 +329,14 @@ private:
 					"font-family: monospace; font-weight: 800; font-size: 13.5px; color: %1;")
 					.arg(colorHex));
 				ui.subLabel->setText(QStringLiteral(
-					"%1 · %2:%3 · min %4 / max %5 мс · jitter ±%6 мс · пакеты %7/%8")
+					"%1 · %2:%3 · %4–%5 мс · ±%6 мс")
 					.arg(QString::fromUtf8(meta.region))
 					.arg(QString::fromStdString(ips[i]))
 					.arg(ports[i])
 					.arg(minMs, 0, 'f', 1)
 					.arg(maxMs, 0, 'f', 1)
-					.arg(jitMs, 0, 'f', 1)
-					.arg(r.ok_count)
-					.arg(r.total_count));
+					.arg(jitMs, 0, 'f', 1));
 
-				// Visual quality bar: lower latency = fuller bar.
 				const int qualityPct = std::clamp(int(100.0 - (avgMs / 2.6)), 8, 100);
 				ui.bar->setValue(qualityPct);
 				ui.bar->setStyleSheet(QStringLiteral(
@@ -364,7 +347,7 @@ private:
 				ui.pingLabel->setText(QStringLiteral("Недоступен"));
 				ui.pingLabel->setStyleSheet(QStringLiteral(
 					"font-family: monospace; font-weight: 700; font-size: 13px; color: #FB7185;"));
-				ui.subLabel->setText(QStringLiteral("%1 · %2:%3 · таймаут TCP-соединения")
+				ui.subLabel->setText(QStringLiteral("%1 · %2:%3 · таймаут")
 					.arg(QString::fromUtf8(meta.region))
 					.arg(QString::fromStdString(ips[i]))
 					.arg(ports[i]));
@@ -374,13 +357,12 @@ private:
 
 		if (bestDc > 0) {
 			_summaryLabel->setText(QStringLiteral(
-				"Ваш активный сервер: DC %1 · Самый быстрый дата-центр сейчас: DC %2 (%3 мс)")
+				"Ваш сервер: DC %1 · Быстрее всего: DC %2 (%3 мс)")
 				.arg(activeDc)
 				.arg(bestDc)
 				.arg(double(bestAvgUs) / 1000.0, 0, 'f', 1));
 		} else {
-			_summaryLabel->setText(QStringLiteral(
-				"Не удалось напрямую подключиться к DC1–DC5 (возможно, активен системный прокси или нет сети)."));
+			_summaryLabel->setText(QStringLiteral("Нет прямого подключения к DC1–DC5."));
 		}
 	}
 
@@ -420,10 +402,10 @@ protected:
 
 		auto *tabs = new QTabWidget(_root);
 		tabs->setObjectName(QStringLiteral("XenonTabs"));
-		tabs->addTab(buildGhostPrivacyTab(tabs), QStringLiteral("Призрак и Приватность"));
+		tabs->addTab(buildGhostPrivacyTab(tabs), QStringLiteral("Призрак"));
 		tabs->addTab(buildToolsTab(tabs), QStringLiteral("Инструменты"));
-		tabs->addTab(buildDesignTimeTab(tabs), QStringLiteral("Дизайн и Время"));
-		tabs->addTab(buildNetworkPerfTab(tabs), QStringLiteral("Сеть и Оптимизация"));
+		tabs->addTab(buildDesignTimeTab(tabs), QStringLiteral("Дизайн"));
+		tabs->addTab(buildNetworkTab(tabs), QStringLiteral("Сеть"));
 		tabs->setCurrentIndex(_initialTab);
 		outer->addWidget(tabs, 1);
 
@@ -445,8 +427,8 @@ protected:
 				winH = sz.height();
 			}
 		}
-		const int targetW = std::clamp(winW - 44, 580, 740);
-		const int targetH = std::clamp(winH - 96, 520, 680);
+		const int targetW = std::clamp(winW - 44, 560, 720);
+		const int targetH = std::clamp(winH - 96, 500, 660);
 		setDimensions(targetW, targetH, true);
 	}
 
@@ -460,41 +442,32 @@ private:
 
 		const auto weakCtrl = base::make_weak(_controller);
 
-		// Card 1: Ghost Mode
 		auto *ghostCard = new QFrame(inner);
 		ghostCard->setObjectName(QStringLiteral("XenonCard"));
 		auto *gl = new QVBoxLayout(ghostCard);
 		gl->setContentsMargins(12, 12, 12, 12);
 		gl->setSpacing(8);
 
-		gl->addWidget(MakeSectionHeading(QStringLiteral("GHOST MODE · ПОЛНЫЙ ПРИЗРАК"), ghostCard));
+		gl->addWidget(MakeSectionHeading(QStringLiteral("GHOST MODE"), ghostCard));
 
-		auto *masterWrap = new XenonWrapCheck(
-			QStringLiteral("Включить весь Ghost Mode (максимальная невидимость)"),
-			ghostCard);
+		auto *masterWrap = new XenonWrapCheck(QStringLiteral("Включить Ghost Mode"), ghostCard);
 		masterWrap->setChecked(Settings::GhostAllEnabled());
 		gl->addWidget(masterWrap);
 
 		auto *dontReadWrap = new XenonWrapCheck(
-			QStringLiteral("Никогда не отправлять «Прочитано» (чаты, каналы, ГС, сторис, реакции)"),
+			QStringLiteral("Не отправлять «Прочитано»"),
 			ghostCard);
 		dontReadWrap->setChecked(Settings::GhostDontReadMessages());
 		gl->addWidget(dontReadWrap);
-		gl->addWidget(MakeMutedHint(
-			QStringLiteral("Блокирует 100% клиентских пакетов прочтения (ReadHistory, ReadContents, ReadStories, ReadMentions/Reactions) даже при отправке. В ЛС сам сервер Telegram может засчитать прочтение при приёме вашего ответа — до отправки чат гарантированно остаётся непрочитанным."),
-			ghostCard));
 
 		auto *alwaysOfflineWrap = new XenonWrapCheck(
-			QStringLiteral("НИКОГДА не быть в онлайне (всегда Оффлайн)"),
+			QStringLiteral("Всегда оффлайн"),
 			ghostCard);
 		alwaysOfflineWrap->setChecked(Settings::GhostAlwaysOffline());
 		gl->addWidget(alwaysOfflineWrap);
-		gl->addWidget(MakeMutedHint(
-			QStringLiteral("Принудительно блокирует статус Online и мгновенно отправляет Offline сразу после каждого отправленного сообщения."),
-			ghostCard));
 
 		auto *hideTypingWrap = new XenonWrapCheck(
-			QStringLiteral("Скрывать любой статус активности (печатает, ГС, кружок, стикер, файл)"),
+			QStringLiteral("Скрывать статус набора и записи"),
 			ghostCard);
 		hideTypingWrap->setChecked(Settings::GhostHideTyping());
 		gl->addWidget(hideTypingWrap);
@@ -520,7 +493,7 @@ private:
 			if (const auto ctrl = weakCtrl.get()) {
 				ForceImmediateOfflineIfNeeded(ctrl);
 				ctrl->showToast(on
-					? QStringLiteral("Ghost Mode включён: невидимка активна")
+					? QStringLiteral("Ghost Mode включён")
 					: QStringLiteral("Ghost Mode отключён"));
 			}
 		});
@@ -542,48 +515,40 @@ private:
 
 		layout->addWidget(ghostCard);
 
-		// Card 2: Self-destruct saver & NoForwards bypass
 		auto *privCard = new QFrame(inner);
 		privCard->setObjectName(QStringLiteral("XenonCard"));
 		auto *pl = new QVBoxLayout(privCard);
 		pl->setContentsMargins(12, 12, 12, 12);
 		pl->setSpacing(8);
 
-		pl->addWidget(MakeSectionHeading(QStringLiteral("МЕДИА И ЗАЩИТА КОНТЕНТА"), privCard));
+		pl->addWidget(MakeSectionHeading(QStringLiteral("МЕДИА И КОПИРОВАНИЕ"), privCard));
 
 		auto *ttlWrap = new XenonWrapCheck(
-			QStringLiteral("Сейвер сгорающих медиа (1-view / таймер — фото, видео, ГС, кружки)"),
+			QStringLiteral("Сохранять сгорающие медиа"),
 			privCard);
 		ttlWrap->setChecked(Settings::SaveSelfDestructMedia());
 		pl->addWidget(ttlWrap);
-		pl->addWidget(MakeMutedHint(
-			QStringLiteral("Запрещает локальное сгорание и очистку самоуничтожающихся медиа, отключает автозакрытие просмотра и автоматически сохраняет копию на диск."),
-			privCard));
 
 		auto *ttlRow = new QHBoxLayout();
 		ttlRow->setSpacing(8);
 		auto *ttlCountLbl = MakeMutedHint(
-			QStringLiteral("Сохранено сгорающих файлов: %1").arg(Settings::CountSavedTtlFiles()),
+			QStringLiteral("Сохранённых файлов: %1").arg(Settings::CountSavedTtlFiles()),
 			privCard);
-		auto *openTtlBtn = new QPushButton(QStringLiteral("Открыть папку сохранённых"), privCard);
+		auto *openTtlBtn = new QPushButton(QStringLiteral("Папка"), privCard);
 		openTtlBtn->setObjectName(QStringLiteral("XenonBtn"));
 		openTtlBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(openTtlBtn, &QPushButton::clicked, this, [] {
-			const auto dir = Settings::SavedTtlMediaDir();
-			QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+			QDesktopServices::openUrl(QUrl::fromLocalFile(Settings::SavedTtlMediaDir()));
 		});
 		ttlRow->addWidget(ttlCountLbl, 1);
 		ttlRow->addWidget(openTtlBtn);
 		pl->addLayout(ttlRow);
 
 		auto *nfWrap = new XenonWrapCheck(
-			QStringLiteral("Обход запрета копирования и сохранения (NoForwards Bypass)"),
+			QStringLiteral("Обход запрета копирования"),
 			privCard);
 		nfWrap->setChecked(Settings::BypassNoForwards());
 		pl->addWidget(nfWrap);
-		pl->addWidget(MakeMutedHint(
-			QStringLiteral("Позволяет копировать текст, сохранять фото/видео/файлы и снимает блокировку скриншотов в закрытых каналах, чатах и ЛС с запретом сохранения."),
-			privCard));
 
 		QObject::connect(ttlWrap->check(), &QCheckBox::toggled, this, [](bool on) {
 			Settings::SetSaveSelfDestructMedia(on);
@@ -602,29 +567,24 @@ private:
 		auto *scroll = CreateDarkScrollArea(parent, &inner);
 		auto *layout = new QVBoxLayout(inner);
 		layout->setContentsMargins(10, 10, 10, 10);
-		layout->setSpacing(10);
+		layout->setSpacing(8);
 
 		const auto weakCtrl = base::make_weak(_controller);
 
-		auto addToolCard = [&](
+		auto addToolRow = [&](
 				const QString &title,
-				const QString &desc,
 				const QString &btnText,
 				bool accentBtn,
 				std::function<void()> onClick) {
 			auto *card = new QFrame(inner);
 			card->setObjectName(QStringLiteral("XenonCard"));
 			auto *row = new QHBoxLayout(card);
-			row->setContentsMargins(12, 11, 12, 11);
+			row->setContentsMargins(12, 10, 12, 10);
 			row->setSpacing(12);
 
-			auto *textCol = new QVBoxLayout();
-			textCol->setSpacing(3);
 			auto *t = new QLabel(title, card);
-			t->setStyleSheet(QStringLiteral("font-weight: 700; font-size: 13px;"));
-			textCol->addWidget(t);
-			textCol->addWidget(MakeMutedHint(desc, card));
-			row->addLayout(textCol, 1);
+			t->setStyleSheet(QStringLiteral("font-weight: 600; font-size: 13px;"));
+			row->addWidget(t, 1);
 
 			auto *btn = new QPushButton(btnText, card);
 			btn->setObjectName(accentBtn ? QStringLiteral("XenonAccentBtn") : QStringLiteral("XenonBtn"));
@@ -636,9 +596,8 @@ private:
 			layout->addWidget(card);
 		};
 
-		addToolCard(
-			QStringLiteral("Студия эмодзи (Lottie / Паки)"),
-			QStringLiteral("Локальный редактор анимированных эмодзи 1024×1024, привязка слоёв, превью, шрифты и создание стикер/эмодзи-паков."),
+		addToolRow(
+			QStringLiteral("Редактор эмодзи и стикеров"),
 			QStringLiteral("Открыть"),
 			true,
 			[weakCtrl] {
@@ -647,9 +606,8 @@ private:
 				}
 			});
 
-		addToolCard(
-			QStringLiteral("Удалённые сообщения (Anti-Delete)"),
-			QStringLiteral("Показ удалённых сообщений с прозрачностью 75% и иконкой корзины, настройка прозрачности и управление архивом."),
+		addToolRow(
+			QStringLiteral("Удалённые сообщения"),
 			QStringLiteral("Настроить"),
 			false,
 			[weakCtrl] {
@@ -658,9 +616,8 @@ private:
 				}
 			});
 
-		addToolCard(
-			QStringLiteral("Фейк-СМС (Конструктор)"),
-			QStringLiteral("Создание локальных фейковых и удалённых сообщений с поиском реальных профилей Telegram по юзернейму."),
+		addToolRow(
+			QStringLiteral("Фейк-сообщения"),
 			QStringLiteral("Создать"),
 			false,
 			[weakCtrl] {
@@ -673,9 +630,8 @@ private:
 				}
 			});
 
-		addToolCard(
-			QStringLiteral("Локальный профиль (Подмена)"),
-			QStringLiteral("Локальная кастомизация имени, аватарки, статуса и оформление своего или чужого профиля."),
+		addToolRow(
+			QStringLiteral("Локальный профиль"),
 			QStringLiteral("Открыть"),
 			false,
 			[weakCtrl] {
@@ -684,9 +640,8 @@ private:
 				}
 			});
 
-		addToolCard(
-			QStringLiteral("Генератор цитат (Quotes)"),
-			QStringLiteral("Создание стильных карточек-цитат из сообщений активного чата или произвольного текста."),
+		addToolRow(
+			QStringLiteral("Цитаты"),
 			QStringLiteral("Открыть"),
 			false,
 			[weakCtrl] {
@@ -699,10 +654,9 @@ private:
 				}
 			});
 
-		addToolCard(
-			QStringLiteral("Рисовалка (Xenon Paint)"),
-			QStringLiteral("Быстрый графический редактор с Rust RLE-отменой; готовый рисунок копируется в буфер обмена."),
-			QStringLiteral("Рисовать"),
+		addToolRow(
+			QStringLiteral("Рисовалка"),
+			QStringLiteral("Открыть"),
 			false,
 			[weakCtrl] {
 				if (const auto ctrl = weakCtrl.get()) {
@@ -717,7 +671,7 @@ private:
 									cb->setImage(img);
 								}
 								if (const auto strong = weakCtrl.get()) {
-									strong->showToast(QStringLiteral("Рисунок скопирован в буфер обмена"));
+									strong->showToast(QStringLiteral("Скопировано в буфер обмена"));
 								}
 							}
 						});
@@ -737,14 +691,13 @@ private:
 
 		const auto weakCtrl = base::make_weak(_controller);
 
-		// Card 1: Accent & Liquid Glass Design
 		auto *designCard = new QFrame(inner);
 		designCard->setObjectName(QStringLiteral("XenonCard"));
 		auto *dl = new QVBoxLayout(designCard);
 		dl->setContentsMargins(12, 12, 12, 12);
 		dl->setSpacing(9);
 
-		dl->addWidget(MakeSectionHeading(QStringLiteral("ДИЗАЙН · ЦВЕТ И LIQUID GLASS"), designCard));
+		dl->addWidget(MakeSectionHeading(QStringLiteral("LIQUID GLASS 2.0"), designCard));
 
 		auto *colorRow = new QHBoxLayout();
 		colorRow->setSpacing(10);
@@ -763,19 +716,19 @@ private:
 		};
 		updateSwatch(Theme::AccentColor());
 
-		auto *pickBtn = new QPushButton(QStringLiteral("Выбрать любой цвет..."), designCard);
+		auto *pickBtn = new QPushButton(QStringLiteral("Цвет..."), designCard);
 		pickBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 		pickBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(pickBtn, &QPushButton::clicked, this, [updateSwatch] {
 			PickObsidianColorAsync(
 				Theme::AccentColor(),
-				QStringLiteral("Цвет акцента Xenongram"),
+				QStringLiteral("Цвет акцента"),
 				false,
 				[updateSwatch](QColor chosen) {
 					if (chosen.isValid()) {
 						Theme::SetAccentColor(chosen, true);
 						Theme::RepaintAllWindows();
-						updateSwatch(chosen);
+						updateSwatch(Theme::AccentColor());
 					}
 				});
 		});
@@ -784,7 +737,6 @@ private:
 		colorRow->addWidget(pickBtn);
 		dl->addLayout(colorRow);
 
-		// Quick accent palette chips
 		auto *chipsHost = new QWidget(designCard);
 		auto *chipsFlow = new XenonFlowLayout(chipsHost, 6, 6);
 		struct AccentPreset { const char *name; QColor color; };
@@ -808,69 +760,136 @@ private:
 			QObject::connect(chip, &QPushButton::clicked, this, [c = pr.color, updateSwatch] {
 				Theme::SetAccentColor(c, true);
 				Theme::RepaintAllWindows();
-				updateSwatch(c);
+				updateSwatch(Theme::AccentColor());
 			});
 			chipsFlow->addWidget(chip);
 		}
 		dl->addWidget(chipsHost);
 
-		// Transparency slider
-		auto *trLbl = MakeMutedHint(
-			QStringLiteral("Прозрачность стекла: %1%").arg(Theme::GlassTransparencyPercent()),
+		auto *adaptiveWrap = new XenonWrapCheck(
+			QStringLiteral("Адаптивный цвет под обои"),
 			designCard);
-		dl->addWidget(trLbl);
-		auto *trSlider = new QSlider(Qt::Horizontal, designCard);
-		trSlider->setObjectName(QStringLiteral("XenonSlider"));
-		trSlider->setRange(15, 85);
-		trSlider->setValue(Theme::GlassTransparencyPercent());
-		QObject::connect(trSlider, &QSlider::valueChanged, this, [trLbl](int val) {
-			Theme::SetGlassTransparencyPercent(val, true);
-			trLbl->setText(QStringLiteral("Прозрачность стекла: %1%").arg(val));
+		adaptiveWrap->setChecked(xg_cfg_adaptive_chat_tint());
+		QObject::connect(adaptiveWrap->check(), &QCheckBox::toggled, this, [updateSwatch](bool on) {
+			xg_cfg_set_adaptive_chat_tint(on);
+			Theme::SaveThemePreferences();
 			Theme::RepaintAllWindows();
+			updateSwatch(Theme::AccentColor());
 		});
-		dl->addWidget(trSlider);
+		dl->addWidget(adaptiveWrap);
 
-		// Glow slider
-		auto *glLbl = MakeMutedHint(
-			QStringLiteral("Свечение акцента: %1%").arg(Theme::GlassGlowPercent()),
-			designCard);
-		dl->addWidget(glLbl);
-		auto *glSlider = new QSlider(Qt::Horizontal, designCard);
-		glSlider->setObjectName(QStringLiteral("XenonSlider"));
-		glSlider->setRange(35, 160);
-		glSlider->setValue(Theme::GlassGlowPercent());
-		QObject::connect(glSlider, &QSlider::valueChanged, this, [glLbl](int val) {
-			Theme::SetGlassGlowPercent(val, true);
-			glLbl->setText(QStringLiteral("Свечение акцента: %1%").arg(val));
-			Theme::RepaintAllWindows();
-		});
-		dl->addWidget(glSlider);
+		auto makeOpticsSlider = [&](
+				const QString &title,
+				const QString &unit,
+				int minV,
+				int maxV,
+				int curV,
+				std::function<void(int)> onChanged) -> QSlider* {
+			auto *lbl = MakeMutedHint(
+				QStringLiteral("%1: %2%3").arg(title).arg(curV).arg(unit),
+				designCard);
+			dl->addWidget(lbl);
+			auto *sl = new QSlider(Qt::Horizontal, designCard);
+			sl->setObjectName(QStringLiteral("XenonSlider"));
+			sl->setRange(minV, maxV);
+			sl->setValue(curV);
+			QObject::connect(sl, &QSlider::valueChanged, this, [lbl, title, unit, cb = std::move(onChanged)](int val) {
+				lbl->setText(QStringLiteral("%1: %2%3").arg(title).arg(val).arg(unit));
+				cb(val);
+			});
+			dl->addWidget(sl);
+			return sl;
+		};
 
-		// Glass presets + Reset
+		auto *trSlider = makeOpticsSlider(
+			QStringLiteral("Прозрачность"),
+			QStringLiteral("%"),
+			15,
+			85,
+			Theme::GlassTransparencyPercent(),
+			[](int val) {
+				Theme::SetGlassTransparencyPercent(val, true);
+			});
+
+		auto *blurSlider = makeOpticsSlider(
+			QStringLiteral("Размытие"),
+			QStringLiteral("%"),
+			25,
+			150,
+			int(xg_cfg_glass_blur()),
+			[](int val) {
+				xg_cfg_set_glass_blur(int32_t(val));
+				Theme::SaveThemePreferences();
+				Theme::RepaintAllWindows();
+			});
+
+		auto *vibSlider = makeOpticsSlider(
+			QStringLiteral("Насыщенность"),
+			QStringLiteral("%"),
+			80,
+			165,
+			int(xg_cfg_glass_vibrancy()),
+			[](int val) {
+				xg_cfg_set_glass_vibrancy(int32_t(val));
+				Theme::SaveThemePreferences();
+				Theme::RepaintAllWindows();
+			});
+
+		auto *refSlider = makeOpticsSlider(
+			QStringLiteral("Преломление краёв"),
+			QStringLiteral(" px"),
+			0,
+			4,
+			int(xg_cfg_glass_refract()),
+			[](int val) {
+				xg_cfg_set_glass_refract(int32_t(val));
+				Theme::SaveThemePreferences();
+				Theme::RepaintAllWindows();
+			});
+
+		auto *glSlider = makeOpticsSlider(
+			QStringLiteral("Свечение"),
+			QStringLiteral("%"),
+			35,
+			160,
+			Theme::GlassGlowPercent(),
+			[](int val) {
+				Theme::SetGlassGlowPercent(val, true);
+			});
+
 		auto *glassBtnHost = new QWidget(designCard);
 		auto *glassFlow = new XenonFlowLayout(glassBtnHost, 6, 6);
-		auto addGlassPreset = [&](const QString &name, int trPct, int glPct) {
+		auto addGlassPreset = [&](const QString &name, int trPct, int blurPct, int vibPct, int refPx, int glPct) {
 			auto *b = new QPushButton(name, glassBtnHost);
 			b->setObjectName(QStringLiteral("XenonBtn"));
 			b->setCursor(Qt::PointingHandCursor);
-			QObject::connect(b, &QPushButton::clicked, this, [trSlider, glSlider, trPct, glPct] {
+			QObject::connect(b, &QPushButton::clicked, this, [=] {
 				trSlider->setValue(trPct);
+				blurSlider->setValue(blurPct);
+				vibSlider->setValue(vibPct);
+				refSlider->setValue(refPx);
 				glSlider->setValue(glPct);
 			});
 			glassFlow->addWidget(b);
 		};
-		addGlassPreset(QStringLiteral("Кристалл"), 78, 125);
-		addGlassPreset(QStringLiteral("Баланс"), 66, 105);
-		addGlassPreset(QStringLiteral("Матовый"), 34, 80);
+		addGlassPreset(QStringLiteral("Кристалл"), 78, 115, 138, 2, 120);
+		addGlassPreset(QStringLiteral("Баланс"), 66, 100, 125, 2, 105);
+		addGlassPreset(QStringLiteral("Матовый"), 34, 135, 105, 1, 75);
 
-		auto *resetBtn = new QPushButton(QStringLiteral("Сбросить дизайн"), glassBtnHost);
+		auto *resetBtn = new QPushButton(QStringLiteral("Сбросить"), glassBtnHost);
 		resetBtn->setObjectName(QStringLiteral("XenonDangerBtn"));
 		resetBtn->setCursor(Qt::PointingHandCursor);
-		QObject::connect(resetBtn, &QPushButton::clicked, this, [trSlider, glSlider, updateSwatch] {
+		QObject::connect(resetBtn, &QPushButton::clicked, this, [=] {
 			Theme::ResetAccentColor(true);
-			trSlider->setValue(66);
-			glSlider->setValue(105);
-			Theme::RepaintAllWindows();
+			{
+				QSignalBlocker b0(adaptiveWrap->check());
+				adaptiveWrap->setChecked(xg_cfg_adaptive_chat_tint());
+			}
+			trSlider->setValue(Theme::GlassTransparencyPercent());
+			blurSlider->setValue(int(xg_cfg_glass_blur()));
+			vibSlider->setValue(int(xg_cfg_glass_vibrancy()));
+			refSlider->setValue(int(xg_cfg_glass_refract()));
+			glSlider->setValue(Theme::GlassGlowPercent());
 			updateSwatch(Theme::AccentColor());
 		});
 		glassFlow->addWidget(resetBtn);
@@ -878,23 +897,19 @@ private:
 
 		layout->addWidget(designCard);
 
-		// Card 2: Exact Time Format (HH:mm / HH:mm:ss / HH:mm:ss.zzz)
 		auto *timeCard = new QFrame(inner);
 		timeCard->setObjectName(QStringLiteral("XenonCard"));
 		auto *tl = new QVBoxLayout(timeCard);
 		tl->setContentsMargins(12, 12, 12, 12);
 		tl->setSpacing(8);
 
-		tl->addWidget(MakeSectionHeading(QStringLiteral("ТОЧНОЕ ВРЕМЯ СООБЩЕНИЙ"), timeCard));
-		tl->addWidget(MakeMutedHint(
-			QStringLiteral("Показывает секунды и точные миллисекунды прямо на пузырях сообщений и в подсказке при наведении. Для новых входящих и исходящих сообщений миллисекунды фиксируются в реальном времени и сохраняются в Rust-хранилище."),
-			timeCard));
+		tl->addWidget(MakeSectionHeading(QStringLiteral("ВРЕМЯ СООБЩЕНИЙ"), timeCard));
 
 		auto *modeHost = new QWidget(timeCard);
 		auto *modeFlow = new XenonFlowLayout(modeHost, 6, 6);
-		auto *btnNormal = new QPushButton(QStringLiteral("Обычное (14:23)"), modeHost);
-		auto *btnSec = new QPushButton(QStringLiteral("Секунды (14:23:09)"), modeHost);
-		auto *btnMs = new QPushButton(QStringLiteral("Миллисекунды (14:23:09.417)"), modeHost);
+		auto *btnNormal = new QPushButton(QStringLiteral("14:23"), modeHost);
+		auto *btnSec = new QPushButton(QStringLiteral("14:23:09"), modeHost);
+		auto *btnMs = new QPushButton(QStringLiteral("14:23:09.417"), modeHost);
 
 		for (auto *b : { btnNormal, btnSec, btnMs }) {
 			b->setObjectName(QStringLiteral("XenonBtn"));
@@ -932,7 +947,7 @@ private:
 		return scroll;
 	}
 
-	QWidget *buildNetworkPerfTab(QWidget *parent) {
+	QWidget *buildNetworkTab(QWidget *parent) {
 		QWidget *inner = nullptr;
 		auto *scroll = CreateDarkScrollArea(parent, &inner);
 		auto *layout = new QVBoxLayout(inner);
@@ -941,20 +956,18 @@ private:
 
 		const auto weakCtrl = base::make_weak(_controller);
 
-		// Card 1: Telegram DC Ping Tester
 		auto *pingCard = new QFrame(inner);
 		pingCard->setObjectName(QStringLiteral("XenonCard"));
 		auto *pl = new QVBoxLayout(pingCard);
 		pl->setContentsMargins(12, 12, 12, 12);
-		pl->setSpacing(8);
+		pl->setSpacing(10);
 
-		pl->addWidget(MakeSectionHeading(QStringLiteral("СЕТЬ И ДАТА-ЦЕНТРЫ TELEGRAM"), pingCard));
+		pl->addWidget(MakeSectionHeading(QStringLiteral("СЕРВЕРЫ TELEGRAM"), pingCard));
 		pl->addWidget(MakeMutedHint(
-			QStringLiteral("Текущий активный сервер вашей сессии: DC %1. Нажмите кнопку ниже, чтобы замерить точный пинг (RTT в мс + джиттер) до всех 5 дата-центров Telegram параллельно в Rust.")
-				.arg(int(_controller->session().mainDcId())),
+			QStringLiteral("Активный сервер: DC %1").arg(int(_controller->session().mainDcId())),
 			pingCard));
 
-		auto *pingBtn = new QPushButton(QStringLiteral("Проверить пинг до серверов"), pingCard);
+		auto *pingBtn = new QPushButton(QStringLiteral("Проверить пинг"), pingCard);
 		pingBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
 		pingBtn->setCursor(Qt::PointingHandCursor);
 		QObject::connect(pingBtn, &QPushButton::clicked, this, [weakCtrl] {
@@ -965,60 +978,6 @@ private:
 		pl->addWidget(pingBtn, 0, Qt::AlignLeft);
 		layout->addWidget(pingCard);
 
-		// Card 2: Rust + C++ + OS Extreme Optimization Status
-		auto *perfCard = new QFrame(inner);
-		perfCard->setObjectName(QStringLiteral("XenonCard"));
-		auto *ol = new QVBoxLayout(perfCard);
-		ol->setContentsMargins(12, 12, 12, 12);
-		ol->setSpacing(8);
-
-		ol->addWidget(MakeSectionHeading(QStringLiteral("ОПТИМИЗАЦИИ RUST + C++ + ЯДРО LINUX"), perfCard));
-
-		auto *simdLbl = new QLabel(
-			QStringLiteral("Активное ускорение CPU: %1").arg(ReadCpuSimdSummary()),
-			perfCard);
-		simdLbl->setStyleSheet(QStringLiteral("font-weight: 700; color: #34D399;"));
-		simdLbl->setWordWrap(true);
-		ol->addWidget(simdLbl);
-
-		ol->addWidget(MakeMutedHint(
-			QStringLiteral("• Rust Core v0.4 (LTO, codegen-units=1, panic=abort): 3-этапный оптический композитор Liquid Glass (AVX2-размытие + Vibrancy + преломление краёв), градиенты/скругление/дизеринг lib_ui, заливка Paint, бинарный O(1) архив Анти-Удаления (XGD1), UTF-8 нечёткий поиск (Кириллица+Латиница), Lottie XOR/Alpha и RLE-сжатие\n"
-				"• C++ и сборка: O(1) хэш-кэши пузырей/стекла, дебаунс записи архива, per-unit -O3/-funroll-loops, lld --gc-sections + --icf=safe\n"
-				"• Linux RAM & CPU: glibc 2-arena tuning, malloc_trim, kernel PR_SET_TIMERSLACK (50 мс в свёрнутом состоянии -> 0% фоновой нагрузки)"),
-			perfCard));
-
-		auto *ramRow = new QHBoxLayout();
-		ramRow->setSpacing(10);
-		auto *ramLbl = new QLabel(perfCard);
-		ramLbl->setStyleSheet(QStringLiteral("font-family: monospace; font-weight: 700;"));
-		auto refreshRam = [ramLbl] {
-			const double rssMb = double(xg_process_rss_kb()) / 1024.0;
-			const double anonMb = double(xg_process_anon_kb()) / 1024.0;
-			ramLbl->setText(QStringLiteral("RAM RSS: %1 МБ · Anon: %2 МБ")
-				.arg(rssMb, 0, 'f', 1)
-				.arg(anonMb, 0, 'f', 1));
-		};
-		refreshRam();
-
-		auto *trimBtn = new QPushButton(QStringLiteral("Очистить RAM сейчас"), perfCard);
-		trimBtn->setObjectName(QStringLiteral("XenonBtn"));
-		trimBtn->setCursor(Qt::PointingHandCursor);
-		QObject::connect(trimBtn, &QPushButton::clicked, this, [refreshRam, weakCtrl] {
-			const double beforeMb = double(xg_process_rss_kb()) / 1024.0;
-			ScheduleMemoryTrim(true);
-			refreshRam();
-			const double afterMb = double(xg_process_rss_kb()) / 1024.0;
-			if (const auto ctrl = weakCtrl.get()) {
-				ctrl->showToast(QStringLiteral("Очистка выполнена: %1 → %2 МБ RSS")
-					.arg(beforeMb, 0, 'f', 1)
-					.arg(afterMb, 0, 'f', 1));
-			}
-		});
-		ramRow->addWidget(ramLbl, 1);
-		ramRow->addWidget(trimBtn);
-		ol->addLayout(ramRow);
-
-		layout->addWidget(perfCard);
 		layout->addStretch(1);
 		return scroll;
 	}

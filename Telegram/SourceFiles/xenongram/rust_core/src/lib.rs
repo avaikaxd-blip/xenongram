@@ -2,15 +2,20 @@ mod animation_governor;
 mod cpu_features;
 mod dc_ping;
 mod deleted_archive;
+mod emoji_overrides;
 mod image_pipeline;
 mod liquid_glass;
+mod lottie_ops;
 mod ms_store;
 mod paint_engine;
 mod pixel_ops;
+mod profile_utils;
 mod ram_governor;
 mod reg_date;
+mod settings_store;
 mod simd_blur;
 mod simd_x86;
+mod styles_store;
 mod text_search;
 mod ton;
 
@@ -21,15 +26,20 @@ pub use animation_governor::*;
 pub use cpu_features::*;
 pub use dc_ping::*;
 pub use deleted_archive::*;
+pub use emoji_overrides::*;
 pub use image_pipeline::*;
 pub use liquid_glass::*;
+pub use lottie_ops::*;
 pub use ms_store::*;
 pub use paint_engine::*;
 pub use pixel_ops::*;
+pub use profile_utils::*;
 pub use ram_governor::*;
 pub use reg_date::*;
+pub use settings_store::*;
 pub use simd_blur::*;
 pub use simd_x86::*;
+pub use styles_store::*;
 pub use text_search::*;
 pub use ton::*;
 
@@ -41,7 +51,7 @@ pub struct XgByteBuffer {
 }
 
 impl XgByteBuffer {
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             ptr: ptr::null_mut(),
             len: 0,
@@ -49,7 +59,7 @@ impl XgByteBuffer {
         }
     }
 
-    fn from_vec(mut v: Vec<u8>) -> Self {
+    pub(crate) fn from_vec(mut v: Vec<u8>) -> Self {
         let len = v.len();
         let cap = v.capacity();
         let ptr = v.as_mut_ptr();
@@ -684,5 +694,79 @@ mod tests {
         assert_eq!(xg_deleted_archive_count(), 1);
         assert!(xg_deleted_archive_remove(777, 888, 42));
         assert_eq!(xg_deleted_archive_count(), 0);
+    }
+
+    #[test]
+    fn v05_design20_settings_emoji_styles_profile_and_lottie_work() {
+        // 1. Dominant accent extraction + HSL accent palette + Dynamic Island EQ
+        let mut cyan_img = vec![0u8; 32 * 32 * 4];
+        for px in cyan_img.chunks_exact_mut(4) {
+            px[0] = 240; // B
+            px[1] = 210; // G
+            px[2] = 20;  // R
+            px[3] = 255;
+        }
+        let dom = xg_extract_dominant_accent_argb32(cyan_img.as_ptr(), 32, 32, 32 * 4);
+        assert_ne!(dom, 0);
+        assert!((dom & 0xFF) > 200);
+
+        let mut pal = [0u32; 5];
+        assert!(xg_build_accent_palette(0xFFD6_2240, pal.as_mut_ptr()));
+        assert_eq!(pal[0], 0xFFD6_2240);
+        assert_eq!(pal[4], 0xFFFF_FFFF);
+
+        let mut eq = [0u8; 4];
+        xg_dynamic_island_eq_bars(1234, true, 4, eq.as_mut_ptr());
+        assert!(eq.iter().any(|&v| v > 50));
+
+        // 2. Settings & Liquid Glass 2.0 Optics store roundtrip
+        let tmp_cfg = std::env::temp_dir().join("xg_test_v05_settings.bin");
+        let tmp_cstr = std::ffi::CString::new(tmp_cfg.to_string_lossy().as_bytes()).unwrap();
+        xg_cfg_set_glass_blur(125);
+        xg_cfg_set_glass_vibrancy(150);
+        xg_cfg_set_glass_refract(3);
+        xg_cfg_set_adaptive_chat_tint(false);
+        assert!(xg_settings_save(tmp_cstr.as_ptr()));
+        xg_cfg_reset_design_defaults();
+        assert_eq!(xg_cfg_glass_blur(), 100);
+        assert!(xg_settings_load(tmp_cstr.as_ptr()));
+        assert_eq!(xg_cfg_glass_blur(), 125);
+        assert_eq!(xg_cfg_glass_vibrancy(), 150);
+        assert_eq!(xg_cfg_glass_refract(), 3);
+        assert!(!xg_cfg_adaptive_chat_tint());
+        let _ = std::fs::remove_file(&tmp_cfg);
+
+        // 3. Emoji override store + bloom filter
+        let tgs = [0x1Fu8, 0x8B, 0x08, 0x00, 0x42];
+        assert!(xg_lottie_is_gzip(tgs.as_ptr(), tgs.len()));
+        assert!(xg_emoji_ov_set(555_111, tgs.as_ptr(), tgs.len(), b"star".as_ptr(), 4, 1700, false));
+        assert!(xg_emoji_ov_has(555_111));
+        let got = xg_emoji_ov_get(555_111);
+        assert_eq!(got.len, tgs.len());
+        xg_buffer_free(got);
+        assert!(xg_emoji_ov_remove(555_111));
+        assert!(!xg_emoji_ov_has(555_111));
+
+        // 4. Styles validator & profile normalizers
+        assert!(xg_style_is_safe_custom_id(b"custom_abc123".as_ptr(), 13));
+        assert!(!xg_style_is_safe_custom_id(b"xenon".as_ptr(), 5));
+        assert!(xg_style_is_safe_png_name(b"custom_1.png".as_ptr(), 12));
+        assert!(!xg_style_is_safe_png_name(b"../evil.png".as_ptr(), 11));
+
+        let mut out = [0u8; 64];
+        let h_in = b"https://t.me/@avaika_test?start=1";
+        let n = xg_normalize_handle(h_in.as_ptr(), h_in.len(), out.as_mut_ptr(), out.len());
+        assert_eq!(&out[..n], b"avaika_test");
+        let p_in = b"+7 (999) 123-45-67";
+        let pn = xg_normalize_phone_digits(p_in.as_ptr(), p_in.len(), out.as_mut_ptr(), out.len());
+        assert_eq!(&out[..pn], b"79991234567");
+
+        // 5. Profile Bloom filter & Lottie color math
+        let ids = [1001u64, 2002u64];
+        xg_profile_bloom_rebuild(ids.as_ptr(), ids.len());
+        assert!(xg_profile_bloom_maybe_has(1001));
+        let mut rgb3 = [0.0f64; 3];
+        assert!(xg_lottie_argb_to_norm_rgb(0xFFFF_8000, rgb3.as_mut_ptr()));
+        assert_eq!(xg_lottie_norm_rgb_to_argb(rgb3[0], rgb3[1], rgb3[2]), 0xFFFF_8000);
     }
 }

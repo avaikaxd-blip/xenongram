@@ -283,4 +283,147 @@ size_t xg_deleted_archive_for_each(
 	void (*cb)(const XgDeletedSnapshotFFI *, void *),
 	void *user_data);
 
+// v0.5 Liquid Glass 2.0 Color / Adaptive Tint / Dynamic Island EQ helpers.
+uint32_t xg_extract_dominant_accent_argb32(
+	const uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
+uint32_t xg_sample_average_argb32(
+	const uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
+bool xg_build_accent_palette(uint32_t base_argb, uint32_t *out_5_argb);
+void xg_dynamic_island_eq_bars(
+	uint64_t time_ms,
+	bool playing,
+	int32_t bar_count,
+	uint8_t *out_heights);
+
+// v0.5 Pure Rust Settings & Liquid Glass 2.0 Optics Store (`XGS1`).
+bool xg_settings_load(const char *path_utf8);
+bool xg_settings_save(const char *path_utf8);
+bool xg_cfg_ghost_dont_read();
+bool xg_cfg_set_ghost_dont_read(bool v);
+bool xg_cfg_ghost_always_offline();
+bool xg_cfg_set_ghost_always_offline(bool v);
+bool xg_cfg_ghost_hide_typing();
+bool xg_cfg_set_ghost_hide_typing(bool v);
+bool xg_cfg_save_self_destruct();
+bool xg_cfg_set_save_self_destruct(bool v);
+bool xg_cfg_bypass_no_forwards();
+bool xg_cfg_set_bypass_no_forwards(bool v);
+int32_t xg_cfg_time_mode();
+bool xg_cfg_set_time_mode(int32_t v);
+bool xg_cfg_antidelete_enabled();
+bool xg_cfg_set_antidelete_enabled(bool v);
+bool xg_cfg_antidelete_self();
+bool xg_cfg_set_antidelete_self(bool v);
+int32_t xg_cfg_antidelete_transparency();
+bool xg_cfg_set_antidelete_transparency(int32_t v);
+uint32_t xg_cfg_accent_argb();
+bool xg_cfg_has_explicit_accent();
+void xg_cfg_set_accent_argb(uint32_t argb, bool explicit_flag);
+int32_t xg_cfg_glass_transparency();
+bool xg_cfg_set_glass_transparency(int32_t v);
+int32_t xg_cfg_glass_blur();
+bool xg_cfg_set_glass_blur(int32_t v);
+int32_t xg_cfg_glass_vibrancy();
+bool xg_cfg_set_glass_vibrancy(int32_t v);
+int32_t xg_cfg_glass_refract();
+bool xg_cfg_set_glass_refract(int32_t v);
+int32_t xg_cfg_glass_glow();
+bool xg_cfg_set_glass_glow(int32_t v);
+bool xg_cfg_adaptive_chat_tint();
+bool xg_cfg_set_adaptive_chat_tint(bool v);
+void xg_cfg_reset_design_defaults();
+
+// v0.5 Pure Rust Emoji Overrides Store + Bloom Filter (`XGE1`).
+bool xg_emoji_ov_init_dir(const char *dir_utf8);
+bool xg_emoji_ov_has(uint64_t doc_id);
+XgByteBuffer xg_emoji_ov_get(uint64_t doc_id);
+bool xg_emoji_ov_set(
+	uint64_t doc_id,
+	const uint8_t *tgs_ptr,
+	size_t tgs_len,
+	const uint8_t *label_ptr,
+	size_t label_len,
+	int64_t updated_at,
+	bool persist_to_disk);
+bool xg_emoji_ov_remove(uint64_t doc_id);
+int32_t xg_emoji_ov_count();
+size_t xg_emoji_ov_for_each(
+	void (*cb)(uint64_t, const uint8_t *, size_t, int64_t, int32_t, void *),
+	void *user_data);
+
+// v0.5 Pure Rust Quote Styles Engine (`XGY1`).
+struct XgQuoteStyleFFI {
+	const uint8_t *id_ptr;
+	size_t id_len;
+	const uint8_t *name_ptr;
+	size_t name_len;
+	const uint8_t *png_ptr;
+	size_t png_len;
+	bool is_builtin;
+	bool animated_theme;
+	uint32_t bg_color;
+	uint32_t bg_color_end;
+	uint32_t border_color;
+	uint32_t text_color;
+	uint32_t name_color;
+	uint32_t glow_color;
+	uint32_t reply_accent;
+	uint32_t reply_bg;
+};
+bool xg_style_is_safe_custom_id(const uint8_t *ptr, size_t len);
+bool xg_style_is_safe_png_name(const uint8_t *ptr, size_t len);
+size_t xg_styles_for_each_builtin(
+	void (*cb)(const XgQuoteStyleFFI *, void *),
+	void *user_data);
+size_t xg_styles_read_custom_bin(
+	const char *path_utf8,
+	void (*cb)(const XgQuoteStyleFFI *, void *),
+	void *user_data);
+bool xg_styles_write_custom_bin(
+	const char *path_utf8,
+	const XgQuoteStyleFFI *items_ptr,
+	size_t count);
+
+// v0.5 Pure Rust Profile Override Bloom Filter & Normalizers.
+void xg_profile_bloom_rebuild(const uint64_t *peer_ids, size_t count);
+bool xg_profile_bloom_maybe_has(uint64_t raw_peer_id);
+size_t xg_normalize_handle(
+	const uint8_t *in_ptr,
+	size_t in_len,
+	uint8_t *out_buf,
+	size_t out_cap);
+size_t xg_normalize_gift_slug(
+	const uint8_t *in_ptr,
+	size_t in_len,
+	uint8_t *out_buf,
+	size_t out_cap);
+size_t xg_normalize_phone_digits(
+	const uint8_t *in_ptr,
+	size_t in_len,
+	uint8_t *out_buf,
+	size_t out_cap);
+size_t xg_sanitize_file_id(
+	const uint8_t *in_ptr,
+	size_t in_len,
+	uint8_t *out_buf,
+	size_t out_cap);
+
+// v0.5 Pure Rust Lottie / TGS Helpers.
+bool xg_lottie_is_gzip(const uint8_t *data, size_t len);
+double xg_lottie_round3(double v);
+bool xg_lottie_argb_to_norm_rgb(uint32_t argb, double *out_rgb3);
+uint32_t xg_lottie_norm_rgb_to_argb(double r, double g, double b);
+bool xg_lottie_transform_vec_f64(
+	double *vals,
+	size_t count,
+	size_t idx,
+	double delta,
+	bool multiply);
+
 } // extern "C"

@@ -23,16 +23,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 namespace Xenongram::Settings {
 namespace {
 
-std::atomic<bool> gGhostDontRead{ false };
-std::atomic<bool> gGhostAlwaysOffline{ false };
-std::atomic<bool> gGhostHideTyping{ false };
-std::atomic<bool> gSaveSelfDestruct{ true };
-std::atomic<bool> gBypassNoForwards{ true };
-std::atomic<int> gTimeMode{ int(TimeFormatMode::Seconds) };
-
 QMutex gPathMutex;
 QString gWorkingDir;
-QString gSettingsPath;
+QString gSettingsBinPath;
+QString gLegacySettingsJsonPath;
 QString gMsStorePath;
 QString gSavedTtlDir;
 QSet<QString> gSavedTtlKeys;
@@ -54,13 +48,14 @@ rpl::event_stream<> &GhostStream() {
 }
 
 void EnsurePathsLocked() {
-	if (!gSettingsPath.isEmpty()) {
+	if (!gSettingsBinPath.isEmpty()) {
 		return;
 	}
 	const auto base = gWorkingDir.isEmpty() ? QDir::currentPath() : gWorkingDir;
 	const auto tdata = QDir(base).filePath(QStringLiteral("tdata"));
 	QDir().mkpath(tdata);
-	gSettingsPath = QDir(tdata).filePath(QStringLiteral("xenongram_settings.json"));
+	gSettingsBinPath = QDir(tdata).filePath(QStringLiteral("xenongram_settings.bin"));
+	gLegacySettingsJsonPath = QDir(tdata).filePath(QStringLiteral("xenongram_settings.json"));
 	gMsStorePath = QDir(tdata).filePath(QStringLiteral("xenongram_ms.bin"));
 	gSavedTtlDir = QDir(tdata).filePath(QStringLiteral("xenongram_saved_ttl"));
 }
@@ -68,14 +63,16 @@ void EnsurePathsLocked() {
 } // namespace
 
 void Load(const QString &workingDir) {
-	QString settingsPath;
+	QString binPath;
+	QString legacyJsonPath;
 	QString msPath;
 	{
 		QMutexLocker lock(&gPathMutex);
 		gWorkingDir = workingDir;
-		gSettingsPath.clear();
+		gSettingsBinPath.clear();
 		EnsurePathsLocked();
-		settingsPath = gSettingsPath;
+		binPath = gSettingsBinPath;
+		legacyJsonPath = gLegacySettingsJsonPath;
 		msPath = gMsStorePath;
 	}
 
@@ -84,68 +81,56 @@ void Load(const QString &workingDir) {
 		xg_ms_store_load(utf8.constData());
 	}
 
-	QFile file(settingsPath);
-	if (!file.open(QIODevice::ReadOnly)) {
-		return;
-	}
-	const auto doc = QJsonDocument::fromJson(file.readAll());
-	if (!doc.isObject()) {
-		return;
-	}
-	const auto obj = doc.object();
-	if (obj.contains(QStringLiteral("ghostDontReadMessages"))) {
-		gGhostDontRead.store(
-			obj.value(QStringLiteral("ghostDontReadMessages")).toBool(false),
-			std::memory_order_release);
-	}
-	if (obj.contains(QStringLiteral("ghostAlwaysOffline"))) {
-		gGhostAlwaysOffline.store(
-			obj.value(QStringLiteral("ghostAlwaysOffline")).toBool(false),
-			std::memory_order_release);
-	}
-	if (obj.contains(QStringLiteral("ghostHideTyping"))) {
-		gGhostHideTyping.store(
-			obj.value(QStringLiteral("ghostHideTyping")).toBool(false),
-			std::memory_order_release);
-	}
-	if (obj.contains(QStringLiteral("saveSelfDestructMedia"))) {
-		gSaveSelfDestruct.store(
-			obj.value(QStringLiteral("saveSelfDestructMedia")).toBool(true),
-			std::memory_order_release);
-	}
-	if (obj.contains(QStringLiteral("bypassNoForwards"))) {
-		gBypassNoForwards.store(
-			obj.value(QStringLiteral("bypassNoForwards")).toBool(true),
-			std::memory_order_release);
-	}
-	if (obj.contains(QStringLiteral("timeDisplayMode"))) {
-		const auto raw = std::clamp(
-			obj.value(QStringLiteral("timeDisplayMode")).toInt(1),
-			0,
-			2);
-		gTimeMode.store(raw, std::memory_order_release);
+	const QByteArray binUtf8 = binPath.toUtf8();
+	const bool loadedBin = !binUtf8.isEmpty() && xg_settings_load(binUtf8.constData());
+
+	// Seamless one-time migration from legacy JSON settings into Rust XGS1 binary store.
+	if (!loadedBin && !legacyJsonPath.isEmpty()) {
+		QFile file(legacyJsonPath);
+		if (file.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(file.readAll());
+			if (doc.isObject()) {
+				const auto obj = doc.object();
+				if (obj.contains(QStringLiteral("ghostDontReadMessages"))) {
+					xg_cfg_set_ghost_dont_read(
+						obj.value(QStringLiteral("ghostDontReadMessages")).toBool(false));
+				}
+				if (obj.contains(QStringLiteral("ghostAlwaysOffline"))) {
+					xg_cfg_set_ghost_always_offline(
+						obj.value(QStringLiteral("ghostAlwaysOffline")).toBool(false));
+				}
+				if (obj.contains(QStringLiteral("ghostHideTyping"))) {
+					xg_cfg_set_ghost_hide_typing(
+						obj.value(QStringLiteral("ghostHideTyping")).toBool(false));
+				}
+				if (obj.contains(QStringLiteral("saveSelfDestructMedia"))) {
+					xg_cfg_set_save_self_destruct(
+						obj.value(QStringLiteral("saveSelfDestructMedia")).toBool(true));
+				}
+				if (obj.contains(QStringLiteral("bypassNoForwards"))) {
+					xg_cfg_set_bypass_no_forwards(
+						obj.value(QStringLiteral("bypassNoForwards")).toBool(true));
+				}
+				if (obj.contains(QStringLiteral("timeDisplayMode"))) {
+					xg_cfg_set_time_mode(
+						int32_t(obj.value(QStringLiteral("timeDisplayMode")).toInt(1)));
+				}
+				Save();
+			}
+		}
 	}
 }
 
 void Save() {
-	QString settingsPath;
+	QString binPath;
 	{
 		QMutexLocker lock(&gPathMutex);
 		EnsurePathsLocked();
-		settingsPath = gSettingsPath;
+		binPath = gSettingsBinPath;
 	}
-	QJsonObject obj;
-	obj.insert(QStringLiteral("ghostDontReadMessages"), GhostDontReadMessages());
-	obj.insert(QStringLiteral("ghostAlwaysOffline"), GhostAlwaysOffline());
-	obj.insert(QStringLiteral("ghostHideTyping"), GhostHideTyping());
-	obj.insert(QStringLiteral("saveSelfDestructMedia"), SaveSelfDestructMedia());
-	obj.insert(QStringLiteral("bypassNoForwards"), BypassNoForwards());
-	obj.insert(QStringLiteral("timeDisplayMode"), int(TimeDisplayMode()));
-
-	QSaveFile file(settingsPath);
-	if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		file.write(QJsonDocument(obj).toJson(QJsonDocument::Compact));
-		file.commit();
+	if (!binPath.isEmpty()) {
+		const auto utf8 = binPath.toUtf8();
+		xg_settings_save(utf8.constData());
 	}
 }
 
@@ -176,11 +161,11 @@ QString SavedTtlMediaDir() {
 }
 
 bool GhostDontReadMessages() noexcept {
-	return gGhostDontRead.load(std::memory_order_relaxed);
+	return xg_cfg_ghost_dont_read();
 }
 
 void SetGhostDontReadMessages(bool enabled, bool persist) {
-	if (gGhostDontRead.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+	if (!xg_cfg_set_ghost_dont_read(enabled)) {
 		return;
 	}
 	if (persist) {
@@ -191,11 +176,11 @@ void SetGhostDontReadMessages(bool enabled, bool persist) {
 }
 
 bool GhostAlwaysOffline() noexcept {
-	return gGhostAlwaysOffline.load(std::memory_order_relaxed);
+	return xg_cfg_ghost_always_offline();
 }
 
 void SetGhostAlwaysOffline(bool enabled, bool persist) {
-	if (gGhostAlwaysOffline.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+	if (!xg_cfg_set_ghost_always_offline(enabled)) {
 		return;
 	}
 	if (persist) {
@@ -206,11 +191,11 @@ void SetGhostAlwaysOffline(bool enabled, bool persist) {
 }
 
 bool GhostHideTyping() noexcept {
-	return gGhostHideTyping.load(std::memory_order_relaxed);
+	return xg_cfg_ghost_hide_typing();
 }
 
 void SetGhostHideTyping(bool enabled, bool persist) {
-	if (gGhostHideTyping.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+	if (!xg_cfg_set_ghost_hide_typing(enabled)) {
 		return;
 	}
 	if (persist) {
@@ -229,11 +214,10 @@ bool GhostAllEnabled() noexcept {
 }
 
 void SetGhostAllEnabled(bool enabled, bool persist) {
-	const auto changed =
-		(gGhostDontRead.exchange(enabled, std::memory_order_acq_rel) != enabled)
-		| (gGhostAlwaysOffline.exchange(enabled, std::memory_order_acq_rel) != enabled)
-		| (gGhostHideTyping.exchange(enabled, std::memory_order_acq_rel) != enabled);
-	if (!changed) {
+	const bool c1 = xg_cfg_set_ghost_dont_read(enabled);
+	const bool c2 = xg_cfg_set_ghost_always_offline(enabled);
+	const bool c3 = xg_cfg_set_ghost_hide_typing(enabled);
+	if (!(c1 || c2 || c3)) {
 		return;
 	}
 	if (persist) {
@@ -244,11 +228,11 @@ void SetGhostAllEnabled(bool enabled, bool persist) {
 }
 
 bool SaveSelfDestructMedia() noexcept {
-	return gSaveSelfDestruct.load(std::memory_order_relaxed);
+	return xg_cfg_save_self_destruct();
 }
 
 void SetSaveSelfDestructMedia(bool enabled, bool persist) {
-	if (gSaveSelfDestruct.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+	if (!xg_cfg_set_save_self_destruct(enabled)) {
 		return;
 	}
 	if (persist) {
@@ -258,11 +242,11 @@ void SetSaveSelfDestructMedia(bool enabled, bool persist) {
 }
 
 bool BypassNoForwards() noexcept {
-	return gBypassNoForwards.load(std::memory_order_relaxed);
+	return xg_cfg_bypass_no_forwards();
 }
 
 void SetBypassNoForwards(bool enabled, bool persist) {
-	if (gBypassNoForwards.exchange(enabled, std::memory_order_acq_rel) == enabled) {
+	if (!xg_cfg_set_bypass_no_forwards(enabled)) {
 		return;
 	}
 	if (persist) {
@@ -273,12 +257,12 @@ void SetBypassNoForwards(bool enabled, bool persist) {
 
 TimeFormatMode TimeDisplayMode() noexcept {
 	return static_cast<TimeFormatMode>(
-		std::clamp(gTimeMode.load(std::memory_order_relaxed), 0, 2));
+		std::clamp(int(xg_cfg_time_mode()), 0, 2));
 }
 
 void SetTimeDisplayMode(TimeFormatMode mode, bool persist) {
-	const auto val = std::clamp(int(mode), 0, 2);
-	if (gTimeMode.exchange(val, std::memory_order_acq_rel) == val) {
+	const auto val = int32_t(std::clamp(int(mode), 0, 2));
+	if (!xg_cfg_set_time_mode(val)) {
 		return;
 	}
 	if (persist) {

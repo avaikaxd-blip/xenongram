@@ -10,6 +10,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "data/data_session.h"
 #include "lottie/lottie_common.h"
 #include "main/main_session.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QFile>
@@ -18,34 +19,19 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QJsonObject>
 #include <QtCore/QMutex>
 #include <QtCore/QMutexLocker>
-#include <QtCore/QSaveFile>
 #include <QtCore/QStandardPaths>
 
 #include <atomic>
-#include <map>
 
 namespace Xenongram {
 namespace {
 
-struct StoredOverride {
-	EmojiOverrideRecord meta;
-	QByteArray tgsBytes;
-};
-
-QMutex &OverrideMutex() {
+QMutex &InitMutex() {
 	static QMutex mutex;
 	return mutex;
 }
 
-std::atomic<uint64_t> gOverrideBloom{0};
-std::atomic<bool> gLoadedAtomic{false};
-bool gLoadedFromDisk = false;
-
-[[nodiscard]] constexpr uint64_t BloomMask(uint64_t id) noexcept {
-	const uint64_t h1 = (id * 11400714819323198485ULL) >> 58;
-	const uint64_t h2 = ((id ^ (id >> 17)) * 14029467366897019727ULL) >> 58;
-	return (uint64_t(1) << h1) | (uint64_t(1) << h2);
-}
+std::atomic<bool> gInitialized{false};
 
 [[nodiscard]] QString OverridesDir() {
 	auto base = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
@@ -55,89 +41,57 @@ bool gLoadedFromDisk = false;
 	return base + QStringLiteral("/xenongram/emoji_overrides");
 }
 
-[[nodiscard]] QString IndexPath() {
-	return OverridesDir() + QStringLiteral("/index.json");
-}
-
-[[nodiscard]] QString TgsFilePath(DocumentId id) {
-	return OverridesDir() + QStringLiteral("/%1.tgs").arg(qulonglong(id));
-}
-
-std::map<DocumentId, StoredOverride> &OverrideMap() {
-	static std::map<DocumentId, StoredOverride> map;
-	return map;
-}
-
-void RebuildBloomLocked() {
-	uint64_t bloom = 0;
-	for (const auto &[id, rec] : OverrideMap()) {
-		(void)rec;
-		bloom |= BloomMask(uint64_t(id));
-	}
-	gOverrideBloom.store(bloom, std::memory_order_release);
-}
-
-void EnsureLoadedLocked() {
-	if (gLoadedFromDisk) {
+void EnsureRustInitialized() {
+	if (gInitialized.load(std::memory_order_acquire)) {
 		return;
 	}
-	gLoadedFromDisk = true;
-	QFile f(IndexPath());
-	if (!f.open(QIODevice::ReadOnly)) {
-		gLoadedAtomic.store(true, std::memory_order_release);
+	QMutexLocker lock(&InitMutex());
+	if (gInitialized.load(std::memory_order_relaxed)) {
 		return;
 	}
-	const auto doc = QJsonDocument::fromJson(f.readAll());
-	if (!doc.isArray()) {
-		gLoadedAtomic.store(true, std::memory_order_release);
-		return;
-	}
-	auto &map = OverrideMap();
-	for (const auto &v : doc.array()) {
-		if (!v.isObject()) {
-			continue;
-		}
-		const auto o = v.toObject();
-		const auto id = DocumentId(o.value(QStringLiteral("id")).toString().toULongLong());
-		if (!id) {
-			continue;
-		}
-		QFile tf(TgsFilePath(id));
-		if (!tf.open(QIODevice::ReadOnly)) {
-			continue;
-		}
-		const QByteArray bytes = tf.readAll();
-		if (bytes.isEmpty()) {
-			continue;
-		}
-		StoredOverride st;
-		st.meta.documentId = id;
-		st.meta.label = o.value(QStringLiteral("label")).toString();
-		st.meta.updatedAt = qint64(o.value(QStringLiteral("updated_at")).toDouble(0));
-		st.meta.byteSize = bytes.size();
-		st.tgsBytes = bytes;
-		map.emplace(id, std::move(st));
-	}
-	RebuildBloomLocked();
-	gLoadedAtomic.store(true, std::memory_order_release);
-}
+	const QString dir = OverridesDir();
+	const QByteArray dirUtf8 = dir.toUtf8();
+	xg_emoji_ov_init_dir(dirUtf8.constData());
 
-void SaveIndexLocked() {
-	QDir().mkpath(OverridesDir());
-	QJsonArray arr;
-	for (const auto &[id, st] : OverrideMap()) {
-		QJsonObject o;
-		o.insert(QStringLiteral("id"), QString::number(qulonglong(id)));
-		o.insert(QStringLiteral("label"), st.meta.label);
-		o.insert(QStringLiteral("updated_at"), double(st.meta.updatedAt));
-		o.insert(QStringLiteral("byte_size"), st.meta.byteSize);
-		arr.append(o);
+	// One-time seamless migration from legacy index.json into Rust XGE1 index.bin.
+	if (xg_emoji_ov_count() == 0) {
+		const QString legacyJson = dir + QStringLiteral("/index.json");
+		QFile f(legacyJson);
+		if (f.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(f.readAll());
+			if (doc.isArray()) {
+				for (const auto &v : doc.array()) {
+					if (!v.isObject()) {
+						continue;
+					}
+					const auto o = v.toObject();
+					const uint64_t id = o.value(QStringLiteral("id")).toString().toULongLong();
+					if (!id) {
+						continue;
+					}
+					QFile tf(dir + QStringLiteral("/%1.tgs").arg(qulonglong(id)));
+					if (!tf.open(QIODevice::ReadOnly)) {
+						continue;
+					}
+					const QByteArray bytes = tf.readAll();
+					if (bytes.isEmpty()) {
+						continue;
+					}
+					const QByteArray labelUtf8 = o.value(QStringLiteral("label")).toString().toUtf8();
+					const int64_t updatedAt = int64_t(o.value(QStringLiteral("updated_at")).toDouble(0));
+					xg_emoji_ov_set(
+						id,
+						reinterpret_cast<const uint8_t*>(bytes.constData()),
+						size_t(bytes.size()),
+						reinterpret_cast<const uint8_t*>(labelUtf8.constData()),
+						size_t(labelUtf8.size()),
+						updatedAt,
+						true);
+				}
+			}
+		}
 	}
-	QSaveFile sf(IndexPath());
-	if (sf.open(QIODevice::WriteOnly)) {
-		sf.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
-		sf.commit();
-	}
+	gInitialized.store(true, std::memory_order_release);
 }
 
 void NotifySessionEmojiChanged(Main::Session *session, DocumentId documentId) {
@@ -159,29 +113,23 @@ bool HasEmojiOverride(DocumentId documentId) {
 	if (!documentId) {
 		return false;
 	}
-	if (!gLoadedAtomic.load(std::memory_order_acquire)) {
-		QMutexLocker lock(&OverrideMutex());
-		EnsureLoadedLocked();
-	}
-	const uint64_t bloom = gOverrideBloom.load(std::memory_order_acquire);
-	if (bloom == 0) {
-		return false;
-	}
-	const uint64_t mask = BloomMask(uint64_t(documentId));
-	if ((bloom & mask) != mask) {
-		return false;
-	}
-	QMutexLocker lock(&OverrideMutex());
-	return OverrideMap().contains(documentId);
+	EnsureRustInitialized();
+	return xg_emoji_ov_has(uint64_t(documentId));
 }
 
 QByteArray GetEmojiOverrideTgs(DocumentId documentId) {
-	if (!HasEmojiOverride(documentId)) {
+	if (!documentId) {
 		return {};
 	}
-	QMutexLocker lock(&OverrideMutex());
-	const auto it = OverrideMap().find(documentId);
-	return (it != OverrideMap().end()) ? it->second.tgsBytes : QByteArray();
+	EnsureRustInitialized();
+	XgByteBuffer buf = xg_emoji_ov_get(uint64_t(documentId));
+	if (!buf.ptr || buf.len == 0) {
+		xg_buffer_free(buf);
+		return {};
+	}
+	QByteArray out(reinterpret_cast<const char*>(buf.ptr), int(buf.len));
+	xg_buffer_free(buf);
+	return out;
 }
 
 QByteArray ResolveEmojiLottieBytes(
@@ -205,30 +153,20 @@ bool SetEmojiOverrideTgs(
 	if (!documentId || tgsBytes.isEmpty()) {
 		return false;
 	}
-	{
-		QMutexLocker lock(&OverrideMutex());
-		EnsureLoadedLocked();
-		QDir().mkpath(OverridesDir());
-		QSaveFile tf(TgsFilePath(documentId));
-		if (!tf.open(QIODevice::WriteOnly)) {
-			return false;
-		}
-		tf.write(tgsBytes);
-		if (!tf.commit()) {
-			return false;
-		}
-		StoredOverride st;
-		st.meta.documentId = documentId;
-		st.meta.label = label;
-		st.meta.updatedAt = qint64(base::unixtime::now());
-		st.meta.byteSize = tgsBytes.size();
-		st.tgsBytes = tgsBytes;
-		OverrideMap()[documentId] = std::move(st);
-		SaveIndexLocked();
-		RebuildBloomLocked();
+	EnsureRustInitialized();
+	const QByteArray labelUtf8 = label.toUtf8();
+	const bool ok = xg_emoji_ov_set(
+		uint64_t(documentId),
+		reinterpret_cast<const uint8_t*>(tgsBytes.constData()),
+		size_t(tgsBytes.size()),
+		reinterpret_cast<const uint8_t*>(labelUtf8.constData()),
+		size_t(labelUtf8.size()),
+		int64_t(base::unixtime::now()),
+		true);
+	if (ok) {
+		NotifySessionEmojiChanged(session, documentId);
 	}
-	NotifySessionEmojiChanged(session, documentId);
-	return true;
+	return ok;
 }
 
 bool ClearEmojiOverride(
@@ -237,17 +175,8 @@ bool ClearEmojiOverride(
 	if (!documentId) {
 		return false;
 	}
-	bool removed = false;
-	{
-		QMutexLocker lock(&OverrideMutex());
-		EnsureLoadedLocked();
-		if (OverrideMap().erase(documentId) > 0) {
-			removed = true;
-			QFile::remove(TgsFilePath(documentId));
-			SaveIndexLocked();
-			RebuildBloomLocked();
-		}
-	}
+	EnsureRustInitialized();
+	const bool removed = xg_emoji_ov_remove(uint64_t(documentId));
 	if (removed) {
 		NotifySessionEmojiChanged(session, documentId);
 	}
@@ -255,14 +184,22 @@ bool ClearEmojiOverride(
 }
 
 std::vector<EmojiOverrideRecord> ListEmojiOverrides() {
-	QMutexLocker lock(&OverrideMutex());
-	EnsureLoadedLocked();
+	EnsureRustInitialized();
 	std::vector<EmojiOverrideRecord> out;
-	out.reserve(OverrideMap().size());
-	for (const auto &[id, st] : OverrideMap()) {
-		(void)id;
-		out.push_back(st.meta);
-	}
+	out.reserve(size_t(std::max(0, int(xg_emoji_ov_count()))));
+	xg_emoji_ov_for_each(
+		[](uint64_t id, const uint8_t *labelPtr, size_t labelLen, int64_t updatedAt, int32_t byteSize, void *ud) {
+			auto *vec = static_cast<std::vector<EmojiOverrideRecord>*>(ud);
+			EmojiOverrideRecord rec;
+			rec.documentId = DocumentId(id);
+			if (labelPtr && labelLen > 0) {
+				rec.label = QString::fromUtf8(reinterpret_cast<const char*>(labelPtr), int(labelLen));
+			}
+			rec.updatedAt = qint64(updatedAt);
+			rec.byteSize = int(byteSize);
+			vec->push_back(std::move(rec));
+		},
+		&out);
 	return out;
 }
 

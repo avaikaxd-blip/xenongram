@@ -24,6 +24,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "main/main_session.h"
 #include "ui/emoji_config.h"
 #include "ui/text/text_utilities.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_rent_checker.h"
 
 #include <QtCore/QCryptographicHash>
@@ -76,30 +77,18 @@ std::map<PeerOverrideKey, LocalProfileOverride> &ProfileMap() {
 	return entries;
 }
 
-std::atomic<uint64_t> gOverridePeerBloom{0};
-
-[[nodiscard]] constexpr uint64_t BloomMaskForPeer(uint64_t rawId) noexcept {
-	const uint64_t h1 = (rawId * 11400714819323198485ULL) >> 58;
-	const uint64_t h2 = ((rawId ^ (rawId >> 17)) * 14029467366897019727ULL) >> 58;
-	return (uint64_t(1) << h1) | (uint64_t(1) << h2);
-}
-
 [[nodiscard]] inline bool PeerMaybeOverridden(PeerId peerId) noexcept {
-	const uint64_t bloom = gOverridePeerBloom.load(std::memory_order_acquire);
-	if (bloom == 0) {
-		return false;
-	}
-	const uint64_t mask = BloomMaskForPeer(peerId.value);
-	return (bloom & mask) == mask;
+	return xg_profile_bloom_maybe_has(peerId.value);
 }
 
 void RebuildOverrideBloomLocked() {
-	uint64_t bloom = 0;
+	std::vector<uint64_t> ids;
+	ids.reserve(ProfileMap().size());
 	for (const auto &[k, v] : ProfileMap()) {
 		(void)v;
-		bloom |= BloomMaskForPeer(k.peerId.value);
+		ids.push_back(k.peerId.value);
 	}
-	gOverridePeerBloom.store(bloom, std::memory_order_release);
+	xg_profile_bloom_rebuild(ids.empty() ? nullptr : ids.data(), ids.size());
 }
 
 thread_local int gApplyingDepth = 0;
@@ -207,62 +196,45 @@ void EnsureSnapshotCapturedLocked(
 }
 
 [[nodiscard]] QString NormalizeHandle(QString raw) {
-	auto s = raw.trimmed();
-	for (const auto &prefix : {
-			u"https://t.me/"_q,
-			u"http://t.me/"_q,
-			u"t.me/"_q,
-			u"https://telegram.me/"_q,
-			u"http://telegram.me/"_q,
-			u"telegram.me/"_q }) {
-		if (s.startsWith(prefix, Qt::CaseInsensitive)) {
-			s = s.mid(prefix.size());
-			break;
-		}
+	const QByteArray in = raw.toUtf8();
+	if (in.isEmpty()) {
+		return {};
 	}
-	if (s.startsWith(u'@')) {
-		s = s.mid(1);
-	}
-	if (const auto slash = s.indexOf(u'/'); slash > 0) {
-		s = s.left(slash);
-	}
-	if (const auto qm = s.indexOf(u'?'); qm >= 0) {
-		s = s.left(qm);
-	}
-	return s.trimmed();
+	std::vector<uint8_t> buf(size_t(in.size()) + 16);
+	const size_t n = xg_normalize_handle(
+		reinterpret_cast<const uint8_t*>(in.constData()),
+		size_t(in.size()),
+		buf.data(),
+		buf.size());
+	return QString::fromUtf8(reinterpret_cast<const char*>(buf.data()), int(n));
 }
 
 [[nodiscard]] QString NormalizeGiftSlug(QString raw) {
-	auto s = raw.trimmed();
-	for (const auto &prefix : {
-			u"https://t.me/nft/"_q,
-			u"http://t.me/nft/"_q,
-			u"t.me/nft/"_q,
-			u"https://telegram.me/nft/"_q,
-			u"t.me/gift/"_q }) {
-		if (s.startsWith(prefix, Qt::CaseInsensitive)) {
-			s = s.mid(prefix.size());
-			break;
-		}
+	const QByteArray in = raw.toUtf8();
+	if (in.isEmpty()) {
+		return {};
 	}
-	if (const auto qm = s.indexOf(u'?'); qm >= 0) {
-		s = s.left(qm);
-	}
-	if (const auto slash = s.indexOf(u'/'); slash >= 0) {
-		s = s.left(slash);
-	}
-	return s.trimmed();
+	std::vector<uint8_t> buf(size_t(in.size()) + 16);
+	const size_t n = xg_normalize_gift_slug(
+		reinterpret_cast<const uint8_t*>(in.constData()),
+		size_t(in.size()),
+		buf.data(),
+		buf.size());
+	return QString::fromUtf8(reinterpret_cast<const char*>(buf.data()), int(n));
 }
 
 [[nodiscard]] QString NormalizePhoneDigits(const QString &raw) {
-	auto digits = QString();
-	digits.reserve(raw.size());
-	for (const auto ch : raw) {
-		if (ch.isDigit()) {
-			digits.append(ch);
-		}
+	const QByteArray in = raw.toUtf8();
+	if (in.isEmpty()) {
+		return {};
 	}
-	return digits;
+	std::vector<uint8_t> buf(size_t(in.size()) + 16);
+	const size_t n = xg_normalize_phone_digits(
+		reinterpret_cast<const uint8_t*>(in.constData()),
+		size_t(in.size()),
+		buf.data(),
+		buf.size());
+	return QString::fromUtf8(reinterpret_cast<const char*>(buf.data()), int(n));
 }
 
 void ApplyEffectiveState(
