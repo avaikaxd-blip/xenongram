@@ -18,10 +18,10 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "history/history_item.h"
 #include "history/view/history_view_element.h"
 #include "main/main_session.h"
+#include "mainwindow.h"
 #include "mtproto/mtp_instance.h"
 #include "mtproto/mtproto_dc_options.h"
 #include "ui/layers/box_content.h"
-#include "window/main_window.h"
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
@@ -108,11 +108,11 @@ void RefreshAllOpenHistoryLayouts(Window::SessionController *controller) {
 			for (const auto &view : block->messages) {
 				if (view) {
 					view->itemDataChanged();
+					data.requestViewResize(view.get());
 				}
 			}
 		}
 		history->setHasPendingResizedItems();
-		data.requestViewResize(history);
 	}
 	if (const auto w = controller->widget().get()) {
 		w->update();
