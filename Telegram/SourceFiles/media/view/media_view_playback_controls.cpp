@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_dropdown.h"
 #include "media/view/media_view_playback_progress.h"
 #include "ui/effects/fade_animation.h"
+#include "ui/painter.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_item_base.h"
 #include "ui/widgets/buttons.h"
