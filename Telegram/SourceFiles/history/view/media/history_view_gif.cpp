@@ -670,7 +670,7 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 		&& !activeRoundPlaying
 		&& !_seeking
 		&& !fullHiddenBySpoiler
-		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.ms)));
+		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.now)));
 	const auto shouldBePlaying = !autoplayUnderCursor() || underCursor(true);
 	if (!shouldBePlaying && _videoTimestamp != 0) {
 		const_cast<Gif*>(this)->stopAnimation();
@@ -764,7 +764,7 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			if (_seeking) {
 				_seekLastFrame = frame.image;
 			}
-			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.ms)))) {
+			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.now)))) {
 				streamed->markFrameShown();
 			}
 		}
@@ -1796,7 +1796,7 @@ void Gif::drawGrouped(
 	const auto canStartPlay = autoplay
 		&& !_streamed
 		&& !fullHiddenBySpoiler
-		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.ms)));
+		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.now)));
 	const auto shouldBePlaying = !autoplayUnderCursor()
 		|| underCursor(!_smallGroupPart);
 	if (!shouldBePlaying && _videoTimestamp != 0) {
@@ -1866,7 +1866,7 @@ void Gif::drawGrouped(
 			p.drawImage(geometry, streamed->frame(request));
 			const auto paused = context.paused
 				|| (autoplayUnderCursor() && !underCursor(!_smallGroupPart));
-			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.ms)))) {
+			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.now)))) {
 				streamed->markFrameShown();
 			}
 		}
