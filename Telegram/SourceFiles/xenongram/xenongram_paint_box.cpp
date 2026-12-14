@@ -9,6 +9,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/layers/box_content.h"
 #include "ui/toast/toast.h"
 #include "ui/widgets/buttons.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_color_picker.h"
 #include "xenongram/xenongram_ram_optimizer.h"
@@ -468,112 +469,17 @@ bool FloodFillImage(QImage &image, QPoint seed, const QColor &replacement, int t
 	}
 	image.detach();
 
-	const int w = image.width();
-	const int h = image.height();
-	const qsizetype stride = image.bytesPerLine();
-	uchar *base = image.bits();
-
-	auto rowPtr = [base, stride](int y) -> QRgb * {
-		return reinterpret_cast<QRgb *>(base + static_cast<qsizetype>(y) * stride);
-	};
-
-	const QRgb seedPremul = rowPtr(seed.y())[seed.x()];
-	const QRgb replPremul = qPremultiply(replacement.rgba());
-	if (seedPremul == replPremul) {
-		return false;
-	}
-
-	const QRgb seedUnpremul = qUnpremultiply(seedPremul);
-	const int sr = qRed(seedUnpremul);
-	const int sg = qGreen(seedUnpremul);
-	const int sb = qBlue(seedUnpremul);
-	const int sa = qAlpha(seedUnpremul);
-
-	const auto matches = [&](QRgb px) -> bool {
-		if (px == seedPremul) {
-			return true;
-		}
-		if (tolerance <= 0) {
-			return false;
-		}
-		const QRgb un = qUnpremultiply(px);
-		const int a = qAlpha(un);
-		if (sa == 0 && a == 0) {
-			return true;
-		}
-		if (std::abs(a - sa) > tolerance) {
-			return false;
-		}
-		if (sa == 0 || a == 0) {
-			return (sa <= 8 && a <= 8);
-		}
-		return std::abs(qRed(un) - sr) <= tolerance
-			&& std::abs(qGreen(un) - sg) <= tolerance
-			&& std::abs(qBlue(un) - sb) <= tolerance;
-	};
-
-	std::vector<uint8_t> visited(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
-	struct SpanSeed {
-		int x;
-		int y;
-	};
-	std::deque<SpanSeed> queue;
-	queue.push_back({ seed.x(), seed.y() });
-
-	bool changed = false;
-
-	while (!queue.empty()) {
-		const SpanSeed cur = queue.front();
-		queue.pop_front();
-		const int y = cur.y;
-		QRgb *row = rowPtr(y);
-		const size_t rowOffset = static_cast<size_t>(y) * static_cast<size_t>(w);
-
-		if (visited[rowOffset + static_cast<size_t>(cur.x)] || !matches(row[cur.x])) {
-			continue;
-		}
-
-		int lx = cur.x;
-		while (lx > 0
-				&& !visited[rowOffset + static_cast<size_t>(lx - 1)]
-				&& matches(row[lx - 1])) {
-			--lx;
-		}
-		int rx = cur.x;
-		while (rx + 1 < w
-				&& !visited[rowOffset + static_cast<size_t>(rx + 1)]
-				&& matches(row[rx + 1])) {
-			++rx;
-		}
-
-		for (int x = lx; x <= rx; ++x) {
-			if (row[x] != replPremul) {
-				changed = true;
-			}
-			row[x] = replPremul;
-			visited[rowOffset + static_cast<size_t>(x)] = 1;
-		}
-
-		for (const int ny : { y - 1, y + 1 }) {
-			if (ny < 0 || ny >= h) {
-				continue;
-			}
-			const QRgb *nrow = rowPtr(ny);
-			const size_t nrowOffset = static_cast<size_t>(ny) * static_cast<size_t>(w);
-			bool inSpan = false;
-			for (int x = lx; x <= rx; ++x) {
-				const bool match = !visited[nrowOffset + static_cast<size_t>(x)] && matches(nrow[x]);
-				if (match && !inSpan) {
-					queue.push_back({ x, ny });
-					inSpan = true;
-				} else if (!match) {
-					inSpan = false;
-				}
-			}
-		}
-	}
-
-	return changed;
+	const uint32_t replPremul = uint32_t(qPremultiply(replacement.rgba()));
+	const int32_t res = xg_paint_flood_fill_argb32(
+		image.bits(),
+		int32_t(image.width()),
+		int32_t(image.height()),
+		int32_t(image.bytesPerLine()),
+		int32_t(seed.x()),
+		int32_t(seed.y()),
+		replPremul,
+		int32_t(tolerance));
+	return res > 0;
 }
 
 class ActiveColorsWidget final : public QWidget {

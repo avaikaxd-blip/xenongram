@@ -410,13 +410,16 @@ void FieldHeader::init() {
 				? qobject_cast<QWidget*>(
 					wrapParent->property("xgBackdropViewport").value<QObject*>())
 				: nullptr;
+			if (srcInner) {
+				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, this);
+			}
 			Xenongram::Theme::LiquidGlassStyle st;
 			st.radius = 18.;
-			st.baseAlpha = 116;
+			st.baseAlpha = 114;
 			st.floatingShadow = false;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
-				QRectF(rect()).adjusted(8., 2., -8., 0.),
+				QRectF(rect()).adjusted(12., 2., -12., 0.),
 				this,
 				st,
 				srcInner,

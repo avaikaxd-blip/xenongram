@@ -170,6 +170,7 @@ pub extern "C" fn xg_process_anon_kb() -> u64 {
 #[no_mangle]
 pub extern "C" fn xg_release_thread_scratch() {
     simd_blur::release_blur_scratch();
+    crate::liquid_glass::release_glass_scratch();
 }
 
 static LAST_TRIM_MS: AtomicU64 = AtomicU64::new(u64::MAX);

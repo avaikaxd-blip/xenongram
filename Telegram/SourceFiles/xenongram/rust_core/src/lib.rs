@@ -1,12 +1,17 @@
 mod animation_governor;
 mod cpu_features;
 mod dc_ping;
+mod deleted_archive;
+mod image_pipeline;
+mod liquid_glass;
 mod ms_store;
+mod paint_engine;
 mod pixel_ops;
 mod ram_governor;
 mod reg_date;
 mod simd_blur;
 mod simd_x86;
+mod text_search;
 mod ton;
 
 use std::ptr;
@@ -15,12 +20,17 @@ use std::slice;
 pub use animation_governor::*;
 pub use cpu_features::*;
 pub use dc_ping::*;
+pub use deleted_archive::*;
+pub use image_pipeline::*;
+pub use liquid_glass::*;
 pub use ms_store::*;
+pub use paint_engine::*;
 pub use pixel_ops::*;
 pub use ram_governor::*;
 pub use reg_date::*;
 pub use simd_blur::*;
 pub use simd_x86::*;
+pub use text_search::*;
 pub use ton::*;
 
 #[repr(C)]
@@ -589,5 +599,90 @@ mod tests {
         xg_ms_store_rekey(12345, 99, 500);
         assert_eq!(xg_ms_store_get(12345, 99), -1);
         assert_eq!(xg_ms_store_get(12345, 500), 417);
+    }
+
+    #[test]
+    fn v04_liquid_glass_image_paint_archive_and_search_work() {
+        // 1. Optical Liquid Glass pipeline (blur + refraction + vibrancy + tint)
+        let mut glass = vec![0u8; 40 * 24 * 4];
+        for y in 0..24 {
+            for x in 0..40 {
+                let o = (y * 40 + x) * 4;
+                glass[o] = if x < 20 { 220 } else { 40 };
+                glass[o + 1] = 110;
+                glass[o + 2] = if x < 20 { 30 } else { 230 };
+                glass[o + 3] = 255;
+            }
+        }
+        assert!(xg_liquid_glass_process_rgba(
+            glass.as_mut_ptr(), 40, 24, 40 * 4, 5, 2, 358, 270, 0x38101420, 2
+        ));
+        assert_eq!(glass[3], 255);
+
+        // 2. Swirled 64x64 gradient + 4-corner mask rounding + Bayer dither
+        let mut grad = vec![0u8; 64 * 64 * 4];
+        let cols = [0xFFD62240u32, 0xFF1A2A6C, 0xFF00C6FF, 0xFF0B0B14];
+        assert!(xg_generate_swirled_gradient_argb32(
+            grad.as_mut_ptr(), 64 * 4, cols.as_ptr(), 4, 45, 0.5
+        ));
+        assert_eq!(grad[3], 255);
+        assert!(xg_dither_argb32(grad.as_mut_ptr(), 64, 64, 64 * 4));
+
+        let mask1 = vec![0u8, 128, 255, 64];
+        let mut corner = vec![200u8; 2 * 2 * 4];
+        assert!(xg_apply_corner_mask_argb32(
+            corner.as_mut_ptr(), 8, mask1.as_ptr(), 2, 1, 2, 2
+        ));
+        assert_eq!(&corner[0..4], &[0, 0, 0, 0]);
+        assert_eq!(&corner[8..12], &[200, 200, 200, 200]);
+
+        // 3. Rust scanline flood fill
+        let mut canvas = vec![0xFFu8; 16 * 16 * 4];
+        // Draw black vertical divider at x = 8
+        for y in 0..16 {
+            let o = (y * 16 + 8) * 4;
+            canvas[o] = 0; canvas[o + 1] = 0; canvas[o + 2] = 0; canvas[o + 3] = 255;
+        }
+        let filled = xg_paint_flood_fill_argb32(
+            canvas.as_mut_ptr(), 16, 16, 16 * 4, 2, 2, 0xFFFF0000, 12
+        );
+        assert_eq!(filled, 1);
+        assert_eq!(&canvas[0..4], &[0, 0, 255, 255]); // filled red on left side
+        assert_eq!(&canvas[12 * 4..12 * 4 + 4], &[255, 255, 255, 255]); // untouched right side
+
+        // 4. Rust UTF-8 Cyrillic + Latin fuzzy search scorer
+        let hay = "Авайка Тест".as_bytes();
+        let ned = "авайк".as_bytes();
+        let score_prefix = xg_utf8_search_score(hay.as_ptr(), hay.len(), ned.as_ptr(), ned.len());
+        assert!(score_prefix >= 800, "expected prefix >=800 got {score_prefix}");
+        let miss = "zzzz".as_bytes();
+        assert_eq!(xg_utf8_search_score(hay.as_ptr(), hay.len(), miss.as_ptr(), miss.len()), 0);
+
+        // 5. Rust deleted archive store roundtrip
+        xg_deleted_archive_clear();
+        let txt = b"hello rust archive";
+        let author = b"Tester";
+        let snap = XgDeletedSnapshotFFI {
+            owner_user_id: 777,
+            peer_id: 888,
+            source_msg_id: 42,
+            from_id: 999,
+            outgoing: false,
+            date: 1_700_000_000,
+            edited_date: 0,
+            reply_to_msg_id: 0,
+            author_ptr: author.as_ptr(),
+            author_len: author.len(),
+            text_ptr: txt.as_ptr(),
+            text_len: txt.len(),
+            reply_author_ptr: std::ptr::null(),
+            reply_author_len: 0,
+            reply_text_ptr: std::ptr::null(),
+            reply_text_len: 0,
+        };
+        assert!(xg_deleted_archive_upsert(&snap));
+        assert_eq!(xg_deleted_archive_count(), 1);
+        assert!(xg_deleted_archive_remove(777, 888, 42));
+        assert_eq!(xg_deleted_archive_count(), 0);
     }
 }

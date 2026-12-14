@@ -58,6 +58,9 @@ void JumpDownButton::paintEvent(QPaintEvent *e) {
 		? qobject_cast<QWidget*>(
 			backdropHost->property("xgBackdropViewport").value<QObject*>())
 		: nullptr;
+	if (srcInner) {
+		Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, this);
+	}
 	Xenongram::Theme::PaintLiquidGlassOrb(
 		p,
 		orbRect,

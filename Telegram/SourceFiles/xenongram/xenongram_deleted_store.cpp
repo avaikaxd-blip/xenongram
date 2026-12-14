@@ -26,6 +26,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "window/notifications_manager.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_theme.h"
 
@@ -61,7 +62,6 @@ namespace Xenongram {
 namespace {
 
 constexpr auto kDefaultDeletedTransparencyPct = 75;
-constexpr auto kMaxArchiveSnapshots = 400;
 
 struct AntiDeletePrefs {
 	bool loaded = false;
@@ -103,8 +103,12 @@ struct SessionDeletedState {
 	return StorageDir() + QStringLiteral("/antidelete_prefs.json");
 }
 
-[[nodiscard]] QString ArchivePath() {
+[[nodiscard]] QString LegacyArchiveJsonPath() {
 	return StorageDir() + QStringLiteral("/antidelete_archive.json");
+}
+
+[[nodiscard]] QString ArchiveBinPath() {
+	return StorageDir() + QStringLiteral("/antidelete_archive.bin");
 }
 
 AntiDeletePrefs &Prefs() {
@@ -142,19 +146,46 @@ void SavePrefs() {
 	}
 }
 
-struct ArchiveStorage {
-	bool loaded = false;
-	std::vector<DeletedSnapshot> items;
-};
+void UpsertIntoRustStore(const DeletedSnapshot &snap) {
+	const QByteArray authorUtf8 = snap.authorName.toUtf8();
+	const QByteArray textUtf8 = snap.text.toUtf8();
+	const QByteArray replyAuthorUtf8 = snap.replyAuthor.toUtf8();
+	const QByteArray replyTextUtf8 = snap.replyText.toUtf8();
+	XgDeletedSnapshotFFI ffi{};
+	ffi.owner_user_id = snap.ownerUserId;
+	ffi.peer_id = snap.peerId;
+	ffi.source_msg_id = snap.sourceMsgId;
+	ffi.from_id = snap.fromId;
+	ffi.outgoing = snap.outgoing;
+	ffi.date = snap.date;
+	ffi.edited_date = snap.editedDate;
+	ffi.reply_to_msg_id = snap.replyToMsgId;
+	ffi.author_ptr = reinterpret_cast<const uint8_t*>(authorUtf8.constData());
+	ffi.author_len = size_t(authorUtf8.size());
+	ffi.text_ptr = reinterpret_cast<const uint8_t*>(textUtf8.constData());
+	ffi.text_len = size_t(textUtf8.size());
+	ffi.reply_author_ptr = reinterpret_cast<const uint8_t*>(replyAuthorUtf8.constData());
+	ffi.reply_author_len = size_t(replyAuthorUtf8.size());
+	ffi.reply_text_ptr = reinterpret_cast<const uint8_t*>(replyTextUtf8.constData());
+	ffi.reply_text_len = size_t(replyTextUtf8.size());
+	xg_deleted_archive_upsert(&ffi);
+}
 
-ArchiveStorage &Archive() {
-	static ArchiveStorage storage;
-	if (!storage.loaded) {
-		storage.loaded = true;
-		QFile f(ArchivePath());
+void EnsureArchiveLoaded() {
+	static bool gLoaded = false;
+	if (gLoaded) {
+		return;
+	}
+	gLoaded = true;
+	const QByteArray binPath = ArchiveBinPath().toUtf8();
+	xg_deleted_archive_load(binPath.constData());
+	if (xg_deleted_archive_count() == 0) {
+		// One-time seamless migration from legacy JSON archive to Rust XGD1 binary archive.
+		QFile f(LegacyArchiveJsonPath());
 		if (f.open(QIODevice::ReadOnly)) {
 			const auto doc = QJsonDocument::fromJson(f.readAll());
 			if (doc.isArray()) {
+				bool migrated = false;
 				for (const auto &v : doc.array()) {
 					if (!v.isObject()) {
 						continue;
@@ -174,40 +205,24 @@ ArchiveStorage &Archive() {
 					s.replyAuthor = o.value(QStringLiteral("reply_author")).toString();
 					s.replyText = o.value(QStringLiteral("reply_text")).toString();
 					if (s.peerId != 0 && s.sourceMsgId != 0) {
-						storage.items.push_back(std::move(s));
+						UpsertIntoRustStore(s);
+						migrated = true;
 					}
+				}
+				if (migrated) {
+					QDir().mkpath(StorageDir());
+					xg_deleted_archive_save(binPath.constData(), true);
 				}
 			}
 		}
 	}
-	return storage;
 }
 
-void SaveArchive() {
-	auto &storage = Archive();
+void SaveArchive(bool force = false) {
+	EnsureArchiveLoaded();
 	QDir().mkpath(StorageDir());
-	QJsonArray arr;
-	for (const auto &s : storage.items) {
-		QJsonObject o;
-		o.insert(QStringLiteral("owner"), QString::number(s.ownerUserId));
-		o.insert(QStringLiteral("peer"), QString::number(s.peerId));
-		o.insert(QStringLiteral("msg"), double(s.sourceMsgId));
-		o.insert(QStringLiteral("from"), QString::number(s.fromId));
-		o.insert(QStringLiteral("author"), s.authorName);
-		o.insert(QStringLiteral("out"), s.outgoing);
-		o.insert(QStringLiteral("date"), double(s.date));
-		o.insert(QStringLiteral("edited"), double(s.editedDate));
-		o.insert(QStringLiteral("text"), s.text);
-		o.insert(QStringLiteral("reply_id"), double(s.replyToMsgId));
-		o.insert(QStringLiteral("reply_author"), s.replyAuthor);
-		o.insert(QStringLiteral("reply_text"), s.replyText);
-		arr.append(o);
-	}
-	QSaveFile sf(ArchivePath());
-	if (sf.open(QIODevice::WriteOnly)) {
-		sf.write(QJsonDocument(arr).toJson(QJsonDocument::Compact));
-		sf.commit();
-	}
+	const QByteArray binPath = ArchiveBinPath().toUtf8();
+	xg_deleted_archive_save(binPath.constData(), force);
 }
 
 void ScheduleArchiveSave() {
@@ -218,7 +233,7 @@ void ScheduleArchiveSave() {
 	gScheduled = true;
 	QTimer::singleShot(900, [] {
 		gScheduled = false;
-		SaveArchive();
+		SaveArchive(false);
 	});
 }
 
@@ -226,50 +241,22 @@ void UpsertSnapshot(const DeletedSnapshot &snap) {
 	if (snap.peerId == 0 || snap.sourceMsgId == 0) {
 		return;
 	}
-	auto &storage = Archive();
-	for (auto &existing : storage.items) {
-		if (existing.ownerUserId == snap.ownerUserId
-			&& existing.peerId == snap.peerId
-			&& existing.sourceMsgId == snap.sourceMsgId) {
-			existing = snap;
-			ScheduleArchiveSave();
-			return;
-		}
-	}
-	storage.items.push_back(snap);
-	if (int(storage.items.size()) > kMaxArchiveSnapshots) {
-		storage.items.erase(
-			storage.items.begin(),
-			storage.items.begin() + (storage.items.size() - kMaxArchiveSnapshots));
-	}
+	EnsureArchiveLoaded();
+	UpsertIntoRustStore(snap);
 	ScheduleArchiveSave();
 }
 
 void RemoveSnapshot(quint64 ownerUserId, quint64 peerId, qint64 sourceMsgId) {
-	auto &storage = Archive();
-	const auto oldSize = storage.items.size();
-	storage.items.erase(
-		std::remove_if(storage.items.begin(), storage.items.end(), [&](const DeletedSnapshot &s) {
-			return s.ownerUserId == ownerUserId
-				&& s.peerId == peerId
-				&& s.sourceMsgId == sourceMsgId;
-		}),
-		storage.items.end());
-	if (storage.items.size() != oldSize) {
-		SaveArchive();
+	EnsureArchiveLoaded();
+	if (xg_deleted_archive_remove(ownerUserId, peerId, sourceMsgId)) {
+		SaveArchive(true);
 	}
 }
 
 void RemoveSnapshotsForPeer(quint64 ownerUserId, quint64 peerId) {
-	auto &storage = Archive();
-	const auto oldSize = storage.items.size();
-	storage.items.erase(
-		std::remove_if(storage.items.begin(), storage.items.end(), [&](const DeletedSnapshot &s) {
-			return s.ownerUserId == ownerUserId && s.peerId == peerId;
-		}),
-		storage.items.end());
-	if (storage.items.size() != oldSize) {
-		SaveArchive();
+	EnsureArchiveLoaded();
+	if (xg_deleted_archive_remove_peer(ownerUserId, peerId)) {
+		SaveArchive(true);
 	}
 }
 
@@ -526,7 +513,48 @@ void EnsureDeletedMessagesLoaded(
 	}
 	const quint64 ownerId = session.userId().bare;
 	const quint64 peerId = history->peer->id.value;
-	const auto &archive = Archive().items;
+	EnsureArchiveLoaded();
+	std::vector<DeletedSnapshot> archive;
+	xg_deleted_archive_for_each(
+		ownerId,
+		peerId,
+		[](const XgDeletedSnapshotFFI *ffi, void *ud) {
+			if (!ffi || !ud) {
+				return;
+			}
+			auto *out = static_cast<std::vector<DeletedSnapshot>*>(ud);
+			DeletedSnapshot s;
+			s.ownerUserId = ffi->owner_user_id;
+			s.peerId = ffi->peer_id;
+			s.sourceMsgId = ffi->source_msg_id;
+			s.fromId = ffi->from_id;
+			s.outgoing = ffi->outgoing;
+			s.date = ffi->date;
+			s.editedDate = ffi->edited_date;
+			s.replyToMsgId = ffi->reply_to_msg_id;
+			if (ffi->author_ptr && ffi->author_len > 0) {
+				s.authorName = QString::fromUtf8(
+					reinterpret_cast<const char*>(ffi->author_ptr),
+					int(ffi->author_len));
+			}
+			if (ffi->text_ptr && ffi->text_len > 0) {
+				s.text = QString::fromUtf8(
+					reinterpret_cast<const char*>(ffi->text_ptr),
+					int(ffi->text_len));
+			}
+			if (ffi->reply_author_ptr && ffi->reply_author_len > 0) {
+				s.replyAuthor = QString::fromUtf8(
+					reinterpret_cast<const char*>(ffi->reply_author_ptr),
+					int(ffi->reply_author_len));
+			}
+			if (ffi->reply_text_ptr && ffi->reply_text_len > 0) {
+				s.replyText = QString::fromUtf8(
+					reinterpret_cast<const char*>(ffi->reply_text_ptr),
+					int(ffi->reply_text_len));
+			}
+			out->push_back(std::move(s));
+		},
+		&archive);
 	for (const auto &snap : archive) {
 		if (snap.ownerUserId != ownerId || snap.peerId != peerId) {
 			continue;
@@ -625,7 +653,8 @@ void UnregisterDeletedSession(not_null<Main::Session*> session) {
 }
 
 int PreservedDeletedCount() {
-	return int(Archive().items.size());
+	EnsureArchiveLoaded();
+	return int(xg_deleted_archive_count());
 }
 
 void ClearAllPreservedDeleted() {
@@ -648,8 +677,9 @@ void ClearAllPreservedDeleted() {
 			session->data().destroyMessagesWithCacheCleanup(toDestroy);
 		}
 	}
-	Archive().items.clear();
-	SaveArchive();
+	EnsureArchiveLoaded();
+	xg_deleted_archive_clear();
+	SaveArchive(true);
 }
 
 void PaintDeletedTrashIcon(

@@ -1232,7 +1232,10 @@ void ScheduledWidget::updateControlsGeometry() {
 		updateInnerVisibleArea();
 	}
 	_composeControls->move(0, bottom - controlsHeight);
-	_composeControls->setAutocompleteBoundingRect(_scroll->geometry());
+	const auto scrollRect = _scroll->geometry();
+	const auto acInsetX = (scrollRect.width() > 48) ? 12 : 0;
+	_composeControls->setAutocompleteBoundingRect(
+		scrollRect.adjusted(acInsetX, 6, -acInsetX, -6));
 
 	_cornerButtons.updatePositions();
 }

@@ -282,34 +282,45 @@ void CollectibleInfoBox(
 		rentCard->paintRequest() | rpl::on_next([=] {
 			QPainter p(rentCard);
 			p.setRenderHint(QPainter::Antialiasing, true);
-			const auto r = QRectF(rentCard->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto r = QRectF(rentCard->rect());
 			Xenongram::Theme::LiquidGlassStyle gs;
 			gs.radius = 12.;
 			gs.baseAlpha = 128;
 			gs.floatingShadow = false;
-			gs.drawCaustic = false;
+			gs.drawCaustic = true;
+			gs.drawCrimsonEdge = false;
 			Xenongram::Theme::PaintLiquidGlassSurface(p, r, rentCard, gs);
 
-			QColor accent(106, 178, 255, 190);
+			QColor accent(106, 178, 255, 220);
 			if (!state->loading) {
 				switch (state->status) {
 				case Xenongram::RentStatus::RentedActive:
 				case Xenongram::RentStatus::RentedPending:
 				case Xenongram::RentStatus::RentedUnknownDates:
-					accent = QColor(255, 184, 56, 220);
+					accent = QColor(255, 184, 56, 232);
 					break;
 				case Xenongram::RentStatus::RentedExpired:
-					accent = QColor(248, 108, 112, 220);
+					accent = QColor(248, 108, 112, 232);
 					break;
 				case Xenongram::RentStatus::NotRented:
 				case Xenongram::RentStatus::NotFound:
-					accent = QColor(68, 214, 148, 200);
+					accent = QColor(68, 214, 148, 220);
 					break;
 				}
 			}
-			p.setPen(QPen(accent, 1.15));
-			p.setBrush(Qt::NoBrush);
-			p.drawRoundedRect(r, 12., 12.);
+			// Clean inner status tint + crisp left vertical status indicator (no double border collision).
+			auto glow = QLinearGradient(r.topLeft(), QPointF(r.left() + 96., r.top()));
+			auto soft = accent;
+			soft.setAlpha(38);
+			glow.setColorAt(0.0, soft);
+			glow.setColorAt(1.0, QColor(accent.red(), accent.green(), accent.blue(), 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(glow);
+			p.drawRoundedRect(r.adjusted(1., 1., -1., -1.), 11., 11.);
+
+			const auto barH = std::max(10., r.height() - 14.);
+			p.setBrush(accent);
+			p.drawRoundedRect(QRectF(r.left() + 4., r.center().y() - barH * 0.5, 3., barH), 1.5, 1.5);
 		}, rentCard->lifetime());
 
 		Xenongram::RentCheckQuery query;

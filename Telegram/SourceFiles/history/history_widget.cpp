@@ -238,6 +238,27 @@ namespace {
 constexpr auto kGlassIslandSideInset = 12;
 constexpr auto kGlassIslandBottomGap = 8;
 
+[[nodiscard]] QRect ComputeAutocompleteBoundings(
+		const QRect &scrollGeom,
+		int topOverlayInset,
+		int bottomOverlayInset,
+		bool fullBleed) {
+	const auto insetX = (scrollGeom.width() > 2 * kGlassIslandSideInset + 24)
+		? kGlassIslandSideInset
+		: 0;
+	const auto topGap = fullBleed ? (topOverlayInset + 8) : 6;
+	const auto bottomGap = fullBleed ? (bottomOverlayInset + 8) : 6;
+	const auto safeTop = scrollGeom.y() + topGap;
+	const auto safeBottom = std::max(
+		safeTop,
+		scrollGeom.y() + scrollGeom.height() - bottomGap);
+	return QRect(
+		scrollGeom.x() + insetX,
+		safeTop,
+		std::max(0, scrollGeom.width() - 2 * insetX),
+		safeBottom - safeTop);
+}
+
 base::flat_map<const HistoryWidget*, QPointer<Ui::RpWidget>> &ComposeGlassBars() {
 	static base::flat_map<const HistoryWidget*, QPointer<Ui::RpWidget>> map;
 	return map;
@@ -2252,6 +2273,14 @@ void HistoryWidget::initFieldAutocomplete() {
 				context);
 		},
 	});
+	if (_autocomplete) {
+		const auto fullBleed = !_inGrab && !_subsectionTabs;
+		_autocomplete->setBoundings(ComputeAutocompleteBoundings(
+			_scroll->geometry(),
+			_scroll->property("xgTopOverlayInset").toInt(),
+			_scroll->property("xgBottomOverlayInset").toInt(),
+			fullBleed));
+	}
 	const auto allow = [=](const auto&) {
 		return _peer->isSelf();
 	};
@@ -3783,6 +3812,12 @@ void HistoryWidget::showHistory(
 
 		_list = _scroll->setOwnedWidget(
 			object_ptr<HistoryInner>(this, _scroll, controller(), _history));
+		setProperty(
+			"xgBackdropInner",
+			QVariant::fromValue<QObject*>(_list.data()));
+		setProperty(
+			"xgBackdropViewport",
+			QVariant::fromValue<QObject*>(_scroll.data()));
 		_topBar->setProperty(
 			"xgBackdropInner",
 			QVariant::fromValue<QObject*>(_list.data()));
@@ -3805,6 +3840,11 @@ void HistoryWidget::showHistory(
 		if (const auto it = ComposeGlassBars().find(this);
 				it != ComposeGlassBars().end() && it->second) {
 			Xenongram::Theme::InstallBackdropDirtyTracker(_list, it->second);
+		}
+		if (_autocomplete) {
+			Xenongram::Theme::InstallBackdropDirtyTracker(
+				_list,
+				_autocomplete.get());
 		}
 		_pullToNext->reset(anim::type::instant);
 		_list->sendIntroSticker(
@@ -7989,11 +8029,23 @@ void HistoryWidget::moveFieldControls() {
 	updateExpandButtonGeometry();
 	updateDiscardRichDraftGeometry();
 
+	auto composeBackY = _field->y() - st::historySendPadding;
+	auto composeBackH = fieldHeight() + 2 * st::historySendPadding;
+	if (_editMsgId
+		|| _replyTo
+		|| readyToForward()
+		|| _kbReplyTo
+		|| _previewDrawPreview
+		|| _suggestOptions) {
+		composeBackY -= st::historyReplyHeight;
+		composeBackH += st::historyReplyHeight;
+	}
+
 	_fieldBarCancel->moveToRight(
 		kGlassIslandSideInset,
 		_field->y() - st::historySendPadding - _fieldBarCancel->height());
 	if (_inlineResults) {
-		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
+		_inlineResults->moveBottom(composeBackY - 6);
 	}
 	if (_tabbedPanel) {
 		_tabbedPanel->moveBottomRight(buttonsBottom, width());
@@ -8016,25 +8068,33 @@ void HistoryWidget::moveFieldControls() {
 				|| _kbShown
 				|| _suggestOptions);
 		if (showIsland && width() > 2 * kGlassIslandSideInset + 20) {
-			auto backy = _field->y() - st::historySendPadding;
-			auto backh = fieldHeight() + 2 * st::historySendPadding;
-			if (_editMsgId
-				|| _replyTo
-				|| readyToForward()
-				|| _kbReplyTo
-				|| _previewDrawPreview
-				|| _suggestOptions) {
-				backy -= st::historyReplyHeight;
-				backh += st::historyReplyHeight;
-			}
 			glassBar->setGeometry(myrtlrect(
 				kGlassIslandSideInset,
-				backy,
+				composeBackY,
 				width() - 2 * kGlassIslandSideInset,
-				backh));
+				composeBackH));
 			glassBar->show();
 		} else {
 			glassBar->hide();
+		}
+	}
+	if (_autocomplete || _supportAutocomplete) {
+		const auto fullBleed = !_inGrab && !_subsectionTabs;
+		const auto scrollGeom = _scroll->geometry();
+		const auto topInset = _scroll->property("xgTopOverlayInset").toInt();
+		const auto bottomInset = std::max(
+			_scroll->property("xgBottomOverlayInset").toInt(),
+			fullBleed ? std::max(0, scrollGeom.y() + scrollGeom.height() - composeBackY) : 0);
+		const auto acBoundings = ComputeAutocompleteBoundings(
+			scrollGeom,
+			topInset,
+			bottomInset,
+			fullBleed);
+		if (_autocomplete) {
+			_autocomplete->setBoundings(acBoundings);
+		}
+		if (_supportAutocomplete) {
+			_supportAutocomplete->setBoundings(acBoundings);
 		}
 	}
 
@@ -8722,16 +8782,24 @@ void HistoryWidget::updateControlsGeometry() {
 	_topBars->resize(
 		innerWidth,
 		scrollAreaTop - _topBars->y() + st::lineWidth);
-	const auto targetScrollTop = (!_inGrab && !_subsectionTabs)
+	const auto fullBleedControls = !_inGrab && !_subsectionTabs;
+	const auto targetScrollTop = fullBleedControls
 		? 0
 		: scrollAreaTop;
 	if (_scroll->y() != targetScrollTop || _scroll->x() != tabsLeftSkip) {
 		_scroll->moveToLeft(tabsLeftSkip, targetScrollTop);
+	}
+	if (_autocomplete || _supportAutocomplete) {
+		const auto acBoundings = ComputeAutocompleteBoundings(
+			_scroll->geometry(),
+			fullBleedControls ? scrollAreaTop : 0,
+			_scroll->property("xgBottomOverlayInset").toInt(),
+			fullBleedControls);
 		if (_autocomplete) {
-			_autocomplete->setBoundings(_scroll->geometry());
+			_autocomplete->setBoundings(acBoundings);
 		}
 		if (_supportAutocomplete) {
-			_supportAutocomplete->setBoundings(_scroll->geometry());
+			_supportAutocomplete->setBoundings(acBoundings);
 		}
 	}
 	_scroll->lower();
@@ -9035,6 +9103,8 @@ void HistoryWidget::updateHistoryGeometry(
 			- bottomOverlay
 			- kbReserve);
 
+	const auto prevScrollTopInset = _scroll->property(
+		"xgTopOverlayInset").toInt();
 	const auto prevScrollBottomInset = _scroll->property(
 		"xgBottomOverlayInset").toInt();
 	if (_list) {
@@ -9062,12 +9132,20 @@ void HistoryWidget::updateHistoryGeometry(
 			visibleAreaUpdated();
 		}
 	}
-	if (needResize || initial || (prevScrollBottomInset != bottomOverlayInset)) {
+	if (needResize
+		|| initial
+		|| (prevScrollTopInset != topOverlayInset)
+		|| (prevScrollBottomInset != bottomOverlayInset)) {
+		const auto acBoundings = ComputeAutocompleteBoundings(
+			_scroll->geometry(),
+			topOverlayInset,
+			bottomOverlayInset,
+			fullBleed);
 		if (_autocomplete) {
-			_autocomplete->setBoundings(_scroll->geometry());
+			_autocomplete->setBoundings(acBoundings);
 		}
 		if (_supportAutocomplete) {
-			_supportAutocomplete->setBoundings(_scroll->geometry());
+			_supportAutocomplete->setBoundings(acBoundings);
 		}
 		_cornerButtons.updatePositions();
 		controller()->floatPlayerAreaUpdated();
@@ -11795,8 +11873,17 @@ void HistoryWidget::updateField() {
 		return;
 	}
 	_repaintFieldScheduled = true;
-	const auto fieldAreaTop = _scroll->y() + _scroll->height();
+	const auto bottomInset = std::max(
+		0,
+		_scroll->property("xgBottomOverlayInset").toInt());
+	const auto fieldAreaTop = std::max(
+		0,
+		_scroll->y() + _scroll->height() - bottomInset);
 	rtlupdate(0, fieldAreaTop, width(), height() - fieldAreaTop);
+	if (const auto it = ComposeGlassBars().find(this);
+			it != ComposeGlassBars().end() && it->second && it->second->isVisible()) {
+		it->second->update();
+	}
 }
 
 void HistoryWidget::drawField(Painter &p, const QRect &rect) {

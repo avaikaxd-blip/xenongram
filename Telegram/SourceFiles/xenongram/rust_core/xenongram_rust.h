@@ -200,4 +200,87 @@ void xg_ms_store_rekey(uint64_t peer_id, int64_t old_msg_id, int64_t new_msg_id)
 bool xg_ms_store_load(const char *path_utf8);
 bool xg_ms_store_save(const char *path_utf8);
 
+// v0.4 True Optical Liquid Glass Compositor (AVX2 blur + vibrancy + edge refraction + veil).
+bool xg_liquid_glass_process_rgba(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	int32_t blur_radius,
+	int32_t blur_passes,
+	int32_t sat_q8,
+	int32_t contrast_q8,
+	uint32_t tint_argb,
+	int32_t refract_px);
+
+// v0.4 Rust rewrites of Telegram lib_ui image pipeline & Paint flood-fill.
+bool xg_generate_swirled_gradient_argb32(
+	uint8_t *dst,
+	int32_t stride_bytes,
+	const uint32_t *colors_argb,
+	int32_t color_count,
+	int32_t rotation,
+	float progress);
+bool xg_apply_corner_mask_argb32(
+	uint8_t *dst,
+	int32_t dst_stride,
+	const uint8_t *mask,
+	int32_t mask_stride,
+	int32_t mask_bpp,
+	int32_t width,
+	int32_t height);
+bool xg_dither_argb32(
+	uint8_t *rgba,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes);
+int32_t xg_paint_flood_fill_argb32(
+	uint8_t *bits,
+	int32_t width,
+	int32_t height,
+	int32_t stride_bytes,
+	int32_t seed_x,
+	int32_t seed_y,
+	uint32_t repl_premul_argb,
+	int32_t tolerance);
+
+// v0.4 Rust UTF-8 Cyrillic+Latin fuzzy/prefix search scorer.
+int32_t xg_utf8_search_score(
+	const uint8_t *haystack_ptr,
+	size_t haystack_len,
+	const uint8_t *needle_ptr,
+	size_t needle_len);
+
+// v0.4 Rust O(1)-indexed binary Anti-Delete archive store (`XGD1`).
+struct XgDeletedSnapshotFFI {
+	uint64_t owner_user_id;
+	uint64_t peer_id;
+	int64_t source_msg_id;
+	uint64_t from_id;
+	bool outgoing;
+	int64_t date;
+	int64_t edited_date;
+	int64_t reply_to_msg_id;
+	const uint8_t *author_ptr;
+	size_t author_len;
+	const uint8_t *text_ptr;
+	size_t text_len;
+	const uint8_t *reply_author_ptr;
+	size_t reply_author_len;
+	const uint8_t *reply_text_ptr;
+	size_t reply_text_len;
+};
+bool xg_deleted_archive_load(const char *path_utf8);
+bool xg_deleted_archive_save(const char *path_utf8, bool force);
+bool xg_deleted_archive_upsert(const XgDeletedSnapshotFFI *snap);
+bool xg_deleted_archive_remove(uint64_t owner_user_id, uint64_t peer_id, int64_t source_msg_id);
+bool xg_deleted_archive_remove_peer(uint64_t owner_user_id, uint64_t peer_id);
+void xg_deleted_archive_clear();
+int32_t xg_deleted_archive_count();
+size_t xg_deleted_archive_for_each(
+	uint64_t owner_user_id,
+	uint64_t peer_id,
+	void (*cb)(const XgDeletedSnapshotFFI *, void *),
+	void *user_data);
+
 } // extern "C"

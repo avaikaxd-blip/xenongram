@@ -236,14 +236,17 @@ void BotKeyboard::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 
 	auto clip = e->rect();
+	p.save();
+	p.setClipRect(clip);
 	p.fillRect(clip, st::historyComposeAreaBg);
 	Xenongram::Theme::PaintFrostedBar(
 		p,
 		this,
-		clip,
-		clip.top() <= 1,
+		rect(),
+		true,
 		false,
 		184);
+	p.restore();
 
 	if (_impl) {
 		int x = rtl() ? st::botKbScroll.width : _st->margin;

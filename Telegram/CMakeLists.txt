@@ -3455,15 +3455,20 @@ add_custom_command(
         "${src_loc}/xenongram/rust_core/src/animation_governor.rs"
         "${src_loc}/xenongram/rust_core/src/cpu_features.rs"
         "${src_loc}/xenongram/rust_core/src/dc_ping.rs"
+        "${src_loc}/xenongram/rust_core/src/deleted_archive.rs"
+        "${src_loc}/xenongram/rust_core/src/image_pipeline.rs"
+        "${src_loc}/xenongram/rust_core/src/liquid_glass.rs"
         "${src_loc}/xenongram/rust_core/src/ms_store.rs"
+        "${src_loc}/xenongram/rust_core/src/paint_engine.rs"
         "${src_loc}/xenongram/rust_core/src/pixel_ops.rs"
         "${src_loc}/xenongram/rust_core/src/ram_governor.rs"
         "${src_loc}/xenongram/rust_core/src/reg_date.rs"
         "${src_loc}/xenongram/rust_core/src/simd_blur.rs"
         "${src_loc}/xenongram/rust_core/src/simd_x86.rs"
+        "${src_loc}/xenongram/rust_core/src/text_search.rs"
         "${src_loc}/xenongram/rust_core/src/ton.rs"
         "${src_loc}/xenongram/rust_core/xenongram_rust.h"
-    COMMENT "Building Xenongram native Rust core (xenongram_core v0.3)"
+    COMMENT "Building Xenongram native Rust core (xenongram_core v0.4)"
     VERBATIM
 )
 

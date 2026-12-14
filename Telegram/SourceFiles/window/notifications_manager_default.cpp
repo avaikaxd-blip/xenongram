@@ -662,8 +662,8 @@ void Background::paintEvent(QPaintEvent *e) {
 	p.fillRect(rect(), st::notificationBg);
 	Xenongram::Theme::PaintGlassPanel(
 		p,
-		QRectF(rect()),
-		0.,
+		QRectF(rect()).adjusted(1., 1., -1., -1.),
+		10.,
 		false,
 		118);
 }
@@ -1371,13 +1371,16 @@ void HideAllButton::paintEvent(QPaintEvent *e) {
 	p.fillRect(rect(), _mouseOver ? st::lightButtonBgOver : st::lightButtonBg);
 	Xenongram::Theme::PaintGlassPanel(
 		p,
-		QRectF(rect()),
-		0.,
+		QRectF(rect()).adjusted(2., 2., -2., -2.),
+		10.,
 		_mouseOver,
-		110);
+		_mouseOver ? 176 : 110);
 
 	p.setFont(st::defaultLinkButton.font);
-	p.setPen(_mouseOver ? st::lightButtonFgOver : st::lightButtonFg);
+	const auto pal = Xenongram::Theme::CurrentAccentPalette();
+	p.setPen(_mouseOver
+		? QPen(Xenongram::Theme::IsDarkPalette() ? pal.contrastFg : st::lightButtonFgOver->c)
+		: QPen(st::lightButtonFg->c));
 	p.drawText(rect(), tr::lng_notification_hide_all(tr::now), style::al_center);
 }
 

@@ -4797,9 +4797,17 @@ void ChatWidget::updateControlsGeometry() {
 		}
 		updateInnerVisibleArea();
 	}
-	_composeControls->setAutocompleteBoundingRect(_scroll->geometry());
+	const auto acInsetX = (innerWidth > 48) ? 12 : 0;
+	const auto acTop = top + 8;
+	const auto acBottom = std::max(acTop, bottom - 8);
+	const auto acBoundings = QRect(
+		tabsLeftSkip + acInsetX,
+		acTop,
+		std::max(0, innerWidth - 2 * acInsetX),
+		acBottom - acTop);
+	_composeControls->setAutocompleteBoundingRect(acBoundings);
 	if (_supportAutocomplete) {
-		_supportAutocomplete->setBoundings(_scroll->geometry());
+		_supportAutocomplete->setBoundings(acBoundings);
 	}
 
 	if (!animatingShow()) {

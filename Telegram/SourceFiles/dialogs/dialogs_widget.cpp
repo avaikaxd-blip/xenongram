@@ -284,11 +284,22 @@ Widget::Widget(
 			_childListPeerId.value(),
 			_childListShown.value(),
 			makeChildListShown)));
+	_inner->setProperty("xgNoWallpaper", true);
+	_search->setProperty("xgGlassHost", true);
 	_searchControls->raise();
 	if (_stories) {
 		_stories->raise();
 	}
 	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _searchControls);
+	if (_mainMenu.toggle) {
+		_mainMenu.toggle->events(
+		) | rpl::on_next([=](not_null<QEvent*> e) {
+			const auto t = e->type();
+			if (t == QEvent::Enter || t == QEvent::Leave) {
+				_searchControls->update();
+			}
+		}, _mainMenu.toggle->lifetime());
+	}
 	_searchControls->paintRequest(
 	) | rpl::on_next([=](QRect clip) {
 		Q_UNUSED(clip);
@@ -301,14 +312,15 @@ Widget::Widget(
 		p.setRenderHint(QPainter::Antialiasing, true);
 
 		const auto baseBg = st::dialogsBg->c;
+		const auto hasFoldersBelow = _chatFilters && !_chatFilters->isHidden();
 		auto topFade = QLinearGradient(
 			0.,
 			0.,
 			0.,
 			qreal(_searchControls->height()));
-		topFade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 220));
-		topFade.setColorAt(0.65, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 144));
-		topFade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 0));
+		topFade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 196));
+		topFade.setColorAt(0.68, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), hasFoldersBelow ? 112 : 120));
+		topFade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), hasFoldersBelow ? 68 : 0));
 		p.fillRect(_searchControls->rect(), topFade);
 
 		if (!_subsectionTopBar || _subsectionTopBar->isHidden()) {
@@ -324,8 +336,8 @@ Widget::Widget(
 					orbRect,
 					_searchControls.data(),
 					false,
-					0.,
-					false,
+					_mainMenu.toggle->isOver() ? 0.92 : 0.16,
+					true,
 					_inner,
 					_scroll->viewport());
 			}
@@ -333,7 +345,8 @@ Widget::Widget(
 			if (pillRect.width() >= 24. && pillRect.height() >= 18.) {
 				Xenongram::Theme::LiquidGlassStyle glassStyle;
 				glassStyle.radius = std::min(18., pillRect.height() * 0.5);
-				glassStyle.baseAlpha = 112;
+				glassStyle.baseAlpha = 108;
+				glassStyle.hover = _searchHasFocus ? 0.72 : 0.0;
 				glassStyle.floatingShadow = true;
 				glassStyle.drawCrimsonEdge = true;
 				Xenongram::Theme::PaintLiquidGlassSurface(
@@ -2127,7 +2140,7 @@ void Widget::toggleFiltersMenu(bool enabled) {
 
 			const auto baseBg = st::dialogsBg->c;
 			auto fade = QLinearGradient(0., 0., 0., qreal(raw->height()));
-			fade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 156));
+			fade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 68));
 			fade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 0));
 			p.fillRect(raw->rect(), fade);
 

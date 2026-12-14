@@ -49,6 +49,9 @@ PinnedBar::PinnedBar(
 						owner->property("xgBackdropViewport").value<QObject*>());
 				}
 			}
+			if (srcInner) {
+				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, entity);
+			}
 			Xenongram::Theme::LiquidGlassStyle st;
 			st.radius = 15.;
 			st.baseAlpha = 114;

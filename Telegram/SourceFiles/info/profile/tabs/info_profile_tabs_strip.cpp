@@ -506,12 +506,16 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 void TabsStrip::validateContent(QRect island) {
 	const auto ratio = style::DevicePixelRatio();
 	const auto size = island.size() * ratio;
-	if (_contentValid && _content.size() == size) {
+	const auto pal = Xenongram::Theme::CurrentAccentPalette();
+	const auto accentKey = static_cast<uint>(pal.primary.rgba());
+	const auto lastAccent = property("xgLastAccent").toUInt();
+	if (_contentValid && _content.size() == size && lastAccent == accentKey) {
 		return;
 	} else if (_content.size() != size) {
 		_content = QImage(size, QImage::Format_ARGB32_Premultiplied);
 		_content.setDevicePixelRatio(ratio);
 	}
+	setProperty("xgLastAccent", accentKey);
 	_contentValid = true;
 	_content.fill(Qt::transparent);
 
@@ -558,10 +562,10 @@ void TabsStrip::validateContent(QRect island) {
 			continue;
 		} else if (i == _active) {
 			p.setPen(animating
-				? QPen(anim::color(_st.fg, _st.fgActive, progress))
-				: QPen(_st.fgActive->c));
+				? QPen(anim::color(_st.fg->c, pal.contrastFg, progress))
+				: QPen(pal.contrastFg));
 		} else if (animating && i == _wasActive) {
-			p.setPen(anim::color(_st.fgActive, _st.fg, progress));
+			p.setPen(anim::color(pal.contrastFg, _st.fg->c, progress));
 		} else {
 			p.setPen(_st.fg->c);
 		}

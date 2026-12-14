@@ -76,6 +76,8 @@ jobs:
                 -D DESKTOP_APP_ENABLE_LTO=OFF
               cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) \
                 xenongram_rust_core \
+                lib_ui \
+                td_ui \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_styles.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_ram_optimizer.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_settings.cpp.o \
@@ -96,7 +98,12 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/apiwrap.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/api/api_updates.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/api/api_send_progress.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/bot_keyboard.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/emoji_interactions.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/field_autocomplete.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/message_field.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/tabbed_selector.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/dialogs/dialogs_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/core/application.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/core/core_screenshot_protection.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_document.cpp.o \
@@ -109,20 +116,29 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_user.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_session.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/stickers/data_custom_emoji.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/info_top_bar.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/info_profile_actions.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/tabs/info_profile_tabs_strip.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_overlay_protection.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_overlay_widget.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/media/view/media_view_playback_controls.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/menu/menu_send.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/sections/settings_main.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/notifications_manager_default.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/window_peer_menu.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/window_session_controller.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_inner_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_item.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/history_widget.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/controls/history_view_compose_controls.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_bottom_info.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_chat_section.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_element.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_list_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_message.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_scheduled_section.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_welcome_messages_section.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/history/view/history_view_context_menu.cpp.o
               cmake --build /usr/src/tdesktop/out --config Release -- -j\$(nproc) Telegram
             "

@@ -1,6 +1,6 @@
 [package]
 name = "xenongram_core"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
@@ -10,7 +10,7 @@ crate-type = ["staticlib"]
 [profile.release]
 opt-level = 3
 codegen-units = 1
-lto = "fat"
+lto = "thin"
 panic = "abort"
 overflow-checks = false
 strip = "debuginfo"

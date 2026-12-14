@@ -60,6 +60,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_dialogs.h"
 #include "styles/style_widgets.h"
 
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainterPath>
 #include <QtWidgets/QApplication>
 
 namespace ChatHelpers {
@@ -257,6 +259,7 @@ FieldAutocomplete::FieldAutocomplete(
 , _scroll(this)
 , _ephemeralHintTimer([=] { showPendingEphemeralHint(); }) {
 	hide();
+	setAttribute(Qt::WA_OpaquePaintEvent, false);
 
 	_scroll->setGeometry(rect());
 
@@ -379,14 +382,32 @@ void FieldAutocomplete::paintEvent(QPaintEvent *e) {
 		return;
 	}
 
-	p.fillRect(rect(), _st.bg);
-	Xenongram::Theme::PaintFrostedBar(
+	QWidget *srcInner = qobject_cast<QWidget*>(
+		property("xgBackdropInner").value<QObject*>());
+	QWidget *srcViewport = qobject_cast<QWidget*>(
+		property("xgBackdropViewport").value<QObject*>());
+	if (!srcInner && parentWidget()) {
+		srcInner = qobject_cast<QWidget*>(
+			parentWidget()->property("xgBackdropInner").value<QObject*>());
+		srcViewport = qobject_cast<QWidget*>(
+			parentWidget()->property("xgBackdropViewport").value<QObject*>());
+	}
+	if (srcInner) {
+		Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, this);
+	}
+	Xenongram::Theme::LiquidGlassStyle st;
+	st.radius = 18.;
+	st.baseAlpha = 132;
+	st.floatingShadow = true;
+	st.drawCaustic = true;
+	st.drawCrimsonEdge = true;
+	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
+		QRectF(rect()),
 		this,
-		rect(),
-		true,
-		false,
-		186);
+		st,
+		srcInner,
+		srcViewport);
 }
 
 void FieldAutocomplete::showFiltered(
@@ -930,15 +951,25 @@ void FieldAutocomplete::recount(bool resetScroll) {
 	}
 	height += _st.autocompleteBottomSkip;
 
+	constexpr auto kGlassPadY = 6;
+	const auto innerHeight = height;
 	if (_inner->width() != _boundings.width()
-		|| _inner->height() != height) {
-		_inner->resize(_boundings.width(), height);
+		|| _inner->height() != innerHeight) {
+		_inner->resize(_boundings.width(), innerHeight);
 	}
-	height = std::min({ height, _boundings.height(), maxHeight });
-	const auto top = _boundings.y() + _boundings.height() - height;
-	if (width() != _boundings.width() || RpWidget::height() != height) {
-		setGeometry(_boundings.x(), top, _boundings.width(), height);
-		_scroll->resize(_boundings.width(), height);
+	const auto popupHeight = std::min({
+		innerHeight + 2 * kGlassPadY,
+		_boundings.height(),
+		maxHeight + 2 * kGlassPadY,
+	});
+	const auto top = _boundings.y() + _boundings.height() - popupHeight;
+	if (width() != _boundings.width() || RpWidget::height() != popupHeight) {
+		setGeometry(_boundings.x(), top, _boundings.width(), popupHeight);
+		_scroll->setGeometry(
+			0,
+			kGlassPadY,
+			_boundings.width(),
+			std::max(0, popupHeight - 2 * kGlassPadY));
 	} else if (x() != _boundings.x() || y() != top) {
 		move(_boundings.x(), top);
 	}
@@ -1009,7 +1040,7 @@ void FieldAutocomplete::animationCallback() {
 	update();
 	if (!_opacityAnimation.animating()) {
 		_cache = QPixmap();
-		setAttribute(Qt::WA_OpaquePaintEvent);
+		setAttribute(Qt::WA_OpaquePaintEvent, false);
 		if (_hiding) {
 			hideFinish();
 		} else {
@@ -1141,9 +1172,7 @@ void FieldAutocomplete::Inner::paintEvent(QPaintEvent *e) {
 		paintStickers(p, clip);
 	} else {
 		paintRows(p, clip);
-		paintShadow(p, _parent->innerBottom() - st::lineWidth);
 	}
-	paintShadow(p, _parent->innerTop());
 }
 
 void FieldAutocomplete::Inner::paintShadow(QPainter &p, int top) {
@@ -1284,12 +1313,37 @@ void FieldAutocomplete::Inner::paintRows(Painter &p, QRect clip) {
 		const auto textTop = top + st::mentionTop;
 		const auto selected = (i == _sel);
 		if (selected) {
-			p.fillRect(
-				0,
-				top,
-				width(),
-				st::mentionHeight,
-				st::mentionBgOver);
+			const auto pillRect = QRectF(
+				6.5,
+				top + 2.5,
+				std::max(0., width() - 13.),
+				std::max(0., st::mentionHeight - 5.));
+			if (pillRect.width() > 8. && pillRect.height() > 8.) {
+				const auto pal = Xenongram::Theme::CurrentAccentPalette();
+				const auto isDark = Xenongram::Theme::IsDarkPalette();
+				p.save();
+				PainterHighQualityEnabler hq(p);
+				auto pillPath = QPainterPath();
+				pillPath.addRoundedRect(pillRect, 10., 10.);
+				auto fill = QLinearGradient(pillRect.topLeft(), pillRect.bottomLeft());
+				auto topCol = pal.primary;
+				auto botCol = pal.deep;
+				topCol.setAlpha(isDark ? 82 : 46);
+				botCol.setAlpha(isDark ? 48 : 26);
+				fill.setColorAt(0.0, topCol);
+				fill.setColorAt(1.0, botCol);
+				p.setPen(Qt::NoPen);
+				p.setBrush(fill);
+				p.drawPath(pillPath);
+				auto rimCol = isDark ? QColor(255, 255, 255, 58) : pal.primary;
+				if (!isDark) {
+					rimCol.setAlpha(72);
+				}
+				p.setPen(QPen(rimCol, 1.0));
+				p.setBrush(Qt::NoBrush);
+				p.drawPath(pillPath);
+				p.restore();
+			}
 			if (!_hrows->empty() || isRemovableMentionRow(i)) {
 				const auto &icon = st::smallCloseIconOver;
 				const auto skip = (st::mentionHeight - icon.height()) / 2;

@@ -1367,6 +1367,21 @@ std::unique_ptr<Ui::RpWidget> TextErrorSendRestriction(
 		auto p = QPainter(raw);
 		const auto pill = QRectF(raw->rect()).adjusted(12., 4., -12., -6.);
 		if (pill.width() > 24. && pill.height() > 14.) {
+			QWidget *srcInner = nullptr;
+			QWidget *srcViewport = nullptr;
+			for (QWidget *owner = raw->parentWidget(); owner && (!srcInner || !srcViewport); owner = owner->parentWidget()) {
+				if (!srcInner) {
+					srcInner = qobject_cast<QWidget*>(
+						owner->property("xgBackdropInner").value<QObject*>());
+				}
+				if (!srcViewport) {
+					srcViewport = qobject_cast<QWidget*>(
+						owner->property("xgBackdropViewport").value<QObject*>());
+				}
+			}
+			if (srcInner) {
+				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, raw);
+			}
 			Xenongram::Theme::LiquidGlassStyle glassStyle;
 			glassStyle.radius = std::min(18., pill.height() * 0.5);
 			glassStyle.baseAlpha = 114;
@@ -1376,7 +1391,9 @@ std::unique_ptr<Ui::RpWidget> TextErrorSendRestriction(
 				p,
 				pill,
 				raw,
-				glassStyle);
+				glassStyle,
+				srcInner,
+				srcViewport);
 		}
 	}, raw->lifetime());
 	raw->sizeValue(
@@ -1469,6 +1486,21 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 			? QRectF(raw->rect()).adjusted(8., 3., -8., -3.)
 			: QRectF(raw->rect()).adjusted(12., 4., -12., -6.);
 		if (capsule.width() > 24. && capsule.height() > 14.) {
+			QWidget *srcInner = nullptr;
+			QWidget *srcViewport = nullptr;
+			for (QWidget *owner = raw->parentWidget(); owner && (!srcInner || !srcViewport); owner = owner->parentWidget()) {
+				if (!srcInner) {
+					srcInner = qobject_cast<QWidget*>(
+						owner->property("xgBackdropInner").value<QObject*>());
+				}
+				if (!srcViewport) {
+					srcViewport = qobject_cast<QWidget*>(
+						owner->property("xgBackdropViewport").value<QObject*>());
+				}
+			}
+			if (srcInner) {
+				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, raw);
+			}
 			Xenongram::Theme::LiquidGlassStyle glassStyle;
 			glassStyle.radius = std::min(18., capsule.height() * 0.5);
 			glassStyle.baseAlpha = 114;
@@ -1479,15 +1511,20 @@ std::unique_ptr<Ui::AbstractButton> FrozenWriteRestriction(
 				p,
 				capsule,
 				raw,
-				glassStyle);
+				glassStyle,
+				srcInner,
+				srcViewport);
 			p.save();
 			PainterHighQualityEnabler hq(p);
-			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(QColor(94, 206, 255, raw->isOver() ? 132 : 84), 1.0));
+			auto iceTint = QLinearGradient(capsule.topLeft(), capsule.bottomRight());
+			iceTint.setColorAt(0.0, QColor(94, 206, 255, raw->isOver() ? 42 : 24));
+			iceTint.setColorAt(1.0, QColor(94, 206, 255, 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(iceTint);
 			p.drawRoundedRect(
-				capsule.adjusted(0.5, 0.5, -0.5, -0.5),
-				glassStyle.radius,
-				glassStyle.radius);
+				capsule.adjusted(1., 1., -1., -1.),
+				std::max(0., glassStyle.radius - 1.),
+				std::max(0., glassStyle.radius - 1.));
 			p.restore();
 		}
 	}, raw->lifetime());

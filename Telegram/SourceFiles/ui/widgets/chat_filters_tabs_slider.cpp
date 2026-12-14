@@ -252,11 +252,19 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		? _sections[activeIndex].horizontalShift
 		: 0;
 	if (range.width > 0) {
+		const auto pillLeft = std::clamp(
+			range.left - 8 + preShift,
+			2,
+			std::max(2, width() - 18));
+		const auto pillWidth = std::clamp(
+			range.width + 16,
+			16,
+			std::max(16, width() - 2 - pillLeft));
 		const auto pillRect = myrtlrect(
-			std::max(range.left - 8, 2),
+			pillLeft,
 			4,
-			std::min(width() - 4, range.width + 16),
-			std::max(16, height() - 8)).translated(preShift, 0);
+			pillWidth,
+			std::max(16, height() - 8));
 		Xenongram::Theme::PaintLiquidGlassTabPill(p, pillRect, 1.);
 	}
 	auto activeHorizontalShift = 0;
@@ -312,22 +320,20 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 				== ChatsFiltersTabsMode::IconsOnly)
 				? 0
 				: section.label.maxWidth();
-			p.setPen(anim::pen(_st.labelFg, _st.labelFgActive, active));
+			const auto activeFg = Xenongram::Theme::CurrentAccentPalette().contrastFg;
+			const auto labelColor = anim::color(_st.labelFg->c, activeFg, active);
+			p.setPen(labelColor);
 			if (icon) {
 				const auto size = icon->size();
 				const auto top = _st.labelTop
 					+ (fontHeight - size.height()) / 2;
 				const auto pos = QPoint(labelLeft, top);
-				const auto color = anim::color(
-					_st.labelFg,
-					_st.labelFgActive,
-					active);
 				const auto &entry = _sectionIcons[index];
 				const auto &paintEmoji = entry.paintEmoji;
 				const auto rect = myrtlrect(QRect(pos, size));
 				if (!paintEmoji
-					|| !paintEmoji(p, rect, color)) {
-					icon->paint(p, pos, width(), color);
+					|| !paintEmoji(p, rect, labelColor)) {
+					icon->paint(p, pos, width(), labelColor);
 				}
 			}
 			if (labelWidth > 0) {

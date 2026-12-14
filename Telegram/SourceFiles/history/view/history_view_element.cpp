@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_message.h"
 #include "xenongram/xenongram_settings.h"
+#include "xenongram/xenongram_theme.h"
 #include "history/view/history_view_read_metrics_tracker.h"
 #include "history/view/history_view_reply.h"
 #include "history/view/history_view_reply_button.h"
@@ -302,7 +303,7 @@ void KeyboardStyle::paintButtonBg(
 			painter.setBrush(sheen);
 			painter.drawPath(path);
 
-			const auto acc = st::windowBgActive->c;
+			const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
 			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
 			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 76 : 138));
 			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 68 : 48));

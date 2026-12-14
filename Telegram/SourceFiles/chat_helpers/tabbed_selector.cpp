@@ -1025,10 +1025,9 @@ void TabbedSelector::paintContent(QPainter &p) {
 				false,
 				152);
 		}
-	} else {
-		Xenongram::Theme::PaintGlassServicePillRim(p, rect(), _roundRadius);
-	}
-
+	const auto drawRoundedPillRim = !tabbed()
+		&& (!_dropDown || _noFooter)
+		&& (_roundRadius > 0);
 	auto sidesTop = marginTop();
 	auto sidesHeight = height() - sidesTop - marginBottom();
 	if (_restrictedLabel) {
@@ -1044,6 +1043,9 @@ void TabbedSelector::paintContent(QPainter &p) {
 		p.fillRect(
 			myrtlrect(0, sidesTop, st::emojiPanRadius, sidesHeight),
 			_st.bg);
+	}
+	if (drawRoundedPillRim) {
+		Xenongram::Theme::PaintGlassServicePillRim(p, rect(), _roundRadius);
 	}
 }
 

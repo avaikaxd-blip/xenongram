@@ -35,6 +35,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "ui/widgets/popup_menu.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_batch_panel.h"
@@ -2862,38 +2863,44 @@ void QuoteBox::refreshPeerList() {
 
 	struct RankedPeer {
 		not_null<PeerData*> peer;
-		int score = 99;
+		int score = 0;
 		bool inChat = false;
 	};
 	std::vector<RankedPeer> ranked;
+	const QByteArray cleanUtf8 = cleanFilter.toUtf8();
+	const QByteArray rawUtf8 = rawFilter.toUtf8();
+	const auto rustScore = [](const QByteArray &hay, const QByteArray &needle) -> int {
+		if (hay.isEmpty() || needle.isEmpty()) {
+			return 0;
+		}
+		return int(xg_utf8_search_score(
+			reinterpret_cast<const uint8_t*>(hay.constData()),
+			size_t(hay.size()),
+			reinterpret_cast<const uint8_t*>(needle.constData()),
+			size_t(needle.size())));
+	};
 	for (const auto &peer : peers) {
-		const QString nameLower = peer->name().toLower();
-		const QString unameLower = peer->username().toLower();
 		const bool inChat = inChatIds.contains(peer->id);
 		if (cleanFilter.isEmpty()) {
-			ranked.push_back({ peer, 0, inChat });
+			ranked.push_back({ peer, 1000, inChat });
 			continue;
 		}
-		int score = 99;
-		if (!unameLower.isEmpty() && unameLower == cleanFilter) {
-			score = 0;
-		} else if (!unameLower.isEmpty() && unameLower.startsWith(cleanFilter)) {
-			score = 1;
-		} else if (nameLower.startsWith(rawFilter) || nameLower.startsWith(cleanFilter)) {
-			score = 2;
-		} else if (!unameLower.isEmpty() && unameLower.contains(cleanFilter)) {
-			score = 3;
-		} else if (nameLower.contains(rawFilter) || nameLower.contains(cleanFilter)) {
-			score = 4;
-		} else {
+		const QByteArray nameUtf8 = peer->name().toUtf8();
+		const QByteArray unameUtf8 = peer->username().toUtf8();
+		const int uScore = rustScore(unameUtf8, cleanUtf8);
+		const int nScore = std::max(
+			rustScore(nameUtf8, cleanUtf8),
+			(rawUtf8 != cleanUtf8) ? rustScore(nameUtf8, rawUtf8) : 0);
+		const int bestScore = std::max(uScore > 0 ? (uScore + 120) : 0, nScore);
+		if (bestScore <= 0) {
 			continue;
 		}
-		ranked.push_back({ peer, score, inChat });
+		ranked.push_back({ peer, bestScore, inChat });
 	}
 
 	if (!cleanFilter.isEmpty()) {
 		std::stable_sort(ranked.begin(), ranked.end(), [](const RankedPeer &a, const RankedPeer &b) {
-			if (a.score != b.score) return a.score < b.score;
+			if (a.score != b.score) return a.score > b.score;
 			if (a.inChat != b.inChat) return a.inChat && !b.inChat;
 			return false;
 		});

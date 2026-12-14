@@ -84,7 +84,7 @@ constexpr std::array<DcMeta, 5> kTelegramDcs = {{
 	if (len > 0) {
 		return QString::fromUtf8(reinterpret_cast<const char*>(buf), int(len));
 	}
-	return QStringLiteral("Rust Core v0.3 · Fat-LTO");
+	return QStringLiteral("Rust Core v0.4 · LTO");
 }
 
 void ForceImmediateOfflineIfNeeded(Window::SessionController *controller) {
@@ -982,7 +982,7 @@ private:
 		ol->addWidget(simdLbl);
 
 		ol->addWidget(MakeMutedHint(
-			QStringLiteral("• Rust Core v0.3 (Fat-LTO, codegen-units=1, panic=abort): ручные AVX2/SSE4.1 SIMD-ядра для размытия Liquid Glass, Lottie XOR/Alpha, premultiply, opaque, RLE-сжатия и HSV-палитры\n"
+			QStringLiteral("• Rust Core v0.4 (LTO, codegen-units=1, panic=abort): 3-этапный оптический композитор Liquid Glass (AVX2-размытие + Vibrancy + преломление краёв), градиенты/скругление/дизеринг lib_ui, заливка Paint, бинарный O(1) архив Анти-Удаления (XGD1), UTF-8 нечёткий поиск (Кириллица+Латиница), Lottie XOR/Alpha и RLE-сжатие\n"
 				"• C++ и сборка: O(1) хэш-кэши пузырей/стекла, дебаунс записи архива, per-unit -O3/-funroll-loops, lld --gc-sections + --icf=safe\n"
 				"• Linux RAM & CPU: glibc 2-arena tuning, malloc_trim, kernel PR_SET_TIMERSLACK (50 мс в свёрнутом состоянии -> 0% фоновой нагрузки)"),
 			perfCard));
