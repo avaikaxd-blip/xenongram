@@ -485,8 +485,8 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 	pillStyle.radius = radius;
 	pillStyle.floatingShadow = true;
 	pillStyle.drawCaustic = true;
-	pillStyle.drawCrimsonEdge = true;
-	pillStyle.baseAlpha = 120;
+	pillStyle.drawCrimsonEdge = false;
+	pillStyle.baseAlpha = 114;
 	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
 		QRectF(island),
@@ -506,8 +506,10 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 void TabsStrip::validateContent(QRect island) {
 	const auto ratio = style::DevicePixelRatio();
 	const auto size = island.size() * ratio;
+	const auto isDark = Xenongram::Theme::IsDarkPalette();
 	const auto pal = Xenongram::Theme::CurrentAccentPalette();
-	const auto accentKey = static_cast<uint>(pal.primary.rgba());
+	const auto activeFg = isDark ? QColor(255, 255, 255) : QColor(17, 17, 20);
+	const auto accentKey = static_cast<uint>(pal.primary.rgba()) ^ (isDark ? 0x55AA55AAu : 0u);
 	const auto lastAccent = property("xgLastAccent").toUInt();
 	if (_contentValid && _content.size() == size && lastAccent == accentKey) {
 		return;
@@ -562,10 +564,10 @@ void TabsStrip::validateContent(QRect island) {
 			continue;
 		} else if (i == _active) {
 			p.setPen(animating
-				? QPen(anim::color(_st.fg->c, pal.contrastFg, progress))
-				: QPen(pal.contrastFg));
+				? QPen(anim::color(_st.fg->c, activeFg, progress))
+				: QPen(activeFg));
 		} else if (animating && i == _wasActive) {
-			p.setPen(anim::color(pal.contrastFg, _st.fg->c, progress));
+			p.setPen(anim::color(activeFg, _st.fg->c, progress));
 		} else {
 			p.setPen(_st.fg->c);
 		}

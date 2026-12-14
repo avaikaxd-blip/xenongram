@@ -1,4 +1,5 @@
 mod animation_governor;
+mod anti_doxx;
 mod cpu_features;
 mod dc_ping;
 mod deleted_archive;
@@ -23,6 +24,7 @@ use std::ptr;
 use std::slice;
 
 pub use animation_governor::*;
+pub use anti_doxx::*;
 pub use cpu_features::*;
 pub use dc_ping::*;
 pub use deleted_archive::*;
@@ -768,5 +770,47 @@ mod tests {
         let mut rgb3 = [0.0f64; 3];
         assert!(xg_lottie_argb_to_norm_rgb(0xFFFF_8000, rgb3.as_mut_ptr()));
         assert_eq!(xg_lottie_norm_rgb_to_argb(rgb3[0], rgb3[1], rgb3[2]), 0xFFFF_8000);
+    }
+
+    #[test]
+    fn avx2_vibrancy_never_overflows_white_or_bright_colors() {
+        // Regression test for the red-corruption bug caused by signed i16 overflow in AVX2!
+        let w = 24i32;
+        let h = 16i32;
+        let stride = w * 4;
+        // Pure white image (255, 255, 255, 255) under max vibrancy + contrast + refraction
+        let mut white = vec![255u8; (w * h * 4) as usize];
+        assert!(xg_liquid_glass_process_rgba(
+            white.as_mut_ptr(), w, h, stride, 4, 2, 448, 284, 0, 4
+        ));
+        for px in white.chunks_exact(4) {
+            assert_eq!(px, &[255, 255, 255, 255], "White corrupted to {:?}", px);
+        }
+        // Bright green (B=0, G=255, R=0) where 183*255=46665 used to overflow i16 into negative -> red!
+        let mut green = vec![0u8; (w * h * 4) as usize];
+        for px in green.chunks_exact_mut(4) {
+            px[1] = 255;
+            px[3] = 255;
+        }
+        assert!(xg_liquid_glass_process_rgba(
+            green.as_mut_ptr(), w, h, stride, 3, 2, 420, 276, 0, 2
+        ));
+        for px in green.chunks_exact(4) {
+            assert!(px[1] >= 240 && px[2] <= 20, "Green corrupted to {:?}", px);
+        }
+        // Bright light-blue Telegram bubble (B=255, G=200, R=100) must stay cool blue, NEVER red!
+        let mut blue = vec![0u8; (w * h * 4) as usize];
+        for px in blue.chunks_exact_mut(4) {
+            px[0] = 255;
+            px[1] = 200;
+            px[2] = 100;
+            px[3] = 255;
+        }
+        assert!(xg_liquid_glass_process_rgba(
+            blue.as_mut_ptr(), w, h, stride, 3, 2, 380, 272, 0, 2
+        ));
+        for px in blue.chunks_exact(4) {
+            assert!(px[0] > px[2] + 80, "Blue corrupted to {:?}", px);
+        }
     }
 }

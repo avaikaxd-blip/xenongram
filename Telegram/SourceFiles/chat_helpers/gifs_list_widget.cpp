@@ -44,6 +44,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 
+#include <QtCore/QTimer>
+
 #include "styles/style_chat_helpers.h"
 #include "styles/style_menu_icons.h"
 
@@ -262,7 +264,19 @@ void GifsListWidget::visibleTopBottomUpdated(
 	const auto top = getVisibleTop();
 	Inner::visibleTopBottomUpdated(visibleTop, visibleBottom);
 	if (top != getVisibleTop()) {
-		_lastScrolledAt = crl::now();
+		const auto now = crl::now();
+		_lastScrolledAt = now;
+		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, now)));
+		auto *wakeup = findChild<QTimer*>(QStringLiteral("xgGifScrollWake"));
+		if (!wakeup) {
+			wakeup = new QTimer(this);
+			wakeup->setObjectName(QStringLiteral("xgGifScrollWake"));
+			wakeup->setSingleShot(true);
+			QObject::connect(wakeup, &QTimer::timeout, this, [this] {
+				update();
+			});
+		}
+		wakeup->start(150);
 		update();
 	}
 	checkLoadMore();
@@ -371,9 +385,12 @@ void GifsListWidget::paintInlineItems(Painter &p, QRect clip) {
 		p.drawText(QRect(0, 0, width(), (height() / 3) * 2 + st::normalFont->height), text, style::al_center);
 		return;
 	}
-	const auto gifPaused = paused() || xg_anim_is_window_minimized();
+	const auto now = crl::now();
+	const auto gifPaused = paused()
+		|| xg_anim_is_window_minimized()
+		|| xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)));
 	using namespace InlineBots::Layout;
-	PaintContext context(crl::now(), false, gifPaused, false);
+	PaintContext context(now, false, gifPaused, false);
 
 	auto paintItem = [&](not_null<const ItemBase*> item, QPoint point) {
 		p.translate(point.x(), point.y());

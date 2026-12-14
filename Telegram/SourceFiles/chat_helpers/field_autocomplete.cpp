@@ -397,10 +397,10 @@ void FieldAutocomplete::paintEvent(QPaintEvent *e) {
 	}
 	Xenongram::Theme::LiquidGlassStyle st;
 	st.radius = 18.;
-	st.baseAlpha = 132;
+	st.baseAlpha = 126;
 	st.floatingShadow = true;
 	st.drawCaustic = true;
-	st.drawCrimsonEdge = true;
+	st.drawCrimsonEdge = false;
 	Xenongram::Theme::PaintLiquidGlassSurface(
 		p,
 		QRectF(rect()),

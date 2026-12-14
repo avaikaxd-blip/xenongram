@@ -49,6 +49,7 @@ constexpr auto kBlurRadius = 12;
 constexpr auto kLiveCaptureScale = 0.25;
 constexpr auto kMaxBubbleRimCache = 96;
 constexpr auto kMaxDialogRowCache = 20;
+constexpr auto kIosSystemBlue = QColor(10, 132, 255);
 
 std::atomic<uint64_t> gThemeEpoch{1};
 
@@ -199,7 +200,7 @@ struct ThemePrefsPaths {
 [[nodiscard]] AccentPalette BuildAccentPalette(const QColor &baseColor) {
 	const auto c = (baseColor.isValid() && baseColor.alpha() > 0)
 		? baseColor.toRgb()
-		: kGlassCrimsonAccent;
+		: kIosSystemBlue;
 	uint32_t out[5] = {};
 	xg_build_accent_palette(uint32_t(c.rgba()), out);
 	return {
@@ -693,21 +694,15 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	const auto minInterval = crl::time(xg_anim_backdrop_interval_ms(moved));
 	const bool scrolling = xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)));
 	// Zero-lag scroll governor:
-	// - Small floating orbs never re-render widget trees mid-scroll (1 crisp trailing capture on settle).
-	// - Bars throttle to ~8 Hz max during scroll AND share a 28ms global per-frame render budget
-	//   so TopBar + ComposeBar + PinnedBar + SearchBar never stack software renders in one frame.
-	static crl::time gLastLiveRenderMs = 0;
+	// Never invoke sourceInner->render() during active scroll — reuse the existing blurred backdrop
+	// and schedule a single crisp trailing capture 145ms after scrolling settles.
 	if (scrolling && !entry.blurred.isNull()) {
 		if (dirtyFilter) {
 			dirtyFilter->ensureTrailingCapture();
 		}
-		if (isOrbLike || (now - gLastLiveRenderMs) < 28) {
-			return &entry;
-		}
+		return &entry;
 	}
-	const auto effectiveInterval = scrolling
-		? std::max<crl::time>(minInterval, 120)
-		: std::max<crl::time>(minInterval, moved ? 115 : 220);
+	const auto effectiveInterval = std::max<crl::time>(minInterval, moved ? 115 : 220);
 	if (unchanged
 		|| (!entry.blurred.isNull() && (now - entry.lastCaptureMs) < effectiveInterval)) {
 		return &entry;
@@ -725,7 +720,7 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 	const bool noWallpaper = sourceInner->property("xgNoWallpaper").toBool();
 	entry.blurred.fill(noWallpaper
 		? st::dialogsBg->c
-		: (isDark ? QColor(10, 10, 16, 255) : QColor(240, 245, 252, 255)));
+		: (isDark ? QColor(14, 14, 18, 255) : QColor(242, 242, 247, 255)));
 
 	{
 		CaptureGuard guard;
@@ -751,9 +746,8 @@ std::unordered_map<const QWidget*, BackdropDirtyFilter*> &DirtyFilters() {
 				QWidget::DrawChildren);
 		}
 	}
-	gLastLiveRenderMs = now;
 
-	// Fast Rust v0.5 AVX2 Liquid Glass 2.0 optics pipeline (2-pass blur + O(perimeter) refraction + SIMD vibrancy).
+	// Fast Rust v0.6 AVX2 iOS 26 Liquid Glass optics pipeline (2-pass blur + smooth lens refraction + 32-bit SIMD vibrancy).
 	const int blurPct = std::clamp(int(xg_cfg_glass_blur()), 25, 150);
 	const int vibPct = std::clamp(int(xg_cfg_glass_vibrancy()), 80, 165);
 	const int cfgRefract = std::clamp(int(xg_cfg_glass_refract()), 0, 4);
@@ -860,52 +854,59 @@ void DrawSpecularBorder(
 	const auto mix = std::clamp(accentMix, 0., 1.);
 	const bool isDark = IsDarkPalette();
 
-	// Pass 1: Diagonal optical Fresnel border (bright crystal catchlight upper-left -> accent prism lower-right).
+	// Pass 1: Authentic Apple iOS 26 neutral crystal Fresnel specular border.
+	// Neutral glass (mix == 0) uses pure white/graphite optics with ZERO colored accent bleed.
 	auto penGrad = QLinearGradient(rect.topLeft(), rect.bottomRight());
 
 	const auto topNeutral = isDark
-		? QColor(255, 255, 255, int(176 + hover * 48))
-		: QColor(255, 255, 255, int(222 + hover * 28));
+		? QColor(255, 255, 255, int(162 + hover * 42))
+		: QColor(255, 255, 255, int(236 + hover * 18));
 	const auto topAccent = isDark
 		? MixColors(
-			QColor(255, 255, 255, int(218 + hover * 34)),
-			WithAlpha(pal.bright, int(226 + hover * 26)),
-			0.30)
+			QColor(255, 255, 255, int(214 + hover * 32)),
+			WithAlpha(pal.bright, int(218 + hover * 28)),
+			0.26)
 		: MixColors(
-			QColor(255, 255, 255, int(230 + hover * 22)),
-			WithAlpha(pal.bright, int(166 + hover * 32)),
-			0.30);
+			QColor(255, 255, 255, int(238 + hover * 16)),
+			WithAlpha(pal.bright, int(156 + hover * 28)),
+			0.22);
 
 	const auto midNeutral = isDark
-		? QColor(255, 255, 255, int(52 + hover * 20))
-		: QColor(24, 38, 66, int(30 + hover * 16));
+		? QColor(255, 255, 255, int(34 + hover * 16))
+		: QColor(0, 0, 0, int(18 + hover * 10));
 	const auto midAccent = WithAlpha(
 		isDark ? pal.bright : pal.primary,
-		ScaleGlowAlpha(int((isDark ? 132 : 96) + hover * 36)));
+		ScaleGlowAlpha(int((isDark ? 112 : 84) + hover * 30)));
 
-	const auto botNeutral = WithAlpha(
-		isDark ? pal.bright : pal.primary,
-		ScaleGlowAlpha(int((isDark ? 104 : 74) + hover * 34)));
+	const auto botNeutral = isDark
+		? QColor(255, 255, 255, ScaleGlowAlpha(int(68 + hover * 26)))
+		: QColor(255, 255, 255, ScaleGlowAlpha(int(156 + hover * 28)));
 	const auto botAccent = WithAlpha(
 		isDark ? pal.bright : pal.primary,
-		ScaleGlowAlpha(int((isDark ? 148 : 114) + hover * 32)));
+		ScaleGlowAlpha(int((isDark ? 132 : 98) + hover * 28)));
 
 	penGrad.setColorAt(0.0, MixColors(topNeutral, topAccent, mix));
-	penGrad.setColorAt(0.32, MixColors(midNeutral, midAccent, mix));
-	penGrad.setColorAt(0.72, isDark ? QColor(255, 255, 255, 26) : QColor(20, 32, 58, 22));
+	penGrad.setColorAt(0.35, MixColors(midNeutral, midAccent, mix));
+	penGrad.setColorAt(0.72, isDark ? QColor(255, 255, 255, 18) : QColor(0, 0, 0, 12));
 	penGrad.setColorAt(1.0, MixColors(botNeutral, botAccent, mix));
 
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawPath(path);
 
-	// Pass 2: Fast unclipped 1px inner refractive bevel (zero software setClipPath allocation!).
+	// Pass 2: Fast unclipped 1px inner refractive bevel (pure neutral optical catchlight).
 	if (rect.width() >= 28. && rect.height() >= 22.) {
 		const auto insetRect = rect.adjusted(1.0, 1.0, -1.0, -1.0);
 		auto innerGrad = QLinearGradient(insetRect.topLeft(), insetRect.bottomRight());
-		innerGrad.setColorAt(0.0, QColor(255, 255, 255, isDark ? int(48 + hover * 22) : int(112 + hover * 28)));
+		innerGrad.setColorAt(0.0, QColor(255, 255, 255, isDark ? int(42 + hover * 18) : int(118 + hover * 24)));
 		innerGrad.setColorAt(0.36, QColor(255, 255, 255, 0));
-		innerGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(isDark ? 24 : 18)));
+		const auto innerBot = (mix > 0.01)
+			? MixColors(
+				QColor(255, 255, 255, isDark ? 16 : 36),
+				WithAlpha(pal.bright, ScaleGlowAlpha(isDark ? 26 : 20)),
+				mix)
+			: QColor(255, 255, 255, isDark ? 16 : 36);
+		innerGrad.setColorAt(1.0, innerBot);
 		p.setPen(QPen(QBrush(innerGrad), 1.0));
 		if (isEllipse) {
 			p.drawEllipse(insetRect);
@@ -1057,11 +1058,11 @@ void LoadThemePreferences(const QString &workingDir) {
 				}
 				if (obj.contains(QStringLiteral("transparency"))) {
 					xg_cfg_set_glass_transparency(
-						int32_t(obj.value(QStringLiteral("transparency")).toInt(66)));
+						int32_t(obj.value(QStringLiteral("transparency")).toInt(64)));
 				}
 				if (obj.contains(QStringLiteral("glow"))) {
 					xg_cfg_set_glass_glow(
-						int32_t(obj.value(QStringLiteral("glow")).toInt(105)));
+						int32_t(obj.value(QStringLiteral("glow")).toInt(75)));
 				}
 				SaveThemePreferences();
 			}
@@ -1089,11 +1090,11 @@ bool IsDarkPalette() {
 }
 
 QColor DefaultAccentColor() {
-	return kGlassCrimsonAccent;
+	return kIosSystemBlue;
 }
 
 QColor AccentColor() {
-	QColor base = kGlassCrimsonAccent;
+	QColor base = kIosSystemBlue;
 	if (xg_cfg_has_explicit_accent()) {
 		const QColor parsed = QColor::fromRgba(QRgb(xg_cfg_accent_argb()));
 		if (parsed.isValid() && parsed.alpha() > 0) {
@@ -1330,8 +1331,8 @@ void PaintLiquidGlassSurface(
 			p.fillPath(
 				path,
 				isDark
-					? QColor(10, 10, 18, ScaleGlassAlpha(64, 26, 120))
-					: QColor(246, 248, 253, ScaleGlassAlpha(124, 58, 178)));
+					? QColor(18, 18, 22, ScaleGlassAlpha(64, 26, 120))
+					: QColor(248, 248, 252, ScaleGlassAlpha(124, 58, 178)));
 			const qreal prevOp = p.opacity();
 			p.setOpacity(prevOp * (isDark ? 0.90 : 0.62));
 			DrawBlurredWallpaperMapped(p, glassWidget, rect);
@@ -1339,29 +1340,25 @@ void PaintLiquidGlassSurface(
 		}
 	}
 
-	// Layer 3: Luminance-adaptive translucent Liquid Glass 2.0 crystal veil.
+	// Layer 3: Apple iOS 26 pure neutral crystal Liquid Glass veil (zero unwanted color wash).
 	const auto adapt = isDark ? std::clamp(luma / 0.65, 0., 1.) : std::clamp((1. - luma) * 0.6, 0., 0.55);
 	const auto alpha = ScaleGlassAlpha(
-		int(style.baseAlpha - 18 + adapt * 34 + style.hover * 16),
-		isDark ? 34 : 58,
-		isDark ? 168 : 182);
+		int(style.baseAlpha - 16 + adapt * 30 + style.hover * 14),
+		isDark ? 36 : 62,
+		isDark ? 172 : 196);
 	auto veil = QLinearGradient(inner.topLeft(), inner.bottomRight());
 	if (style.activeCrimson) {
-		const auto topA = std::clamp(std::max(alpha + 66, 174), 152, 224);
-		const auto botA = std::clamp(std::max(alpha + 84, 196), 172, 238);
-		veil.setColorAt(0.0, WithAlpha(MixColors(pal.primary, pal.bright, 0.22), topA));
-		veil.setColorAt(0.52, WithAlpha(pal.primary, std::min(234, topA + 12)));
+		const auto topA = std::clamp(std::max(alpha + 66, 178), 156, 228);
+		const auto botA = std::clamp(std::max(alpha + 84, 198), 174, 242);
+		veil.setColorAt(0.0, WithAlpha(MixColors(pal.primary, pal.bright, 0.18), topA));
+		veil.setColorAt(0.52, WithAlpha(pal.primary, std::min(238, topA + 12)));
 		veil.setColorAt(1.0, WithAlpha(pal.deep, botA));
 	} else if (isDark) {
-		const auto crystalTop = MixColors(QColor(28, 30, 46), pal.deep, 0.14);
-		const auto crystalBot = MixColors(QColor(10, 11, 20), pal.deep, 0.08);
-		veil.setColorAt(0.0, WithAlpha(crystalTop, alpha));
-		veil.setColorAt(1.0, WithAlpha(crystalBot, std::min(184, alpha + 18)));
+		veil.setColorAt(0.0, QColor(42, 42, 46, alpha));
+		veil.setColorAt(1.0, QColor(22, 22, 26, std::min(188, alpha + 18)));
 	} else {
-		const auto pearlTop = MixColors(QColor(254, 255, 255), pal.bright, 0.07);
-		const auto pearlBot = MixColors(QColor(238, 244, 254), pal.primary, 0.06);
-		veil.setColorAt(0.0, WithAlpha(pearlTop, std::min(188, alpha + 18)));
-		veil.setColorAt(1.0, WithAlpha(pearlBot, std::min(202, alpha + 30)));
+		veil.setColorAt(0.0, QColor(255, 255, 255, std::min(198, alpha + 22)));
+		veil.setColorAt(1.0, QColor(246, 246, 250, std::min(212, alpha + 32)));
 	}
 	const auto fillSurface = [&](const QBrush &brush) {
 		if (needsClip) {
@@ -1374,26 +1371,31 @@ void PaintLiquidGlassSurface(
 	};
 	fillSurface(veil);
 
-	// Layer 4: Fast zero-sqrt diagonal crystal specular sheen (replaces CPU-heavy QRadialGradient).
+	// Layer 4: Fast zero-sqrt diagonal crystal specular sheen.
 	if (style.drawCaustic) {
 		auto caustic = QLinearGradient(
 			inner.topLeft(),
 			QPointF(inner.left() + inner.width() * 0.22, inner.top() + inner.height() * 0.56));
-		caustic.setColorAt(0.0, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 116 : int(76 + style.hover * 28)));
-		caustic.setColorAt(0.36, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 38 : 22));
+		caustic.setColorAt(0.0, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 108 : int(68 + style.hover * 24)));
+		caustic.setColorAt(0.36, QColor(255, 255, 255, (style.activeCrimson || !isDark) ? 34 : 18));
 		caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 		fillSurface(caustic);
 	}
 
-	// Layer 5: Dynamic lower optical accent prism refraction bounce inside crystal glass.
-	if (style.drawCrimsonEdge) {
+	// Layer 5: Subtle lower optical catchlight (neutral white for neutral glass; accent only when activeCrimson).
+	if (style.activeCrimson) {
 		auto bounce = QLinearGradient(
 			QPointF(inner.left(), inner.bottom() - inner.height() * 0.34),
 			inner.bottomLeft());
 		bounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
-		bounce.setColorAt(1.0, WithAlpha(
-			pal.bright,
-			ScaleGlowAlpha(style.activeCrimson ? 78 : int(48 + style.hover * 28))));
+		bounce.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(56)));
+		fillSurface(bounce);
+	} else if (style.drawCrimsonEdge) {
+		auto bounce = QLinearGradient(
+			QPointF(inner.left(), inner.bottom() - inner.height() * 0.28),
+			inner.bottomLeft());
+		bounce.setColorAt(0.0, QColor(255, 255, 255, 0));
+		bounce.setColorAt(1.0, QColor(255, 255, 255, ScaleGlowAlpha(isDark ? int(16 + style.hover * 12) : int(54 + style.hover * 16))));
 		fillSurface(bounce);
 	}
 
@@ -1458,22 +1460,13 @@ void PaintLiquidGlassOrb(
 	const auto accentTopAlpha = std::clamp(int(206 + hover * 28), 186, 242);
 	const auto accentBotAlpha = std::clamp(int(222 + hover * 24), 204, 248);
 
-	const auto baseNeutralTop = isDark ? QColor(42, 42, 62, neutralAlpha) : QColor(252, 253, 255, neutralAlpha);
-	const auto baseNeutralMid = isDark ? QColor(22, 22, 34, std::min(194, neutralAlpha + 14)) : QColor(245, 248, 254, std::min(234, neutralAlpha + 14));
-	const auto baseNeutralBot = isDark ? QColor(12, 12, 20, std::min(208, neutralAlpha + 26)) : QColor(235, 240, 250, std::min(242, neutralAlpha + 22));
+	const auto baseNeutralTop = isDark ? QColor(50, 50, 54, neutralAlpha) : QColor(255, 255, 255, neutralAlpha);
+	const auto baseNeutralMid = isDark ? QColor(34, 34, 38, std::min(194, neutralAlpha + 14)) : QColor(248, 248, 252, std::min(236, neutralAlpha + 14));
+	const auto baseNeutralBot = isDark ? QColor(22, 22, 26, std::min(208, neutralAlpha + 26)) : QColor(238, 238, 244, std::min(244, neutralAlpha + 22));
 
-	const auto topCol = MixColors(
-		MixColors(baseNeutralTop, WithAlpha(pal.primary, neutralAlpha), 0.16),
-		WithAlpha(pal.bright, accentTopAlpha),
-		mix);
-	const auto midCol = MixColors(
-		MixColors(baseNeutralMid, WithAlpha(pal.deep, baseNeutralMid.alpha()), isDark ? 0.22 : 0.12),
-		WithAlpha(pal.primary, std::min(244, accentTopAlpha + 8)),
-		mix);
-	const auto botCol = MixColors(
-		MixColors(baseNeutralBot, WithAlpha(pal.deep, baseNeutralBot.alpha()), isDark ? 0.24 : 0.14),
-		WithAlpha(pal.deep, accentBotAlpha),
-		mix);
+	const auto topCol = MixColors(baseNeutralTop, WithAlpha(pal.bright, accentTopAlpha), mix);
+	const auto midCol = MixColors(baseNeutralMid, WithAlpha(pal.primary, std::min(244, accentTopAlpha + 8)), mix);
+	const auto botCol = MixColors(baseNeutralBot, WithAlpha(pal.deep, accentBotAlpha), mix);
 
 	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 	fill.setColorAt(0.0, topCol);
@@ -1485,19 +1478,22 @@ void PaintLiquidGlassOrb(
 	auto dome = QLinearGradient(
 		QPointF(inner.left() + inner.width() * 0.25, inner.top()),
 		QPointF(inner.center().x(), inner.top() + inner.height() * 0.56));
-	dome.setColorAt(0.0, QColor(255, 255, 255, int(74 + mix * 40 + hover * 22)));
-	dome.setColorAt(0.48, QColor(255, 255, 255, int(18 + mix * 12)));
+	dome.setColorAt(0.0, QColor(255, 255, 255, int(68 + mix * 38 + hover * 20)));
+	dome.setColorAt(0.48, QColor(255, 255, 255, int(16 + mix * 12)));
 	dome.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.fillRect(inner, dome);
 
-	// Lower inner optical accent bounce.
+	// Lower optical catchlight (neutral crystal white when mix == 0; accent tint when mix > 0).
 	auto bounce = QLinearGradient(
-		QPointF(inner.left(), inner.bottom() - inner.height() * 0.30),
+		QPointF(inner.left(), inner.bottom() - inner.height() * 0.28),
 		inner.bottomLeft());
-	bounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
+	const auto bounceCol = (mix > 0.01)
+		? MixColors(QColor(255, 255, 255), pal.bright, mix)
+		: QColor(255, 255, 255);
+	bounce.setColorAt(0.0, WithAlpha(bounceCol, 0));
 	bounce.setColorAt(1.0, WithAlpha(
-		pal.bright,
-		ScaleGlowAlpha(int(36 + mix * 38 + hover * 24))));
+		bounceCol,
+		ScaleGlowAlpha(int((isDark ? 18 : 54) + mix * 36 + hover * 16))));
 	p.fillRect(inner, bounce);
 
 	p.restore();
@@ -1522,7 +1518,6 @@ void PaintAvatarAmbientBackdrop(
 		PaintProfileTopBarBackdrop(p, rect, clip, cornerRadius, roundBottom);
 		return;
 	}
-	const auto pal = CurrentAccentPalette();
 	p.save();
 	if (roundBottom && cornerRadius > 0.) {
 		auto path = QPainterPath();
@@ -1556,8 +1551,8 @@ void PaintAvatarAmbientBackdrop(
 	const bool isDark = IsDarkPalette();
 	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	if (isDark) {
-		veil.setColorAt(0.0, QColor(9, 8, 14, int(92 + scrollProgress * 46)));
-		veil.setColorAt(0.55, QColor(8, 8, 13, int(152 + scrollProgress * 36)));
+		veil.setColorAt(0.0, QColor(14, 14, 16, int(88 + scrollProgress * 46)));
+		veil.setColorAt(0.55, QColor(10, 10, 12, int(152 + scrollProgress * 36)));
 	} else {
 		veil.setColorAt(0.0, WithAlpha(baseBg, int(96 + scrollProgress * 46)));
 		veil.setColorAt(0.55, WithAlpha(baseBg, int(158 + scrollProgress * 36)));
@@ -1565,21 +1560,12 @@ void PaintAvatarAmbientBackdrop(
 	veil.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 252));
 	p.fillRect(rect, veil);
 
-	const auto auraAlphaScale = std::max(0.2, 1.0 - scrollProgress * 0.65);
-	auto aura = QLinearGradient(
-		QPointF(rect.left(), rect.top()),
-		QPointF(rect.right(), rect.bottom()));
-	aura.setColorAt(0.0, WithAlpha(pal.primary, ScaleGlowAlpha(int(58 * auraAlphaScale))));
-	aura.setColorAt(0.55, WithAlpha(pal.deep, ScaleGlowAlpha(int(24 * auraAlphaScale))));
-	aura.setColorAt(1.0, QColor(7, 7, 11, 0));
-	p.fillRect(rect, aura);
-
 	p.fillRect(
 		rect.left(),
 		rect.bottom(),
 		rect.width(),
 		1,
-		QColor(255, 255, 255, 24));
+		isDark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 16));
 	p.restore();
 }
 
@@ -1601,24 +1587,25 @@ void PaintGlassCard(
 	p.save();
 	PainterHighQualityEnabler hq(p);
 
-	const auto cardTopA = ScaleGlassAlpha(int(204 + hover * 16), 118, 236);
-	const auto cardBotA = ScaleGlassAlpha(224, 142, 246);
+	const auto cardTopA = ScaleGlassAlpha(int(214 + hover * 14), 164, 244);
+	const auto cardBotA = ScaleGlassAlpha(232, 180, 250);
 	const bool isDark = IsDarkPalette();
 
+	// Authentic Apple iOS grouped inset card (#1C1C1E dark / #FFFFFF light).
 	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 	if (crimsonTint) {
-		const auto baseT = isDark ? QColor(20, 20, 32) : QColor(250, 252, 255);
-		const auto baseB = isDark ? QColor(11, 11, 18) : QColor(238, 243, 252);
-		const auto tintTop = MixColors(baseT, isDark ? pal.deep : pal.bright, isDark ? 0.42 : 0.16);
-		const auto tintBot = MixColors(baseB, isDark ? pal.deep : pal.primary, isDark ? 0.22 : 0.12);
+		const auto baseT = isDark ? QColor(30, 30, 34) : QColor(255, 255, 255);
+		const auto baseB = isDark ? QColor(24, 24, 27) : QColor(248, 248, 252);
+		const auto tintTop = MixColors(baseT, isDark ? pal.deep : pal.bright, isDark ? 0.10 : 0.05);
+		const auto tintBot = MixColors(baseB, isDark ? pal.deep : pal.primary, isDark ? 0.06 : 0.04);
 		fill.setColorAt(0.0, WithAlpha(tintTop, cardTopA));
 		fill.setColorAt(1.0, WithAlpha(tintBot, cardBotA));
 	} else if (isDark) {
-		fill.setColorAt(0.0, QColor(24, 24, 38, cardTopA));
-		fill.setColorAt(1.0, QColor(12, 12, 20, cardBotA));
+		fill.setColorAt(0.0, QColor(30, 30, 33, cardTopA));
+		fill.setColorAt(1.0, QColor(24, 24, 27, cardBotA));
 	} else {
-		fill.setColorAt(0.0, QColor(255, 255, 255, std::max(216, cardTopA)));
-		fill.setColorAt(1.0, QColor(244, 247, 253, std::max(228, cardBotA)));
+		fill.setColorAt(0.0, QColor(255, 255, 255, std::max(232, cardTopA)));
+		fill.setColorAt(1.0, QColor(251, 251, 254, std::max(238, cardBotA)));
 	}
 	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
@@ -1626,13 +1613,13 @@ void PaintGlassCard(
 
 	auto caustic = QLinearGradient(
 		inner.topLeft(),
-		QPointF(inner.left(), inner.top() + std::min(40., inner.height() * 0.38)));
-	caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 24 : 78));
+		QPointF(inner.left(), inner.top() + std::min(36., inner.height() * 0.34)));
+	caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 16 : 64));
 	caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.setBrush(caustic);
 	p.drawPath(path);
 
-	DrawSpecularBorder(p, path, inner, crimsonTint ? 0.65 : 0.0, hover, r, false);
+	DrawSpecularBorder(p, path, inner, 0.0, hover, r, false);
 	p.restore();
 }
 
@@ -1664,7 +1651,7 @@ void PaintRoundedCardCornerMask(
 	if (paintRim) {
 		QPainterPath rimPath;
 		rimPath.addRoundedRect(inner, r, r);
-		DrawSpecularBorder(p, rimPath, inner, crimsonRim ? 0.65 : 0.0, 0., r, false);
+		DrawSpecularBorder(p, rimPath, inner, 0.0, 0., r, false);
 	}
 	p.restore();
 }
@@ -1714,7 +1701,7 @@ void InstallGlassCardDecoration(
 			QPainter p(this);
 			const auto outer = _canvasColor
 				? _canvasColor()
-				: (IsDarkPalette() ? QColor(6, 6, 9) : QColor(238, 242, 249));
+				: (IsDarkPalette() ? QColor(0, 0, 0) : QColor(242, 242, 247));
 			const int c = std::max(16, int(std::ceil(_radius)) + 4);
 			if (w < c * 2 + 4 || h < c * 2 + 4) {
 				PaintRoundedCardCornerMask(
@@ -1769,7 +1756,7 @@ void InstallGlassCardDecoration(
 			rimPath.addRoundedRect(rf, rad, rad);
 			p.save();
 			PainterHighQualityEnabler hq(p);
-			DrawSpecularBorder(p, rimPath, rf, _crimsonRim ? 0.65 : 0.0, 0., rad, false);
+			DrawSpecularBorder(p, rimPath, rf, 0.0, 0., rad, false);
 			p.restore();
 		}
 
@@ -1889,7 +1876,7 @@ void PaintLiquidGlassTabPill(
 	if (rect.width() < 8. || rect.height() < 8.) {
 		return;
 	}
-	const auto pal = CurrentAccentPalette();
+	const bool isDark = IsDarkPalette();
 	const auto r = std::min(rect.height() * 0.5, rect.width() * 0.5);
 	const auto inner = rect.adjusted(0.5, 0.5, -0.5, -0.5);
 	QPainterPath path;
@@ -1897,9 +1884,19 @@ void PaintLiquidGlassTabPill(
 
 	p.save();
 	PainterHighQualityEnabler hq(p);
+	if (!isDark) {
+		p.setBrush(Qt::NoBrush);
+		p.setPen(QPen(QColor(0, 0, 0, 18), 1.4));
+		p.drawRoundedRect(inner.translated(0., 0.8), r, r);
+	}
 	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
-	fill.setColorAt(0.0, WithAlpha(pal.primary, int(176 + active * 48)));
-	fill.setColorAt(1.0, WithAlpha(pal.deep, int(202 + active * 34)));
+	if (isDark) {
+		fill.setColorAt(0.0, QColor(255, 255, 255, int(44 + active * 18)));
+		fill.setColorAt(1.0, QColor(255, 255, 255, int(24 + active * 12)));
+	} else {
+		fill.setColorAt(0.0, QColor(255, 255, 255, int(236 + active * 18)));
+		fill.setColorAt(1.0, QColor(246, 246, 250, int(224 + active * 20)));
+	}
 	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
 	p.drawPath(path);
@@ -1907,12 +1904,12 @@ void PaintLiquidGlassTabPill(
 	auto gloss = QLinearGradient(
 		inner.topLeft(),
 		QPointF(inner.left(), inner.center().y()));
-	gloss.setColorAt(0.0, QColor(255, 255, 255, 52));
+	gloss.setColorAt(0.0, QColor(255, 255, 255, isDark ? 42 : 92));
 	gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.setBrush(gloss);
 	p.drawPath(path);
 
-	DrawSpecularBorder(p, path, inner, 1.0, active * 0.5, r, false);
+	DrawSpecularBorder(p, path, inner, 0.0, active * 0.35, r, false);
 	p.restore();
 }
 
@@ -1926,7 +1923,6 @@ void PaintFrostedBar(
 	if (rect.isEmpty()) {
 		return;
 	}
-	const auto pal = CurrentAccentPalette();
 	const auto alpha = ScaleGlassAlpha(std::clamp(baseAlpha, 96, 236), 68, 224);
 	p.save();
 	p.setClipRect(rect);
@@ -1939,11 +1935,11 @@ void PaintFrostedBar(
 	const bool isDark = IsDarkPalette();
 	auto veil = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	if (isDark) {
-		veil.setColorAt(0.0, QColor(18, 18, 28, alpha));
-		veil.setColorAt(1.0, QColor(9, 9, 15, std::min(232, alpha + 18)));
+		veil.setColorAt(0.0, QColor(28, 28, 30, alpha));
+		veil.setColorAt(1.0, QColor(20, 20, 22, std::min(232, alpha + 18)));
 	} else {
-		veil.setColorAt(0.0, QColor(250, 252, 255, std::clamp(alpha, 132, 198)));
-		veil.setColorAt(1.0, QColor(238, 243, 252, std::clamp(alpha + 14, 146, 212)));
+		veil.setColorAt(0.0, QColor(252, 252, 255, std::clamp(alpha, 138, 204)));
+		veil.setColorAt(1.0, QColor(244, 244, 248, std::clamp(alpha + 14, 152, 218)));
 	}
 	p.fillRect(rect, veil);
 
@@ -1953,20 +1949,15 @@ void PaintFrostedBar(
 			rect.top(),
 			rect.width(),
 			1,
-			isDark ? QColor(255, 255, 255, 36) : QColor(18, 28, 48, 26));
+			isDark ? QColor(255, 255, 255, 28) : QColor(0, 0, 0, 18));
 	}
 	if (bottomSpecularRim) {
-		auto lineGrad = QLinearGradient(rect.bottomLeft(), rect.bottomRight());
-		const auto edgeCol = isDark ? QColor(255, 255, 255, 20) : QColor(18, 28, 48, 22);
-		lineGrad.setColorAt(0.0, edgeCol);
-		lineGrad.setColorAt(0.5, WithAlpha(isDark ? pal.bright : pal.primary, ScaleGlowAlpha(68)));
-		lineGrad.setColorAt(1.0, edgeCol);
 		p.fillRect(
 			rect.left(),
 			rect.bottom(),
 			rect.width(),
 			1,
-			lineGrad);
+			isDark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 18));
 	}
 	p.restore();
 }
@@ -1987,21 +1978,21 @@ void PaintGlassPanel(
 	path.addRoundedRect(inner, r, r);
 
 	const bool isDark = IsDarkPalette();
-	const auto alpha = ScaleGlassAlpha(std::clamp(baseAlpha, 80, 240), isDark ? 58 : 148, isDark ? 224 : 242);
+	const auto alpha = ScaleGlassAlpha(std::clamp(baseAlpha, 80, 240), isDark ? 64 : 158, isDark ? 228 : 244);
 	auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 	if (crimsonAccent) {
-		const auto baseT = isDark ? QColor(20, 20, 32) : QColor(248, 251, 255);
-		const auto baseB = isDark ? QColor(10, 10, 18) : QColor(232, 239, 250);
-		const auto topCol = MixColors(baseT, pal.primary, isDark ? 0.55 : 0.24);
-		const auto botCol = MixColors(baseB, isDark ? pal.deep : pal.primary, isDark ? 0.45 : 0.18);
+		const auto baseT = isDark ? QColor(32, 32, 36) : QColor(250, 252, 255);
+		const auto baseB = isDark ? QColor(20, 20, 24) : QColor(238, 242, 250);
+		const auto topCol = MixColors(baseT, pal.primary, isDark ? 0.52 : 0.22);
+		const auto botCol = MixColors(baseB, isDark ? pal.deep : pal.primary, isDark ? 0.42 : 0.16);
 		fill.setColorAt(0.0, WithAlpha(topCol, std::min(238, alpha + 28)));
 		fill.setColorAt(1.0, WithAlpha(botCol, std::min(244, alpha + 36)));
 	} else if (isDark) {
-		fill.setColorAt(0.0, QColor(26, 26, 40, alpha));
-		fill.setColorAt(1.0, QColor(12, 12, 20, std::min(238, alpha + 18)));
+		fill.setColorAt(0.0, QColor(34, 34, 38, alpha));
+		fill.setColorAt(1.0, QColor(22, 22, 25, std::min(238, alpha + 18)));
 	} else {
-		fill.setColorAt(0.0, QColor(254, 255, 255, std::max(210, alpha)));
-		fill.setColorAt(1.0, QColor(241, 245, 252, std::max(224, alpha + 14)));
+		fill.setColorAt(0.0, QColor(255, 255, 255, std::max(216, alpha)));
+		fill.setColorAt(1.0, QColor(246, 246, 250, std::max(228, alpha + 14)));
 	}
 
 	p.save();
@@ -2013,7 +2004,7 @@ void PaintGlassPanel(
 	auto sheen = QLinearGradient(
 		inner.topLeft(),
 		QPointF(inner.left(), inner.top() + inner.height() * 0.44));
-	sheen.setColorAt(0.0, QColor(255, 255, 255, (crimsonAccent || !isDark) ? 62 : 26));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, (crimsonAccent || !isDark) ? 58 : 22));
 	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.setBrush(sheen);
 	p.drawPath(path);
@@ -2089,24 +2080,25 @@ void PaintGlassDialogRow(
 		const auto localGeo = QRect(QPoint(0, 0), geometry.size());
 		const auto inset = (localGeo.width() > 96) ? 6.0 : 4.0;
 		const auto card = QRectF(localGeo).adjusted(inset, 2.0, -inset, -2.0);
-		const auto radius = (card.height() < 44.0) ? 12.0 : 16.0;
+		const auto radius = (card.height() < 44.0) ? 12.0 : 14.0;
 		const auto inner = card.adjusted(0.5, 0.5, -0.5, -0.5);
 		const auto r = std::min({ radius, inner.width() * 0.5, inner.height() * 0.5 });
 		QPainterPath path;
 		path.addRoundedRect(inner, r, r);
 
 		if (active) {
-			auto fill = QLinearGradient(inner.topLeft(), inner.bottomRight());
+			// Authentic Apple iOS selected chat capsule (clean System Blue fill, zero left vertical bar).
+			auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 			if (isDark) {
-				const auto topCol = MixColors(pal.primary, pal.bright, 0.16);
-				const auto botCol = MixColors(pal.deep, QColor(12, 12, 20), 0.24);
-				fill.setColorAt(0.0, WithAlpha(topCol, 198));
-				fill.setColorAt(1.0, WithAlpha(botCol, 224));
-			} else {
 				const auto topCol = MixColors(pal.primary, pal.bright, 0.10);
+				const auto botCol = MixColors(pal.primary, pal.deep, 0.32);
+				fill.setColorAt(0.0, WithAlpha(topCol, 224));
+				fill.setColorAt(1.0, WithAlpha(botCol, 238));
+			} else {
+				const auto topCol = MixColors(pal.primary, pal.bright, 0.08);
 				const auto botCol = pal.deep;
-				fill.setColorAt(0.0, WithAlpha(topCol, 226));
-				fill.setColorAt(1.0, WithAlpha(botCol, 240));
+				fill.setColorAt(0.0, WithAlpha(topCol, 232));
+				fill.setColorAt(1.0, WithAlpha(botCol, 244));
 			}
 			cp.setPen(Qt::NoPen);
 			cp.setBrush(fill);
@@ -2114,52 +2106,26 @@ void PaintGlassDialogRow(
 
 			auto sheen = QLinearGradient(
 				inner.topLeft(),
-				QPointF(inner.left(), inner.top() + inner.height() * 0.45));
-			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 54 : 68));
+				QPointF(inner.left(), inner.top() + inner.height() * 0.42));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 40 : 54));
 			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 			cp.setBrush(sheen);
 			cp.drawPath(path);
 
-			auto leftGlow = QLinearGradient(
-				QPointF(inner.left(), inner.center().y()),
-				QPointF(inner.left() + std::min(inner.width() * 0.42, 92.0), inner.center().y()));
-			leftGlow.setColorAt(0.0, WithAlpha(QColor(255, 255, 255), ScaleGlowAlpha(46)));
-			leftGlow.setColorAt(0.45, WithAlpha(pal.bright, ScaleGlowAlpha(22)));
-			leftGlow.setColorAt(1.0, WithAlpha(pal.primary, 0));
-			cp.setBrush(leftGlow);
-			cp.drawPath(path);
-
-			if (card.height() >= 20.0) {
-				const auto pillW = 3.2;
-				const auto pillH = std::min(card.height() * 0.52, 28.0);
-				const auto pill = QRectF(
-					card.left() + 4.0,
-					card.center().y() - pillH * 0.5,
-					pillW,
-					pillH);
-				auto pillGrad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-				pillGrad.setColorAt(0.0, QColor(255, 255, 255, 244));
-				pillGrad.setColorAt(0.45, WithAlpha(pal.bright, 255));
-				pillGrad.setColorAt(1.0, QColor(255, 255, 255, 210));
-				cp.setPen(Qt::NoPen);
-				cp.setBrush(pillGrad);
-				cp.drawRoundedRect(pill, 1.6, 1.6);
-			}
-
-			DrawSpecularBorder(cp, path, inner, 1.0, 0.35, r, false);
+			DrawSpecularBorder(cp, path, inner, 0.45, 0.20, r, false);
 		} else {
 			auto fill = QLinearGradient(inner.topLeft(), inner.bottomLeft());
 			if (isDark) {
-				fill.setColorAt(0.0, QColor(255, 255, 255, 20));
-				fill.setColorAt(1.0, QColor(255, 255, 255, 8));
+				fill.setColorAt(0.0, QColor(255, 255, 255, 18));
+				fill.setColorAt(1.0, QColor(255, 255, 255, 10));
 			} else {
-				fill.setColorAt(0.0, WithAlpha(pal.primary, 22));
-				fill.setColorAt(1.0, WithAlpha(pal.primary, 10));
+				fill.setColorAt(0.0, QColor(0, 0, 0, 12));
+				fill.setColorAt(1.0, QColor(0, 0, 0, 7));
 			}
 			cp.setPen(Qt::NoPen);
 			cp.setBrush(fill);
 			cp.drawPath(path);
-			DrawSpecularBorder(cp, path, inner, 0.15, 0.25, r, false);
+			DrawSpecularBorder(cp, path, inner, 0.0, 0.15, r, false);
 		}
 	}
 
@@ -2230,52 +2196,37 @@ void PaintGlassBubbleRim(
 		auto hq = PainterHighQualityEnabler(target);
 
 		const auto hasTopRounded = (tl > 0. || tr > 0.);
-		target.save();
-		target.setClipPath(path);
 		if (hasTopRounded) {
+			target.save();
+			target.setClipPath(path);
 			auto sheen = QLinearGradient(
 				bounds.topLeft(),
-				QPointF(bounds.left(), bounds.top() + std::min(34., bounds.height() * 0.28)));
-			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? (outbg ? 30 : 18) : (outbg ? 64 : 84)));
-			sheen.setColorAt(0.5, QColor(255, 255, 255, isDark ? (outbg ? 10 : 5) : 22));
+				QPointF(bounds.left(), bounds.top() + std::min(28., bounds.height() * 0.24)));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? (outbg ? 24 : 12) : (outbg ? 48 : 64)));
+			sheen.setColorAt(0.5, QColor(255, 255, 255, isDark ? (outbg ? 8 : 4) : 16));
 			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 			target.fillRect(bounds, sheen);
+			target.restore();
 		}
 
-		if (outbg) {
-			auto jewelBounce = QLinearGradient(
-				QPointF(bounds.left(), bounds.bottom() - std::min(28., bounds.height() * 0.34)),
-				bounds.bottomRight());
-			jewelBounce.setColorAt(0.0, WithAlpha(pal.primary, 0));
-			jewelBounce.setColorAt(1.0, WithAlpha(isDark ? pal.bright : pal.primary, ScaleGlowAlpha(34)));
-			target.fillRect(bounds, jewelBounce);
-		} else {
-			auto softBounce = QLinearGradient(
-				QPointF(bounds.left(), bounds.bottom() - std::min(22., bounds.height() * 0.28)),
-				bounds.bottomLeft());
-			softBounce.setColorAt(0.0, WithAlpha(pal.bright, 0));
-			softBounce.setColorAt(1.0, WithAlpha(isDark ? pal.bright : pal.primary, ScaleGlowAlpha(16)));
-			target.fillRect(bounds, softBounce);
-		}
-		target.restore();
-
+		// Authentic Apple iOS 26 neutral crystal bubble specular rim (ZERO colored bottom-right tint).
 		const auto tallFactor = (bounds.height() > 260.) ? 0.72 : 1.0;
 		auto penGrad = QLinearGradient(bounds.topLeft(), bounds.bottomRight());
 		if (selected) {
-			penGrad.setColorAt(0.0, WithAlpha(isDark ? pal.bright : pal.primary, 206));
-			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(142)));
+			penGrad.setColorAt(0.0, WithAlpha(isDark ? pal.bright : pal.primary, 196));
+			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(132)));
 		} else if (outbg) {
-			penGrad.setColorAt(0.0, isDark ? QColor(255, 255, 255, int(124 * tallFactor)) : QColor(255, 255, 255, int(144 * tallFactor)));
-			penGrad.setColorAt(0.38, WithAlpha(isDark ? pal.bright : pal.primary, ScaleGlowAlpha(86)));
-			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(66)));
+			penGrad.setColorAt(0.0, QColor(255, 255, 255, int((isDark ? 88 : 112) * tallFactor)));
+			penGrad.setColorAt(0.42, QColor(255, 255, 255, isDark ? 26 : 38));
+			penGrad.setColorAt(1.0, QColor(255, 255, 255, isDark ? 32 : 44));
 		} else if (isDark) {
-			penGrad.setColorAt(0.0, QColor(255, 255, 255, int(74 * tallFactor)));
-			penGrad.setColorAt(0.42, QColor(255, 255, 255, 24));
-			penGrad.setColorAt(1.0, WithAlpha(pal.bright, ScaleGlowAlpha(58)));
+			penGrad.setColorAt(0.0, QColor(255, 255, 255, int(48 * tallFactor)));
+			penGrad.setColorAt(0.45, QColor(255, 255, 255, 16));
+			penGrad.setColorAt(1.0, QColor(255, 255, 255, 22));
 		} else {
-			penGrad.setColorAt(0.0, QColor(20, 32, 56, int(36 * tallFactor)));
-			penGrad.setColorAt(0.45, QColor(20, 32, 56, 16));
-			penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(48)));
+			penGrad.setColorAt(0.0, QColor(0, 0, 0, int(16 * tallFactor)));
+			penGrad.setColorAt(0.50, QColor(0, 0, 0, 10));
+			penGrad.setColorAt(1.0, QColor(0, 0, 0, 14));
 		}
 		target.setBrush(Qt::NoBrush);
 		target.setPen(QPen(QBrush(penGrad), 1.0));
@@ -2315,6 +2266,12 @@ void PaintGlassBubbleRim(
 		if (listIt != cache.lru.begin()) {
 			cache.lru.splice(cache.lru.begin(), cache.lru, listIt);
 		}
+		return;
+	}
+
+	// Zero-allocation scroll guard: avoid allocating new QImage sprites mid-scroll on cache miss.
+	if (xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, crl::now())))) {
+		paintRim(p, rect);
 		return;
 	}
 
@@ -2360,7 +2317,6 @@ void PaintGlassServicePillRim(
 	if (rect.width() < 8 || rect.height() < 8 || InBackdropCapture()) {
 		return;
 	}
-	const auto pal = CurrentAccentPalette();
 	const auto r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
 	const auto clampedRadius = std::min({
 		qreal(radius),
@@ -2370,9 +2326,9 @@ void PaintGlassServicePillRim(
 	const bool isDark = IsDarkPalette();
 	auto hq = PainterHighQualityEnabler(p);
 	auto penGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
-	penGrad.setColorAt(0.0, isDark ? QColor(255, 255, 255, 76) : QColor(18, 28, 48, 36));
-	penGrad.setColorAt(0.5, isDark ? QColor(255, 255, 255, 22) : QColor(18, 28, 48, 16));
-	penGrad.setColorAt(1.0, WithAlpha(pal.primary, ScaleGlowAlpha(60)));
+	penGrad.setColorAt(0.0, isDark ? QColor(255, 255, 255, 72) : QColor(255, 255, 255, 190));
+	penGrad.setColorAt(0.5, isDark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 14));
+	penGrad.setColorAt(1.0, isDark ? QColor(255, 255, 255, 34) : QColor(255, 255, 255, 120));
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(penGrad), 1.0));
 	p.drawRoundedRect(r, clampedRadius, clampedRadius);
@@ -2387,7 +2343,6 @@ void PaintProfileTopBarBackdrop(
 	if (rect.isEmpty()) {
 		return;
 	}
-	const auto pal = CurrentAccentPalette();
 	const bool isDark = IsDarkPalette();
 	const auto baseBg = st::boxDividerBg->c;
 	p.save();
@@ -2405,30 +2360,22 @@ void PaintProfileTopBarBackdrop(
 
 	auto baseGrad = QLinearGradient(rect.topLeft(), rect.bottomLeft());
 	if (isDark) {
-		baseGrad.setColorAt(0.0, MixColors(QColor(13, 12, 18), pal.deep, 0.22));
-		baseGrad.setColorAt(0.55, QColor(11, 10, 16));
-		baseGrad.setColorAt(1.0, QColor(7, 7, 11));
+		baseGrad.setColorAt(0.0, QColor(24, 24, 26));
+		baseGrad.setColorAt(0.55, QColor(14, 14, 16));
+		baseGrad.setColorAt(1.0, QColor(0, 0, 0));
 	} else {
-		baseGrad.setColorAt(0.0, MixColors(baseBg, pal.bright, 0.14));
-		baseGrad.setColorAt(0.55, MixColors(baseBg, QColor(246, 249, 254), 0.55));
+		baseGrad.setColorAt(0.0, QColor(248, 248, 252));
+		baseGrad.setColorAt(0.55, QColor(244, 244, 249));
 		baseGrad.setColorAt(1.0, baseBg);
 	}
 	p.fillRect(rect, baseGrad);
-
-	auto accentGlow = QLinearGradient(
-		QPointF(rect.left(), rect.top()),
-		QPointF(rect.right(), rect.bottom()));
-	accentGlow.setColorAt(0.0, WithAlpha(isDark ? pal.primary : pal.bright, ScaleGlowAlpha(isDark ? 72 : 54)));
-	accentGlow.setColorAt(0.52, WithAlpha(isDark ? pal.deep : pal.primary, ScaleGlowAlpha(24)));
-	accentGlow.setColorAt(1.0, WithAlpha(baseBg, 0));
-	p.fillRect(rect, accentGlow);
 
 	p.fillRect(
 		rect.left(),
 		rect.bottom(),
 		rect.width(),
 		1,
-		isDark ? QColor(255, 255, 255, 22) : QColor(18, 28, 48, 20));
+		isDark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 16));
 	p.restore();
 }
 

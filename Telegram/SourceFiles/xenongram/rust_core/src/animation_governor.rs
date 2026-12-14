@@ -58,14 +58,8 @@ pub extern "C" fn xg_anim_lottie_pace_ms(active_count: u32, now_ms: u64) -> u32 
     let scrolling_recently = last_scroll != 0 && now_ms.saturating_sub(last_scroll) < 180;
 
     if scrolling_recently {
-        // Prioritize silky 60fps scroll responsiveness when user is actively scrolling past stickers.
-        if active_count >= 10 {
-            return 60;
-        }
-        if active_count >= 3 {
-            return 45;
-        }
-        return 33;
+        // Freeze/slow heavy animations while actively scrolling so 100% of CPU goes to 60fps scroll.
+        return 110;
     }
 
     match active_count {
@@ -95,8 +89,8 @@ pub extern "C" fn xg_anim_quantize_emoji_ms(
         let pressure = xg_anim_current_pressure();
         let last_scroll = LAST_SCROLL_MS.load(Ordering::Relaxed);
         let scrolling = last_scroll != 0 && now_ms.saturating_sub(last_scroll) < 180;
-        if scrolling && pressure >= 12 {
-            50
+        if scrolling {
+            110
         } else if pressure >= 36 || active_bunches >= 18 {
             42
         } else if pressure >= 18 || active_bunches >= 8 {
@@ -154,7 +148,7 @@ pub extern "C" fn xg_anim_max_sticker_inits_per_frame(now_ms: u64) -> u32 {
         return if pressure >= 8 { 0 } else { 1 };
     }
     if xg_anim_is_scrolling(now_ms) {
-        return if pressure >= 18 { 0 } else { 1 };
+        return 0;
     }
     if pressure >= 30 {
         1
@@ -172,7 +166,7 @@ pub extern "C" fn xg_anim_can_start_media_decode(now_ms: u64) -> bool {
     if WINDOW_MINIMIZED.load(Ordering::Relaxed) {
         return false;
     }
-    if xg_anim_is_scrolling(now_ms) && xg_anim_current_pressure() >= 8 {
+    if xg_anim_is_scrolling(now_ms) {
         return false;
     }
     true

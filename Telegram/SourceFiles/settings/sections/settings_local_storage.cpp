@@ -1281,16 +1281,15 @@ void LocalStorage::ClearButton::paintEvent(QPaintEvent *e) {
 	if (!disabled) {
 		p.save();
 		const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-		const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
 		auto gloss = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.center().y()));
-		gloss.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 68 : 42));
+		gloss.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 60 : 36));
 		gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setBrush(gloss);
 		p.drawRoundedRect(rf, radius, radius);
 
 		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-		rim.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 142 : 96));
-		rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 118));
+		rim.setColorAt(0.0, QColor(255, 255, 255, isOver() ? 132 : 88));
+		rim.setColorAt(1.0, QColor(255, 255, 255, 44));
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(QBrush(rim), 1.0));
 		p.drawRoundedRect(rf, radius, radius);
@@ -1463,7 +1462,7 @@ void LocalStorage::Row::paintEvent(QPaintEvent *e) {
 			p,
 			QRectF(rect()).adjusted(6., 2., -6., -2.),
 			10.,
-			true,
+			false,
 			isDown() ? 142 : 96);
 	}
 	paintRipple(p, 0, 0);

@@ -3453,6 +3453,7 @@ add_custom_command(
         "${xenongram_rust_manifest}"
         "${src_loc}/xenongram/rust_core/src/lib.rs"
         "${src_loc}/xenongram/rust_core/src/animation_governor.rs"
+        "${src_loc}/xenongram/rust_core/src/anti_doxx.rs"
         "${src_loc}/xenongram/rust_core/src/cpu_features.rs"
         "${src_loc}/xenongram/rust_core/src/dc_ping.rs"
         "${src_loc}/xenongram/rust_core/src/deleted_archive.rs"
@@ -3473,7 +3474,7 @@ add_custom_command(
         "${src_loc}/xenongram/rust_core/src/text_search.rs"
         "${src_loc}/xenongram/rust_core/src/ton.rs"
         "${src_loc}/xenongram/rust_core/xenongram_rust.h"
-    COMMENT "Building Xenongram native Rust core (xenongram_core v0.5)"
+    COMMENT "Building Xenongram native Rust core (xenongram_core v0.6)"
     VERBATIM
 )
 

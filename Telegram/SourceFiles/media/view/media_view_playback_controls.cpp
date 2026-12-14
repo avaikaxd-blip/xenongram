@@ -551,15 +551,14 @@ void PlaybackControls::paintEvent(QPaintEvent *e) {
 		rf.width() * 0.5,
 		rf.height() * 0.5,
 	});
-	const auto pal = Xenongram::Theme::CurrentAccentPalette();
 	p.save();
 	PainterHighQualityEnabler hq(p);
 	QPainterPath path;
 	path.addRoundedRect(rf, rad, rad);
 
 	auto fill = QLinearGradient(rf.topLeft(), rf.bottomLeft());
-	fill.setColorAt(0.0, QColor(24, 26, 38, 206));
-	fill.setColorAt(1.0, QColor(10, 11, 18, 228));
+	fill.setColorAt(0.0, QColor(36, 36, 40, 212));
+	fill.setColorAt(1.0, QColor(22, 22, 26, 230));
 	p.setPen(Qt::NoPen);
 	p.setBrush(fill);
 	p.drawPath(path);
@@ -567,15 +566,15 @@ void PlaybackControls::paintEvent(QPaintEvent *e) {
 	auto sheen = QLinearGradient(
 		rf.topLeft(),
 		QPointF(rf.left(), rf.top() + rf.height() * 0.44));
-	sheen.setColorAt(0.0, QColor(255, 255, 255, 36));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, 32));
 	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 	p.setBrush(sheen);
 	p.drawPath(path);
 
 	auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-	rim.setColorAt(0.0, QColor(255, 255, 255, 112));
-	rim.setColorAt(0.45, QColor(255, 255, 255, 28));
-	rim.setColorAt(1.0, QColor(pal.bright.red(), pal.bright.green(), pal.bright.blue(), 86));
+	rim.setColorAt(0.0, QColor(255, 255, 255, 108));
+	rim.setColorAt(0.45, QColor(255, 255, 255, 26));
+	rim.setColorAt(1.0, QColor(255, 255, 255, 48));
 	p.setBrush(Qt::NoBrush);
 	p.setPen(QPen(QBrush(rim), 1.0));
 	p.drawPath(path);

@@ -48,83 +48,73 @@ unsafe fn vibrancy_row_avx2(
     let mut x = 0usize;
     let ptr = row.as_mut_ptr();
 
-    let v_sat = _mm256_set1_epi16(sat as i16);
-    let v_con = _mm256_set1_epi16(con as i16);
-    let v_128 = _mm256_set1_epi16(128);
+    // True 32-bit AVX2 SIMD (8 BGRA pixels per 256-bit vector, ZERO i16 overflow!).
+    let v_mask = _mm256_set1_epi32(0xFF);
+    let v_alpha = _mm256_set1_epi32(0xFF00_0000u32 as i32);
+    let v_sat = _mm256_set1_epi32(sat);
+    let v_con = _mm256_set1_epi32(con);
+    let v_128 = _mm256_set1_epi32(128);
     let v_zero = _mm256_setzero_si256();
-    let v_255 = _mm256_set1_epi16(255);
-    let v_54 = _mm256_set1_epi16(54);
-    let v_183 = _mm256_set1_epi16(183);
-    let v_19 = _mm256_set1_epi16(19);
-    let v_inv_ta = _mm256_set1_epi16((255 - ta) as i16);
-    let v_tr_ta = _mm256_set1_epi16((tr * ta + 128) as i16);
-    let v_tg_ta = _mm256_set1_epi16((tg * ta + 128) as i16);
-    let v_tb_ta = _mm256_set1_epi16((tb * ta + 128) as i16);
+    let v_255 = _mm256_set1_epi32(255);
+    let v_54 = _mm256_set1_epi32(54);
+    let v_183 = _mm256_set1_epi32(183);
+    let v_19 = _mm256_set1_epi32(19);
+    let v_inv_ta = _mm256_set1_epi32(255 - ta);
+    let v_tr_ta = _mm256_set1_epi32(tr * ta + 128);
+    let v_tg_ta = _mm256_set1_epi32(tg * ta + 128);
+    let v_tb_ta = _mm256_set1_epi32(tb * ta + 128);
+    let v_257 = _mm256_set1_epi32(257);
     let do_con = con != 256;
     let do_tint = ta > 0;
 
-    // Process 8 BGRA pixels per iteration (32 bytes).
     while x + 8 <= w_px {
-        let off = x * 4;
-        // Load 8 pixels into scalar/SIMD unpack (deinterleave B,G,R into 16-bit lanes).
-        let mut b_arr = [0i16; 16];
-        let mut g_arr = [0i16; 16];
-        let mut r_arr = [0i16; 16];
-        for i in 0..8 {
-            let p = ptr.add(off + i * 4);
-            b_arr[i] = *p as i16;
-            g_arr[i] = *p.add(1) as i16;
-            r_arr[i] = *p.add(2) as i16;
-        }
-        let vb0 = _mm256_loadu_si256(b_arr.as_ptr() as *const __m256i);
-        let vg0 = _mm256_loadu_si256(g_arr.as_ptr() as *const __m256i);
-        let vr0 = _mm256_loadu_si256(r_arr.as_ptr() as *const __m256i);
+        let p = ptr.add(x * 4) as *mut __m256i;
+        let pix = _mm256_loadu_si256(p as *const __m256i);
 
-        // BT.709 integer luma: (54*R + 183*G + 19*B) >> 8
-        let luma_sum = _mm256_add_epi16(
-            _mm256_add_epi16(_mm256_mullo_epi16(vr0, v_54), _mm256_mullo_epi16(vg0, v_183)),
-            _mm256_mullo_epi16(vb0, v_19),
+        let vb0 = _mm256_and_si256(pix, v_mask);
+        let vg0 = _mm256_and_si256(_mm256_srli_epi32(pix, 8), v_mask);
+        let vr0 = _mm256_and_si256(_mm256_srli_epi32(pix, 16), v_mask);
+
+        // Exact BT.709 integer luma in i32: (54*R + 183*G + 19*B) >> 8 (max 65280, never overflows).
+        let luma_sum = _mm256_add_epi32(
+            _mm256_add_epi32(_mm256_mullo_epi32(vr0, v_54), _mm256_mullo_epi32(vg0, v_183)),
+            _mm256_mullo_epi32(vb0, v_19),
         );
-        let vluma = _mm256_srli_epi16(luma_sum, 8);
+        let vluma = _mm256_srai_epi32(luma_sum, 8);
 
-        // Saturation: luma + (((ch - luma) * sat) >> 8)
-        let dr = _mm256_sub_epi16(vr0, vluma);
-        let dg = _mm256_sub_epi16(vg0, vluma);
-        let db = _mm256_sub_epi16(vb0, vluma);
-        let mut vr = _mm256_add_epi16(vluma, _mm256_srai_epi16(_mm256_mullo_epi16(dr, v_sat), 8));
-        let mut vg = _mm256_add_epi16(vluma, _mm256_srai_epi16(_mm256_mullo_epi16(dg, v_sat), 8));
-        let mut vb = _mm256_add_epi16(vluma, _mm256_srai_epi16(_mm256_mullo_epi16(db, v_sat), 8));
+        // Saturation in i32: luma + (((ch - luma) * sat) >> 8)
+        let dr = _mm256_sub_epi32(vr0, vluma);
+        let dg = _mm256_sub_epi32(vg0, vluma);
+        let db = _mm256_sub_epi32(vb0, vluma);
+        let mut vr = _mm256_add_epi32(vluma, _mm256_srai_epi32(_mm256_mullo_epi32(dr, v_sat), 8));
+        let mut vg = _mm256_add_epi32(vluma, _mm256_srai_epi32(_mm256_mullo_epi32(dg, v_sat), 8));
+        let mut vb = _mm256_add_epi32(vluma, _mm256_srai_epi32(_mm256_mullo_epi32(db, v_sat), 8));
 
         if do_con {
-            vr = _mm256_add_epi16(v_128, _mm256_srai_epi16(_mm256_mullo_epi16(_mm256_sub_epi16(vr, v_128), v_con), 8));
-            vg = _mm256_add_epi16(v_128, _mm256_srai_epi16(_mm256_mullo_epi16(_mm256_sub_epi16(vg, v_128), v_con), 8));
-            vb = _mm256_add_epi16(v_128, _mm256_srai_epi16(_mm256_mullo_epi16(_mm256_sub_epi16(vb, v_128), v_con), 8));
+            vr = _mm256_add_epi32(v_128, _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_sub_epi32(vr, v_128), v_con), 8));
+            vg = _mm256_add_epi32(v_128, _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_sub_epi32(vg, v_128), v_con), 8));
+            vb = _mm256_add_epi32(v_128, _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_sub_epi32(vb, v_128), v_con), 8));
         }
 
-        vr = _mm256_min_epi16(_mm256_max_epi16(vr, v_zero), v_255);
-        vg = _mm256_min_epi16(_mm256_max_epi16(vg, v_zero), v_255);
-        vb = _mm256_min_epi16(_mm256_max_epi16(vb, v_zero), v_255);
+        vr = _mm256_min_epi32(_mm256_max_epi32(vr, v_zero), v_255);
+        vg = _mm256_min_epi32(_mm256_max_epi32(vg, v_zero), v_255);
+        vb = _mm256_min_epi32(_mm256_max_epi32(vb, v_zero), v_255);
 
         if do_tint {
-            // (c * inv_ta + tc * ta + 128) >> 8  (ultra-fast exact approx within 1 LSB)
-            vr = _mm256_srli_epi16(_mm256_add_epi16(_mm256_mullo_epi16(vr, v_inv_ta), v_tr_ta), 8);
-            vg = _mm256_srli_epi16(_mm256_add_epi16(_mm256_mullo_epi16(vg, v_inv_ta), v_tg_ta), 8);
-            vb = _mm256_srli_epi16(_mm256_add_epi16(_mm256_mullo_epi16(vb, v_inv_ta), v_tb_ta), 8);
-            vr = _mm256_min_epi16(vr, v_255);
-            vg = _mm256_min_epi16(vg, v_255);
-            vb = _mm256_min_epi16(vb, v_255);
+            // Exact div255_round: ((c * inv_ta + tc * ta + 128) * 257) >> 16
+            vr = _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vr, v_inv_ta), v_tr_ta), v_257), 16);
+            vg = _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vg, v_inv_ta), v_tg_ta), v_257), 16);
+            vb = _mm256_srai_epi32(_mm256_mullo_epi32(_mm256_add_epi32(_mm256_mullo_epi32(vb, v_inv_ta), v_tb_ta), v_257), 16);
+            vr = _mm256_min_epi32(_mm256_max_epi32(vr, v_zero), v_255);
+            vg = _mm256_min_epi32(_mm256_max_epi32(vg, v_zero), v_255);
+            vb = _mm256_min_epi32(_mm256_max_epi32(vb, v_zero), v_255);
         }
 
-        _mm256_storeu_si256(b_arr.as_mut_ptr() as *mut __m256i, vb);
-        _mm256_storeu_si256(g_arr.as_mut_ptr() as *mut __m256i, vg);
-        _mm256_storeu_si256(r_arr.as_mut_ptr() as *mut __m256i, vr);
-        for i in 0..8 {
-            let p = ptr.add(off + i * 4);
-            *p = b_arr[i] as u8;
-            *p.add(1) = g_arr[i] as u8;
-            *p.add(2) = r_arr[i] as u8;
-            *p.add(3) = 255;
-        }
+        let packed = _mm256_or_si256(
+            _mm256_or_si256(vb, _mm256_slli_epi32(vg, 8)),
+            _mm256_or_si256(_mm256_slli_epi32(vr, 16), v_alpha),
+        );
+        _mm256_storeu_si256(p, packed);
         x += 8;
     }
 
@@ -256,11 +246,10 @@ pub extern "C" fn xg_liquid_glass_process_rgba(
                     } as usize;
                     let src_off = (sy * w + sx) * 4;
                     let dst_off = x * 4;
-                    let sx_r = (sx + 1).min(w - 1);
-                    let sx_b = sx.saturating_sub(1);
-                    drow[dst_off] = tmp[(sy * w + sx_b) * 4];
+                    // Pure optical lens refraction (no chromatic red/blue channel split).
+                    drow[dst_off] = tmp[src_off];
                     drow[dst_off + 1] = tmp[src_off + 1];
-                    drow[dst_off + 2] = tmp[(sy * w + sx_r) * 4 + 2];
+                    drow[dst_off + 2] = tmp[src_off + 2];
                     drow[dst_off + 3] = 255;
                 };
 
@@ -546,7 +535,7 @@ pub extern "C" fn xg_build_accent_palette(base_argb: u32, out_5_argb: *mut u32) 
         return false;
     }
     let base = if (base_argb >> 24) == 0 {
-        0xFFD6_2240u32
+        0xFF0A_84FFu32
     } else {
         0xFF00_0000u32 | (base_argb & 0x00FF_FFFFu32)
     };

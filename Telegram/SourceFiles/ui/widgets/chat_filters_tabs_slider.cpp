@@ -320,7 +320,9 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 				== ChatsFiltersTabsMode::IconsOnly)
 				? 0
 				: section.label.maxWidth();
-			const auto activeFg = Xenongram::Theme::CurrentAccentPalette().contrastFg;
+			const auto activeFg = Xenongram::Theme::IsDarkPalette()
+				? QColor(255, 255, 255)
+				: QColor(17, 17, 20);
 			const auto labelColor = anim::color(_st.labelFg->c, activeFg, active);
 			p.setPen(labelColor);
 			if (icon) {

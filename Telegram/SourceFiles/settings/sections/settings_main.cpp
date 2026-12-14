@@ -205,7 +205,7 @@ Cover::Cover(
 		this,
 		20.,
 		[] { return st::boxDividerBg->c; },
-		true);
+		false);
 
 	_userpic->setVideoAllowed(true);
 	_userpic->switchChangePhotoOverlay(_user->isSelf(), [=](
@@ -799,7 +799,7 @@ void Main::setupContent() {
 			}
 		};
 
-		addGlassCard(true, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
+		addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
 			b.addButton({
 				.id = u"main/xenon-settings"_q,
 				.title = rpl::single(QStringLiteral("Настройки Xenongram")),

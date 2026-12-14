@@ -45,6 +45,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/boxes/confirm_box.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+
+#include <QtCore/QTimer>
 #include "ui/controls/tabbed_search.h"
 #include "ui/effects/animations.h"
 #include "ui/effects/path_shift_gradient.h"
@@ -485,6 +487,7 @@ void StickersListWidget::visibleTopBottomUpdated(
 		_lastScrolledAt = now;
 		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, now)));
 		_repaintSetsIds.clear();
+		_updateItemsTimer.callOnce(145);
 		update();
 	}
 	if (_section == Section::Featured) {
@@ -2056,11 +2059,12 @@ void StickersListWidget::paintStickers(Painter &p, QRect clip) {
 		: &_selected);
 
 	const auto now = crl::now();
-	_paintDecoderInitsRemaining = int(xg_anim_max_sticker_inits_per_frame(
-		uint64_t(std::max<crl::time>(0, now))));
+	const auto nowU64 = uint64_t(std::max<crl::time>(0, now));
+	_paintDecoderInitsRemaining = int(xg_anim_max_sticker_inits_per_frame(nowU64));
 	const auto paused = On(PowerSaving::kStickersPanel)
 		|| this->paused()
-		|| xg_anim_is_window_minimized();
+		|| xg_anim_is_window_minimized()
+		|| xg_anim_is_scrolling(nowU64);
 	if (sets.empty()
 		&& _searchShortcutSets.empty()
 		&& _section == Section::Search) {
@@ -2688,8 +2692,9 @@ void StickersListWidget::paintSticker(
 	const auto premium = document->isPremiumSticker();
 	const auto isLottie = document->sticker()->isLottie();
 	const auto isWebm = document->sticker()->isWebm();
-	const auto scrollingRecently = (_lastScrolledAt > 0)
-		&& (now - _lastScrolledAt < kMinAfterScrollDelay);
+	const auto scrollingRecently = ((_lastScrolledAt > 0)
+		&& (now - _lastScrolledAt < kMinAfterScrollDelay))
+		|| xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)));
 	if (!scrollingRecently && !paused) {
 		const auto needLottie = isLottie && !sticker.lottie && media->loaded();
 		const auto needWebm = isWebm
@@ -2708,6 +2713,8 @@ void StickersListWidget::paintSticker(
 				_updateItemsTimer.callOnce(16);
 			}
 		}
+	} else if (scrollingRecently && !_updateItemsTimer.isActive()) {
+		_updateItemsTimer.callOnce(145);
 	}
 
 	const auto row = int((index / _columnCount));
@@ -2744,7 +2751,9 @@ void StickersListWidget::paintSticker(
 			sticker.savedFrame.setDevicePixelRatio(style::DevicePixelRatio());
 			sticker.savedFrameFor = _singleSize;
 		}
-		set.lottiePlayer->unpause(sticker.lottie);
+		if (!paused) {
+			set.lottiePlayer->unpause(sticker.lottie);
+		}
 	} else if (sticker.webm && sticker.webm->started()) {
 		const auto frame = sticker.webm->current(
 			{ .frame = size, .keepAlpha = true },

@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_instance.h"
 #include "media/streaming/media_streaming_instance.h"
 #include "media/streaming/media_streaming_player.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "media/streaming/media_streaming_utility.h"
 #include "media/view/media_view_open_common.h"
 #include "media/view/media_view_playback_progress.h"
@@ -668,7 +669,8 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 		&& !_streamed
 		&& !activeRoundPlaying
 		&& !_seeking
-		&& !fullHiddenBySpoiler;
+		&& !fullHiddenBySpoiler
+		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.ms)));
 	const auto shouldBePlaying = !autoplayUnderCursor() || underCursor(true);
 	if (!shouldBePlaying && _videoTimestamp != 0) {
 		const_cast<Gif*>(this)->stopAnimation();
@@ -762,7 +764,7 @@ void Gif::draw(Painter &p, const PaintContext &context) const {
 			if (_seeking) {
 				_seekLastFrame = frame.image;
 			}
-			if (!paused) {
+			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.ms)))) {
 				streamed->markFrameShown();
 			}
 		}
@@ -1793,7 +1795,8 @@ void Gif::drawGrouped(
 	const auto autoplay = autoplayEligible(!_smallGroupPart);
 	const auto canStartPlay = autoplay
 		&& !_streamed
-		&& !fullHiddenBySpoiler;
+		&& !fullHiddenBySpoiler
+		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context.ms)));
 	const auto shouldBePlaying = !autoplayUnderCursor()
 		|| underCursor(!_smallGroupPart);
 	if (!shouldBePlaying && _videoTimestamp != 0) {
@@ -1863,7 +1866,7 @@ void Gif::drawGrouped(
 			p.drawImage(geometry, streamed->frame(request));
 			const auto paused = context.paused
 				|| (autoplayUnderCursor() && !underCursor(!_smallGroupPart));
-			if (!paused) {
+			if (!paused && !xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, context.ms)))) {
 				streamed->markFrameShown();
 			}
 		}

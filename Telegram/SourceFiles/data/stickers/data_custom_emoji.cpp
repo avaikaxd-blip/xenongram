@@ -924,10 +924,15 @@ void CustomEmojiManager::repaintLater(
 		? crl::time(33)
 		: crl::time(((request.duration + 15) / 16) * 16);
 	const auto now = crl::now();
+	uint32_t totalInstances = 1;
+	for (const auto &[dur, b] : _repaints) {
+		(void)dur;
+		totalInstances += uint32_t(b.instances.size());
+	}
 	const auto alignedWhen = crl::time(xg_anim_quantize_emoji_ms(
 		uint64_t(std::max<crl::time>(0, now)),
 		uint64_t(std::max<crl::time>(0, request.when)),
-		uint32_t(_repaints.size() + 1)));
+		totalInstances));
 	auto &bunch = _repaints[quantizedDuration];
 	if (bunch.when > 0) {
 		for (const auto &already : bunch.instances) {
@@ -1042,6 +1047,10 @@ void CustomEmojiManager::invokeRepaints() {
 		return;
 	}
 	const auto now = crl::now();
+	if (xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)))) {
+		_repaintTimer.callOnce(135);
+		return;
+	}
 	auto repaint = std::vector<base::weak_ptr<Ui::CustomEmoji::Instance>>();
 	for (auto i = begin(_repaints); i != end(_repaints);) {
 		if (i->second.when > now) {

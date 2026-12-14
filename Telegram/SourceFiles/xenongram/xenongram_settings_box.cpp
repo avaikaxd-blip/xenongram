@@ -697,7 +697,7 @@ private:
 		dl->setContentsMargins(12, 12, 12, 12);
 		dl->setSpacing(9);
 
-		dl->addWidget(MakeSectionHeading(QStringLiteral("LIQUID GLASS 2.0"), designCard));
+		dl->addWidget(MakeSectionHeading(QStringLiteral("LIQUID GLASS"), designCard));
 
 		auto *colorRow = new QHBoxLayout();
 		colorRow->setSpacing(10);
@@ -741,14 +741,14 @@ private:
 		auto *chipsFlow = new XenonFlowLayout(chipsHost, 6, 6);
 		struct AccentPreset { const char *name; QColor color; };
 		const std::array<AccentPreset, 8> presets = {{
-			{ "Рубин", QColor(214, 34, 64) },
-			{ "Неон", QColor(0, 198, 255) },
-			{ "Аметист", QColor(148, 86, 255) },
-			{ "Изумруд", QColor(16, 185, 129) },
-			{ "Золото", QColor(245, 158, 11) },
-			{ "Роза", QColor(236, 72, 153) },
-			{ "Сапфир", QColor(59, 130, 246) },
-			{ "Серебро", QColor(148, 163, 184) },
+			{ "iOS Синий", QColor(10, 132, 255) },
+			{ "Зелёный", QColor(48, 209, 88) },
+			{ "Индиго", QColor(94, 92, 230) },
+			{ "Фиолет", QColor(191, 90, 242) },
+			{ "Янтарь", QColor(255, 159, 10) },
+			{ "Коралл", QColor(255, 55, 95) },
+			{ "Небо", QColor(100, 210, 255) },
+			{ "Графит", QColor(142, 142, 147) },
 		}};
 		for (const auto &pr : presets) {
 			auto *chip = new QPushButton(QString::fromUtf8(pr.name), chipsHost);
@@ -872,9 +872,9 @@ private:
 			});
 			glassFlow->addWidget(b);
 		};
-		addGlassPreset(QStringLiteral("Кристалл"), 78, 115, 138, 2, 120);
-		addGlassPreset(QStringLiteral("Баланс"), 66, 100, 125, 2, 105);
-		addGlassPreset(QStringLiteral("Матовый"), 34, 135, 105, 1, 75);
+		addGlassPreset(QStringLiteral("Кристалл"), 76, 110, 125, 1, 90);
+		addGlassPreset(QStringLiteral("Баланс"), 64, 100, 118, 1, 75);
+		addGlassPreset(QStringLiteral("Матовый"), 36, 130, 105, 0, 55);
 
 		auto *resetBtn = new QPushButton(QStringLiteral("Сбросить"), glassBtnHost);
 		resetBtn->setObjectName(QStringLiteral("XenonDangerBtn"));

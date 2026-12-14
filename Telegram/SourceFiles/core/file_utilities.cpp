@@ -24,6 +24,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_extensions.h"
 #include "ui/toast/toast.h"
 #include "ui/delayed_activation.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "mainwindow.h"
 
 #include <QtCore/QCoreApplication>
@@ -181,9 +182,23 @@ void OpenUrl(const QString &url) {
 }
 
 void OpenUrlWithOwnAutoLogin(const QString &url) {
-	crl::on_main([=] {
+	// Passive Anti-Doxx: strip tracking query parameters (?si=, utm_*, fbclid, igsh, etc.).
+	auto cleanUrl = url;
+	const QByteArray utf8 = url.toUtf8();
+	if (!utf8.isEmpty()) {
+		const XgByteBuffer res = xg_antidoxx_clean_url_utf8(
+			reinterpret_cast<const uint8_t*>(utf8.constData()),
+			size_t(utf8.size()));
+		if (res.ptr && res.len > 0) {
+			cleanUrl = QString::fromUtf8(
+				reinterpret_cast<const char*>(res.ptr),
+				int(res.len));
+		}
+		xg_buffer_free(res);
+	}
+	crl::on_main([cleanUrl] {
 		Ui::PreventDelayedActivation();
-		Platform::File::UnsafeOpenUrl(url);
+		Platform::File::UnsafeOpenUrl(cleanUrl);
 	});
 }
 

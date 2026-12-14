@@ -1383,10 +1383,10 @@ std::unique_ptr<Ui::RpWidget> TextErrorSendRestriction(
 				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, raw);
 			}
 			Xenongram::Theme::LiquidGlassStyle glassStyle;
-			glassStyle.radius = std::min(18., pill.height() * 0.5);
-			glassStyle.baseAlpha = 114;
+			glassStyle.radius = pill.height() * 0.5;
+			glassStyle.baseAlpha = 108;
 			glassStyle.drawCaustic = true;
-			glassStyle.drawCrimsonEdge = true;
+			glassStyle.drawCrimsonEdge = false;
 			Xenongram::Theme::PaintLiquidGlassSurface(
 				p,
 				pill,

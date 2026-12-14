@@ -2556,9 +2556,9 @@ void SetupXenongramAppearance(
 			int glow;
 		};
 		const std::array<GlassPreset, 3> presets = {{
-			{ QStringLiteral("Кристалл"), QStringLiteral("74% · 125%"), 74, 125 },
-			{ QStringLiteral("Баланс"), QStringLiteral("60% · 105%"), 60, 105 },
-			{ QStringLiteral("Матовый"), QStringLiteral("34% · 75%"), 34, 75 },
+			{ QStringLiteral("Кристалл"), QStringLiteral("76% · 90%"), 76, 90 },
+			{ QStringLiteral("Баланс"), QStringLiteral("64% · 75%"), 64, 75 },
+			{ QStringLiteral("Матовый"), QStringLiteral("36% · 55%"), 36, 55 },
 		}};
 		const int cardH = style::ConvertScale(54);
 		const auto row = container->add(
@@ -2629,12 +2629,12 @@ void SetupXenongramAppearance(
 		st::settingsButton,
 		{ &st::menuIconRestore }
 	)->addClickHandler([=] {
-		Xenongram::Theme::SetGlassTransparencyPercent(66, true);
-		Xenongram::Theme::SetGlassGlowPercent(105, true);
-		transLabel->setText(QStringLiteral("66%"));
-		transSlider->setValue((66 - 15) / 70.);
-		glowLabel->setText(QStringLiteral("105%"));
-		glowSlider->setValue((105 - 35) / 125.);
+		Xenongram::Theme::SetGlassTransparencyPercent(64, true);
+		Xenongram::Theme::SetGlassGlowPercent(75, true);
+		transLabel->setText(QStringLiteral("64%"));
+		transSlider->setValue((64 - 15) / 70.);
+		glowLabel->setText(QStringLiteral("75%"));
+		glowSlider->setValue((75 - 35) / 125.);
 		applyGlobalAccent(Xenongram::Theme::DefaultAccentColor(), true);
 	});
 	Ui::AddSkip(container);

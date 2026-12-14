@@ -111,8 +111,8 @@ const auto kXenonRipple = QColor(0x2E, 0x2E, 0x3A);
 const auto kXenonBorder = QColor(0x26, 0x26, 0x30);
 const auto kXenonText = QColor(0xF4, 0xF4, 0xF6);
 const auto kXenonSubText = QColor(0x94, 0x94, 0xA3);
-const auto kXenonCrimson = QColor(0xC8, 0x1E, 0x3A);
-const auto kXenonCrimsonHover = QColor(0xE1, 0x27, 0x48);
+const auto kXenonCrimson = QColor(0x0A, 0x84, 0xFF);
+const auto kXenonCrimsonHover = QColor(0x3B, 0xA0, 0xFF);
 const auto kXenonCheckBorder = QColor(0x52, 0x52, 0x62);
 
 [[nodiscard]] QImage RenderPeerAvatar(not_null<PeerData*> peer, int size = kAvatarRenderSize) {

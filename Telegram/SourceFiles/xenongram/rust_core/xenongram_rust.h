@@ -426,4 +426,9 @@ bool xg_lottie_transform_vec_f64(
 	double delta,
 	bool multiply);
 
+// v0.6 Passive Always-On Anti-Doxx Privacy Shield (URL tracker & EXIF/GPS/PNG/WebP stripper).
+XgByteBuffer xg_antidoxx_clean_url_utf8(const uint8_t *ptr, size_t len);
+XgByteBuffer xg_antidoxx_clean_text_urls_utf8(const uint8_t *ptr, size_t len);
+XgByteBuffer xg_antidoxx_strip_image_metadata(const uint8_t *data, size_t len);
+
 } // extern "C"

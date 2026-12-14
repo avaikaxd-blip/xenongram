@@ -37,9 +37,39 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/text/text_entity.h" // TextWithEntities.
 #include "ui/item_text_options.h" // Ui::ItemTextOptions.
+#include "xenongram/rust_core/xenongram_rust.h"
 
 namespace Api {
 namespace {
+
+void StripTrackingUrlsPassive(TextWithEntities &twe) {
+	for (auto &entity : twe.entities) {
+		if (entity.type() == EntityType::CustomUrl && !entity.data().isEmpty()) {
+			const QByteArray u = entity.data().toUtf8();
+			const XgByteBuffer res = xg_antidoxx_clean_url_utf8(
+				reinterpret_cast<const uint8_t*>(u.constData()),
+				size_t(u.size()));
+			if (res.ptr && res.len > 0) {
+				entity = EntityInText(
+					EntityType::CustomUrl,
+					entity.offset(),
+					entity.length(),
+					QString::fromUtf8(reinterpret_cast<const char*>(res.ptr), int(res.len)));
+			}
+			xg_buffer_free(res);
+		}
+	}
+	if (twe.entities.empty() && twe.text.contains(u'?')) {
+		const QByteArray utf8 = twe.text.toUtf8();
+		const XgByteBuffer res = xg_antidoxx_clean_text_urls_utf8(
+			reinterpret_cast<const uint8_t*>(utf8.constData()),
+			size_t(utf8.size()));
+		if (res.ptr && res.len > 0) {
+			twe.text = QString::fromUtf8(reinterpret_cast<const char*>(res.ptr), int(res.len));
+		}
+		xg_buffer_free(res);
+	}
+}
 
 void InnerFillMessagePostFlags(
 		const SendOptions &options,
@@ -257,6 +287,7 @@ void SendExistingMedia(
 		message.textWithTags.text,
 		TextUtilities::ConvertTextTagsToEntities(message.textWithTags.tags)
 	};
+	StripTrackingUrlsPassive(caption);
 	TextUtilities::Trim(caption);
 	auto sentEntities = EntitiesToMTP(
 		session,
@@ -1040,6 +1071,7 @@ struct ConfirmedLocalFile {
 		file->caption.text,
 		TextUtilities::ConvertTextTagsToEntities(file->caption.tags)
 	};
+	StripTrackingUrlsPassive(caption);
 	const auto prepareFlags = Ui::ItemTextOptions(
 		history,
 		session->user()).flags;

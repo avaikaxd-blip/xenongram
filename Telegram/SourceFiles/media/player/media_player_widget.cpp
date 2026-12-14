@@ -487,12 +487,12 @@ void Widget::paintEvent(QPaintEvent *e) {
 		return;
 	}
 	Xenongram::Theme::LiquidGlassStyle gs;
-	gs.radius = std::min(19., pillRect.height() * 0.5);
+	gs.radius = pillRect.height() * 0.5;
 	gs.floatingShadow = true;
 	gs.drawCaustic = true;
-	gs.drawCrimsonEdge = true;
-	gs.baseAlpha = 132;
-	gs.hover = _over ? 0.45 : 0.0;
+	gs.drawCrimsonEdge = false;
+	gs.baseAlpha = 124;
+	gs.hover = _over ? 0.35 : 0.0;
 	Xenongram::Theme::PaintLiquidGlassSurface(p, pillRect, this, gs);
 
 	// Dynamic Island Rust harmonic equalizer bars right beside the Play/Pause control.

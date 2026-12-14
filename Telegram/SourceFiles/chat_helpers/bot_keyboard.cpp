@@ -167,17 +167,16 @@ void Style::paintButtonBg(
 		const auto rf = QRectF(ir);
 		const auto outline = Ui::ComplexRoundedRectPath(ir, tl, tr, bl, br);
 		const auto isDark = Xenongram::Theme::IsDarkPalette();
-		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
-		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 34 : 74));
+		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 30 : 72));
 		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 		p.setBrush(sheen);
 		p.setPen(Qt::NoPen);
 		p.drawPath(outline);
 
 		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 76 : 138));
-		rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 74 : 52));
+		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 68 : 148));
+		rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 16));
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(QBrush(rim), 1.0));
 		p.drawPath(outline);

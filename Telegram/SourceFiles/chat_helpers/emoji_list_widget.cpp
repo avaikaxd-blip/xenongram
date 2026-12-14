@@ -29,6 +29,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_session.h"
 #include "emoji_suggestions_data.h"
 #include "emoji_suggestions_helper.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "lang/lang_keys.h"
 #include "layout/layout_position.h"
@@ -1530,6 +1531,14 @@ void EmojiListWidget::repaintCustom(uint64 setId) {
 		return;
 	}
 	const auto now = crl::now();
+	if (xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)))) {
+		_repaintsScheduled.emplace(setId);
+		if (!_coalesceRepaintTimer.isActive()
+			|| _coalesceRepaintTimer.remainingTime() > 145) {
+			_coalesceRepaintTimer.callOnce(145);
+		}
+		return;
+	}
 	const auto sinceLast = now - _lastPaintAt;
 	if (_lastPaintAt > 0 && sinceLast < 42) {
 		_repaintsScheduled.emplace(setId);
@@ -1648,7 +1657,12 @@ void EmojiListWidget::paintExpanding(
 void EmojiListWidget::visibleTopBottomUpdated(
 		int visibleTop,
 		int visibleBottom) {
+	const auto oldTop = getVisibleTop();
 	Inner::visibleTopBottomUpdated(visibleTop, visibleBottom);
+	if (oldTop != getVisibleTop()) {
+		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
+		_coalesceRepaintTimer.callOnce(145);
+	}
 	if (_footer) {
 		_footer->validateSelectedIcon(
 			currentSet(visibleTop),
@@ -1661,8 +1675,12 @@ void EmojiListWidget::visibleTopBottomUpdated(
 void EmojiListWidget::unloadNotSeenCustom(
 		int visibleTop,
 		int visibleBottom) {
+	// Hysteresis margin (320px) stops rapid unload -> re-decode churn during scroll reversals.
+	constexpr auto kKeepMargin = 320;
+	const auto keepTop = visibleTop - kKeepMargin;
+	const auto keepBottom = visibleBottom + kKeepMargin;
 	enumerateSections([&](const SectionInfo &info) {
-		if (info.rowsBottom <= visibleTop || info.rowsTop >= visibleBottom) {
+		if (info.rowsBottom <= keepTop || info.rowsTop >= keepBottom) {
 			unloadCustomIn(info);
 		}
 		return true;
@@ -2243,7 +2261,10 @@ void EmojiListWidget::validateEmojiPaintContext(
 		.size = QSize(_customSingleSize, _customSingleSize),
 		.now = crl::now(),
 		.scale = context.progress,
-		.paused = On(powerSavingFlag()) || paused(),
+		.paused = On(powerSavingFlag())
+			|| paused()
+			|| xg_anim_is_window_minimized()
+			|| xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, crl::now()))),
 		.scaled = context.expanding,
 		.internal = { .forceFirstFrame = (_mode == Mode::BackgroundEmoji) },
 	};

@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_settings.h"
 
 #include "api/api_attached_stickers.h"
@@ -5000,6 +5001,33 @@ void ApiWrap::sendMessage(
 		textWithTags.text,
 		TextUtilities::ConvertTextTagsToEntities(textWithTags.tags)
 	};
+	// Passive Anti-Doxx: strip tracking query parameters from outgoing links.
+	for (auto &entity : left.entities) {
+		if (entity.type() == EntityType::CustomUrl && !entity.data().isEmpty()) {
+			const QByteArray u = entity.data().toUtf8();
+			const XgByteBuffer res = xg_antidoxx_clean_url_utf8(
+				reinterpret_cast<const uint8_t*>(u.constData()),
+				size_t(u.size()));
+			if (res.ptr && res.len > 0) {
+				entity = EntityInText(
+					EntityType::CustomUrl,
+					entity.offset(),
+					entity.length(),
+					QString::fromUtf8(reinterpret_cast<const char*>(res.ptr), int(res.len)));
+			}
+			xg_buffer_free(res);
+		}
+	}
+	if (left.entities.empty() && left.text.contains(u'?')) {
+		const QByteArray utf8 = left.text.toUtf8();
+		const XgByteBuffer res = xg_antidoxx_clean_text_urls_utf8(
+			reinterpret_cast<const uint8_t*>(utf8.constData()),
+			size_t(utf8.size()));
+		if (res.ptr && res.len > 0) {
+			left.text = QString::fromUtf8(reinterpret_cast<const char*>(res.ptr), int(res.len));
+		}
+		xg_buffer_free(res);
+	}
 	auto prepareFlags = Ui::ItemTextOptions(
 		history,
 		_session->user()).flags;

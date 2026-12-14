@@ -3218,17 +3218,14 @@ void TopBar::paintEvent(QPaintEvent *e) {
 				-1.2,
 				1.2,
 				1.2);
-			const auto pal = Xenongram::Theme::CurrentAccentPalette();
 			auto halo = QLinearGradient(
 				haloRect.topLeft(),
 				haloRect.bottomLeft());
-			halo.setColorAt(0.0, QColor(255, 255, 255, 84));
-			auto accentMid = pal.bright;
-			accentMid.setAlpha(104);
-			halo.setColorAt(0.55, accentMid);
-			halo.setColorAt(1.0, QColor(255, 255, 255, 32));
+			halo.setColorAt(0.0, QColor(255, 255, 255, 96));
+			halo.setColorAt(0.55, QColor(255, 255, 255, 34));
+			halo.setColorAt(1.0, QColor(255, 255, 255, 52));
 			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(QBrush(halo), 1.6));
+			p.setPen(QPen(QBrush(halo), 1.4));
 			const auto radius = (_source == Source::Community)
 				? (haloRect.width() * Ui::ForumUserpicRadiusMultiplier())
 				: (haloRect.width() * 0.5);

@@ -525,7 +525,6 @@ void TopBar::paintEvent(QPaintEvent *e) {
 			rect(),
 			RectPart::TopLeft | RectPart::TopRight);
 		if (width() >= 16 && height() >= 16) {
-			const auto pal = Xenongram::Theme::CurrentAccentPalette();
 			const auto isDark = Xenongram::Theme::IsDarkPalette();
 			const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 			const auto rad = std::min({ qreal(_st.radius), rf.width() * 0.5, rf.height() * 0.5 });
@@ -540,15 +539,15 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 			auto hq = PainterHighQualityEnabler(p);
 			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + std::min(28., rf.height() * 0.5)));
-			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 26 : 64));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 24 : 64));
 			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
 			p.setPen(Qt::NoPen);
 			p.setBrush(sheen);
 			p.drawPath(topPath);
 
 			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 64 : 130));
-			rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 68 : 48));
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 64 : 148));
+			rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 16));
 			p.setBrush(Qt::NoBrush);
 			p.setPen(QPen(QBrush(rim), 1.0));
 			p.drawPath(topPath);

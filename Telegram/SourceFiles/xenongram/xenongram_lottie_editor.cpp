@@ -2306,8 +2306,8 @@ QJsonObject BuildTemplateEmojiDoc(
 		const QColor &primary,
 		const QColor &secondary,
 		const QString &label) {
-	const QColor pCol = primary.isValid() ? primary : QColor(214, 34, 64);
-	const QColor sCol = secondary.isValid() ? secondary : QColor(245, 76, 108);
+	const QColor pCol = primary.isValid() ? primary : QColor(10, 132, 255);
+	const QColor sCol = secondary.isValid() ? secondary : QColor(90, 200, 250);
 	const QColor darkCore(
 		std::max(10, pCol.red() / 5),
 		std::max(10, pCol.green() / 5),

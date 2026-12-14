@@ -165,8 +165,8 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 		glassStyle.hover = hovered;
 		glassStyle.floatingShadow = false;
 		glassStyle.drawCaustic = true;
-		glassStyle.drawCrimsonEdge = true;
-		glassStyle.baseAlpha = 114;
+		glassStyle.drawCrimsonEdge = false;
+		glassStyle.baseAlpha = 108;
 		Xenongram::Theme::PaintLiquidGlassSurface(
 			p,
 			QRectF(rect()),
@@ -275,7 +275,8 @@ void TopBarActionButton::onStateChanged(
 }
 
 QImage TopBarActionButton::prepareRippleMask() const {
-	return Ui::RippleAnimation::RoundRectMask(size(), st::boxRadius);
+	const auto r = int(std::min(16., std::min(width(), height()) * 0.42));
+	return Ui::RippleAnimation::RoundRectMask(size(), std::max(8, r));
 }
 
 QPoint TopBarActionButton::prepareRippleStartPosition() const {

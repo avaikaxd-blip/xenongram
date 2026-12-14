@@ -1809,9 +1809,7 @@ void ListWidget::visibleTopBottomUpdated(
 	const auto scrolledUp = (visibleTop < _visibleTop);
 	if (visibleTop != _visibleTop && !initializing) {
 		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
-		if (xg_anim_current_pressure() >= 8) {
-			_deferredDecodeTimer.callOnce(140);
-		}
+		_deferredDecodeTimer.callOnce(145);
 	}
 	_visibleTop = visibleTop;
 	_visibleBottom = visibleBottom;

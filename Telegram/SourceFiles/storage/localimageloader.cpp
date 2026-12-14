@@ -42,8 +42,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/attach/attach_prepare.h"
 #include "ui/image/image_prepare.h"
 #include "window/themes/window_theme_preview.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #include <QtCore/QBuffer>
+#include <QtCore/QFile>
 #include <QtGui/QImageWriter>
 
 namespace {
@@ -179,6 +181,22 @@ struct PreparedFileThumbnail {
 	}) | ranges::to_vector;
 }
 
+[[nodiscard]] QByteArray StripImageMetadataPassive(const QByteArray &raw) {
+	if (raw.size() < 12) {
+		return {};
+	}
+	const XgByteBuffer res = xg_antidoxx_strip_image_metadata(
+		reinterpret_cast<const uint8_t*>(raw.constData()),
+		size_t(raw.size()));
+	if (res.ptr && res.len > 0) {
+		QByteArray cleaned(reinterpret_cast<const char*>(res.ptr), int(res.len));
+		xg_buffer_free(res);
+		return cleaned;
+	}
+	xg_buffer_free(res);
+	return {};
+}
+
 [[nodiscard]] QByteArray ComputePhotoJpegBytes(
 		QImage &full,
 		const QByteArray &bytes,
@@ -187,13 +205,16 @@ struct PreparedFileThumbnail {
 		&& (bytes.size()
 			<= full.width() * full.height() * kRecompressAfterBpp / 8)
 		&& (format == u"jpeg"_q)) {
-		if (!Images::IsProgressiveJpeg(bytes)) {
-			if (const auto result = Images::MakeProgressiveJpeg(bytes)
+		// Passive Anti-Doxx: losslessly strip EXIF / GPS / XMP / Camera / Comment chunks.
+		const auto stripped = StripImageMetadataPassive(bytes);
+		const auto &safeBytes = stripped.isEmpty() ? bytes : stripped;
+		if (!Images::IsProgressiveJpeg(safeBytes)) {
+			if (const auto result = Images::MakeProgressiveJpeg(safeBytes)
 				; !result.isEmpty()) {
 				return result;
 			}
 		} else {
-			return bytes;
+			return safeBytes;
 		}
 	}
 
@@ -1244,6 +1265,30 @@ void FileLoadTask::process(ProcessArgs &&args) {
 			MTP_int(_dcId),
 			MTP_vector<MTPDocumentAttribute>(attributes));
 	} else if (_type != SendMediaType::Photo) {
+		// Passive Anti-Doxx: losslessly strip EXIF / GPS / PNG text / WebP metadata
+		// even when images are sent uncompressed as files.
+		const bool isStripImageMime = !isRound
+			&& (filemime == u"image/jpeg"_q
+				|| filemime == u"image/jpg"_q
+				|| filemime == u"image/png"_q
+				|| filemime == u"image/webp"_q)
+			&& filesize > 12
+			&& filesize <= 32 * 1024 * 1024;
+		if (isStripImageMime) {
+			QByteArray rawImg = _content;
+			if (rawImg.isEmpty() && !_filepath.isEmpty()) {
+				QFile f(_filepath);
+				if (f.open(QIODevice::ReadOnly)) {
+					rawImg = f.readAll();
+				}
+			}
+			if (auto cleaned = StripImageMetadataPassive(rawImg); !cleaned.isEmpty()) {
+				_content = std::move(cleaned);
+				_filepath.clear();
+				filesize = _content.size();
+				_result->filesize = std::min(filesize, qint64(UINT_MAX));
+			}
+		}
 		document = MTP_document(
 			MTP_flags(0),
 			MTP_long(_id),

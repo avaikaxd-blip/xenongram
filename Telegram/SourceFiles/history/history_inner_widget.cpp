@@ -32,6 +32,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "chat_helpers/stickers_emoji_pack.h"
 #include "core/application.h"
 #include "xenongram/rust_core/xenongram_rust.h"
+
+#include <QtCore/QTimer>
 #include "core/click_handler_types.h"
 #include "core/file_utilities.h"
 #include "core/phone_click_handler.h"
@@ -4729,6 +4731,16 @@ void HistoryInner::visibleAreaUpdated(int top, int bottom) {
 	auto scrolledUp = (top < _visibleAreaTop);
 	if (top != _visibleAreaTop && _visibleAreaBottom > _visibleAreaTop) {
 		xg_anim_notify_scroll(uint64_t(std::max<crl::time>(0, crl::now())));
+		auto *wakeup = findChild<QTimer*>(QStringLiteral("xgHistScrollWake"));
+		if (!wakeup) {
+			wakeup = new QTimer(this);
+			wakeup->setObjectName(QStringLiteral("xgHistScrollWake"));
+			wakeup->setSingleShot(true);
+			QObject::connect(wakeup, &QTimer::timeout, this, [this] {
+				update();
+			});
+		}
+		wakeup->start(145);
 	}
 	_visibleAreaTop = top;
 	_visibleAreaBottom = bottom;

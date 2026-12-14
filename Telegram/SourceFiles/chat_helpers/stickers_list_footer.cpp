@@ -31,6 +31,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/rect_part.h"
 
 #include "styles/style_chat_helpers.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtWidgets/QApplication>
@@ -670,7 +671,9 @@ void StickersListFooter::paint(
 	}
 
 	const auto now = crl::now();
-	const auto paused = _paused();
+	const auto paused = _paused()
+		|| xg_anim_is_window_minimized()
+		|| xg_anim_is_scrolling(uint64_t(std::max<crl::time>(0, now)));
 	p.setPen(st::windowFg);
 	enumerateVisibleIcons([&](const IconInfo &info) {
 		paintSetIcon(p, context, info, now, paused);
@@ -725,11 +728,10 @@ void StickersListFooter::paintSelectionBg(
 		auto hq = PainterHighQualityEnabler(p);
 		const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
 		const auto rad = std::min(rf.height() * 0.5, qreal(area) * 0.5);
-		const auto pal = Xenongram::Theme::CurrentAccentPalette();
 		const auto isDark = Xenongram::Theme::IsDarkPalette();
 		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 88 : 148));
-		rim.setColorAt(1.0, QColor(pal.primary.red(), pal.primary.green(), pal.primary.blue(), isDark ? 104 : 74));
+		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 92 : 178));
+		rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 22));
 		p.setBrush(Qt::NoBrush);
 		p.setPen(QPen(QBrush(rim), 1.0));
 		p.drawRoundedRect(rf, rad, rad);
@@ -1313,7 +1315,9 @@ void StickersListFooter::paintSetIcon(
 		: QPoint();
 	if (icon.sticker) {
 		icon.ensureMediaCreated();
-		const_cast<StickersListFooter*>(this)->validateIconAnimation(icon);
+		if (!paused) {
+			const_cast<StickersListFooter*>(this)->validateIconAnimation(icon);
+		}
 	}
 	if (context.expanding) {
 		if (icon.custom) {

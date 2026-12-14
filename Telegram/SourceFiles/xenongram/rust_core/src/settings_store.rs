@@ -8,14 +8,14 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
 
 const MAGIC_XGS1: &[u8; 4] = b"XGS1";
-const VERSION_XGS1: u16 = 2;
+const VERSION_XGS1: u16 = 3;
 
-const DEFAULT_ACCENT: u32 = 0xFFD6_2240;
-const DEFAULT_TRANSPARENCY_PCT: i32 = 66;
+const DEFAULT_ACCENT: u32 = 0xFF0A_84FF;
+const DEFAULT_TRANSPARENCY_PCT: i32 = 64;
 const DEFAULT_BLUR_PCT: i32 = 100;
-const DEFAULT_VIBRANCY_PCT: i32 = 135;
-const DEFAULT_REFRACT_PX: i32 = 2;
-const DEFAULT_GLOW_PCT: i32 = 105;
+const DEFAULT_VIBRANCY_PCT: i32 = 118;
+const DEFAULT_REFRACT_PX: i32 = 1;
+const DEFAULT_GLOW_PCT: i32 = 75;
 
 static GHOST_DONT_READ: AtomicBool = AtomicBool::new(false);
 static GHOST_ALWAYS_OFFLINE: AtomicBool = AtomicBool::new(false);
@@ -35,7 +35,7 @@ static GLASS_BLUR_PCT: AtomicI32 = AtomicI32::new(DEFAULT_BLUR_PCT);
 static GLASS_VIBRANCY_PCT: AtomicI32 = AtomicI32::new(DEFAULT_VIBRANCY_PCT);
 static GLASS_REFRACT_PX: AtomicI32 = AtomicI32::new(DEFAULT_REFRACT_PX);
 static GLASS_GLOW_PCT: AtomicI32 = AtomicI32::new(DEFAULT_GLOW_PCT);
-static ADAPTIVE_CHAT_TINT: AtomicBool = AtomicBool::new(true);
+static ADAPTIVE_CHAT_TINT: AtomicBool = AtomicBool::new(false);
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -207,7 +207,7 @@ pub extern "C" fn xg_cfg_reset_design_defaults() {
     GLASS_VIBRANCY_PCT.store(DEFAULT_VIBRANCY_PCT, Ordering::Release);
     GLASS_REFRACT_PX.store(DEFAULT_REFRACT_PX, Ordering::Release);
     GLASS_GLOW_PCT.store(DEFAULT_GLOW_PCT, Ordering::Release);
-    ADAPTIVE_CHAT_TINT.store(true, Ordering::Release);
+    ADAPTIVE_CHAT_TINT.store(false, Ordering::Release);
 }
 
 #[no_mangle]
@@ -294,16 +294,23 @@ pub extern "C" fn xg_settings_load(path_utf8: *const c_char) -> bool {
     BYPASS_NO_FORWARDS.store((flags & (1 << 4)) != 0, Ordering::Release);
     ANTIDELETE_ENABLED.store((flags & (1 << 5)) != 0, Ordering::Release);
     ANTIDELETE_SELF.store((flags & (1 << 6)) != 0, Ordering::Release);
-    HAS_EXPLICIT_ACCENT.store((flags & (1 << 7)) != 0, Ordering::Release);
-    ADAPTIVE_CHAT_TINT.store((flags & (1 << 8)) != 0, Ordering::Release);
-
     TIME_DISPLAY_MODE.store(read_i32(10).clamp(0, 2), Ordering::Release);
     ANTIDELETE_TRANSPARENCY.store(read_i32(14).clamp(15, 90), Ordering::Release);
-    ACCENT_ARGB.store(0xFF00_0000 | (read_u32(18) & 0x00FF_FFFF), Ordering::Release);
-    GLASS_TRANSPARENCY_PCT.store(read_i32(22).clamp(15, 85), Ordering::Release);
-    GLASS_BLUR_PCT.store(read_i32(26).clamp(25, 150), Ordering::Release);
-    GLASS_VIBRANCY_PCT.store(read_i32(30).clamp(80, 165), Ordering::Release);
-    GLASS_REFRACT_PX.store(read_i32(34).clamp(0, 4), Ordering::Release);
-    GLASS_GLOW_PCT.store(read_i32(38).clamp(35, 160), Ordering::Release);
+
+    if ver >= 3 {
+        HAS_EXPLICIT_ACCENT.store((flags & (1 << 7)) != 0, Ordering::Release);
+        ADAPTIVE_CHAT_TINT.store((flags & (1 << 8)) != 0, Ordering::Release);
+        ACCENT_ARGB.store(0xFF00_0000 | (read_u32(18) & 0x00FF_FFFF), Ordering::Release);
+        GLASS_TRANSPARENCY_PCT.store(read_i32(22).clamp(15, 85), Ordering::Release);
+        GLASS_BLUR_PCT.store(read_i32(26).clamp(25, 150), Ordering::Release);
+        GLASS_VIBRANCY_PCT.store(read_i32(30).clamp(80, 165), Ordering::Release);
+        GLASS_REFRACT_PX.store(read_i32(34).clamp(0, 4), Ordering::Release);
+        GLASS_GLOW_PCT.store(read_i32(38).clamp(35, 160), Ordering::Release);
+    } else {
+        // v2 -> v3 upgrade: preserve all Ghost/Privacy/Anti-Delete/Time prefs while
+        // switching cleanly to authentic iPhone iOS 26 System Blue Liquid Glass defaults.
+        xg_cfg_reset_design_defaults();
+        let _ = xg_settings_save(path_utf8);
+    }
     true
 }

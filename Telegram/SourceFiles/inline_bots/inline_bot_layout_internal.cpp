@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/text/format_values.h"
 #include "ui/cached_round_corners.h"
 #include "ui/painter.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -193,6 +194,8 @@ void Gif::paint(Painter &p, const QRect &clip, const PaintContext *context) cons
 		&& !_gif
 		&& !_gif.isBad()
 		&& !_inlineOverCap
+		&& !context->paused
+		&& xg_anim_can_start_media_decode(uint64_t(std::max<crl::time>(0, context->ms)))
 		&& CanPlayInline(document)) {
 		auto that = const_cast<Gif*>(this);
 		that->_gif = preview.makeAnimation([=](

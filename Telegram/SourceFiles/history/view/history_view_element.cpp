@@ -303,10 +303,9 @@ void KeyboardStyle::paintButtonBg(
 			painter.setBrush(sheen);
 			painter.drawPath(path);
 
-			const auto acc = Xenongram::Theme::CurrentAccentPalette().primary;
 			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 76 : 138));
-			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), isDark ? 68 : 48));
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 68 : 148));
+			rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 16));
 			painter.setBrush(Qt::NoBrush);
 			painter.setPen(QPen(QBrush(rim), 1.0));
 			painter.drawPath(path);
