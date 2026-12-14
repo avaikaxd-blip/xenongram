@@ -38,6 +38,9 @@ This file is part of Xenongram (based on Telegram Desktop).
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif // __GLIBC__
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif // __linux__
 
 namespace Xenongram {
 namespace {
@@ -217,6 +220,10 @@ void ConfigureLowRamStartup() {
 	mallopt(M_TRIM_THRESHOLD, 256 * 1024);
 	mallopt(M_TOP_PAD, 64 * 1024);
 #endif // __GLIBC__
+#ifdef __linux__
+	// Snappy 50us timer slack when active for crisp 60/120Hz frame delivery.
+	prctl(PR_SET_TIMERSLACK, 50000UL, 0, 0, 0);
+#endif // __linux__
 }
 
 void ConfigureQtCaches() {
@@ -328,6 +335,10 @@ void SetWindowMinimizedState(bool minimized) {
 	Ui::SetAnimationsMinimized(minimized);
 	Media::Clip::SetMinimizedPaused(minimized);
 	if (minimized) {
+#ifdef __linux__
+		// Coalesce kernel timer interrupts to 50ms when minimized -> ~0% idle CPU wakeups.
+		prctl(PR_SET_TIMERSLACK, 50000000UL, 0, 0, 0);
+#endif // __linux__
 		if (GlobalGovernorTimer) {
 			GlobalGovernorTimer->stop();
 		}
@@ -336,6 +347,9 @@ void SetWindowMinimizedState(bool minimized) {
 		}
 		ForceDeepMinimizeFlush();
 	} else {
+#ifdef __linux__
+		prctl(PR_SET_TIMERSLACK, 50000UL, 0, 0, 0);
+#endif // __linux__
 		QPixmapCache::setCacheLimit(kDefaultPixmapCacheLimitKb);
 		if (GlobalGovernorTimer && !GlobalGovernorTimer->isActive()) {
 			GlobalGovernorTimer->start();

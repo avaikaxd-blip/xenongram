@@ -408,6 +408,12 @@ public:
 	void setXenongramDeleted(bool deleted) noexcept {
 		_isXenongramDeleted = deleted;
 	}
+	[[nodiscard]] int16 xenongramDateMsec() const noexcept {
+		return _dateMsec;
+	}
+	void setXenongramDateMsec(int16 msec) noexcept {
+		_dateMsec = msec;
+	}
 	void applyEdition(HistoryMessageEdition &&edition);
 	void applyXenongramFakeExtras(
 		TimeId editDate,
@@ -847,6 +853,7 @@ private:
 	// Service-styled regular messages still accept ordinary content updates.
 	bool _isServiceMessage = false;
 	bool _isXenongramDeleted = false;
+	int16 _dateMsec = -1;
 
 	MessageGroupId _groupId = MessageGroupId();
 	EffectId _effectId = 0;

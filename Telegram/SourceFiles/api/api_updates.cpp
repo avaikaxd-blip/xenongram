@@ -18,6 +18,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_user_names.h"
 #include "api/api_user_privacy.h"
 #include "apiwrap.h"
+#include "xenongram/xenongram_settings.h"
 #include "base/unixtime.h"
 #include "calls/calls_instance.h"
 #include "chat_helpers/emoji_interactions.h"
@@ -1083,7 +1084,8 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	});
 
 	const auto &config = _session->serverConfig();
-	bool isOnline = Core::App().hasActiveWindow(&session());
+	const bool forceOffline = Xenongram::Settings::GhostAlwaysOffline();
+	bool isOnline = forceOffline ? false : Core::App().hasActiveWindow(&session());
 	int updateIn = config.onlineUpdatePeriod;
 	Assert(updateIn >= 0);
 	if (isOnline) {
@@ -1103,6 +1105,7 @@ void Updates::updateOnline(crl::time lastNonIdleTime, bool gotOtherOffline) {
 	}
 	auto ms = crl::now();
 	if (isOnline != _lastWasOnline
+		|| (forceOffline && (_lastSetOnline == 0 || _lastSetOnline + config.onlineUpdatePeriod <= ms))
 		|| (isOnline && _lastSetOnline + config.onlineUpdatePeriod <= ms)
 		|| (isOnline && gotOtherOffline)) {
 		api().request(base::take(_onlineRequest)).cancel();

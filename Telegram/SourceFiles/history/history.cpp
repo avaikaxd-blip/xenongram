@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_media_types.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
+#include "xenongram/xenongram_settings.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "data/data_replies_list.h"
@@ -635,6 +636,18 @@ not_null<HistoryItem*> History::createItem(
 	const auto result = message.match([&](const auto &data) {
 		return makeMessage(id, data, localFlags);
 	});
+	if (newMessage) {
+		result->setXenongramDateMsec(Xenongram::Settings::CaptureLiveMessageMs(
+			uint64_t(peer->id.value),
+			int64_t(result->id.bare)));
+	} else {
+		const auto savedMs = Xenongram::Settings::LookupMessageMs(
+			uint64_t(peer->id.value),
+			int64_t(result->id.bare));
+		if (savedMs >= 0) {
+			result->setXenongramDateMsec(savedMs);
+		}
+	}
 	if (newMessage && result->out() && result->isRegular()) {
 		session().topPeers().increment(peer, result->date());
 		if (result->starsPaid()) {

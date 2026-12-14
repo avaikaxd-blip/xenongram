@@ -40,6 +40,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+#include "xenongram/xenongram_settings.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
 #include "data/data_session.h"
@@ -7502,6 +7503,9 @@ void ConfirmSendNowSelectedItems(not_null<ListWidget*> widget) {
 CopyRestrictionType CopyRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		HistoryItem *item) {
+	if (Xenongram::Settings::BypassNoForwards()) {
+		return CopyRestrictionType::None;
+	}
 	return (peer->allowsForwarding() && (!item || !item->forbidsForward()))
 		? CopyRestrictionType::None
 		: peer->isUser()
@@ -7514,6 +7518,9 @@ CopyRestrictionType CopyRestrictionTypeFor(
 CopyRestrictionType CopyMediaRestrictionTypeFor(
 		not_null<PeerData*> peer,
 		not_null<HistoryItem*> item) {
+	if (Xenongram::Settings::BypassNoForwards() && !item->forbidsSaving()) {
+		return CopyRestrictionType::None;
+	}
 	if (const auto all = CopyRestrictionTypeFor(peer, item)
 		; all != CopyRestrictionType::None) {
 		return all;

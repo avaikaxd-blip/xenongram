@@ -15,6 +15,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "core/mime_type.h"
 #include "data/stickers/data_stickers.h"
 #include "data/data_document_media.h"
+#include "xenongram/xenongram_settings.h"
 #include "data/data_document_resolver.h"
 #include "data/data_reply_preview.h"
 #include "data/data_session.h"
@@ -1102,6 +1103,10 @@ void DocumentData::setForbidsFileSave() {
 }
 
 bool DocumentData::forbidsFileSave() const {
+	if (Xenongram::Settings::SaveSelfDestructMedia()
+		|| Xenongram::Settings::BypassNoForwards()) {
+		return false;
+	}
 	return (_flags & Flag::FileSaveForbidden);
 }
 

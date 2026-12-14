@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "base/event_filter.h"
 #include "platform/platform_specific.h"
+#include "xenongram/xenongram_settings.h"
 
 namespace Core {
 
@@ -58,6 +59,10 @@ void ScreenshotProtection::addReason(
 }
 
 bool ScreenshotProtection::activeFor(not_null<QWidget*> window) const {
+	if (Xenongram::Settings::BypassNoForwards()
+		|| Xenongram::Settings::SaveSelfDestructMedia()) {
+		return false;
+	}
 	for (const auto &[id, reason] : _reasons) {
 		if (reason.active && reason.window == window.get()) {
 			return true;

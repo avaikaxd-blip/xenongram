@@ -33,6 +33,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_item_components.h"
 #include "history/history_item_helpers.h"
 #include "iv/iv_rich_page.h"
+#include "xenongram/xenongram_settings.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
 #include "xenongram/xenongram_deleted_store.h"
@@ -197,6 +198,9 @@ void Histories::clearAll() {
 }
 
 void Histories::readInbox(not_null<History*> history) {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		return;
+	}
 	DEBUG_LOG(("Reading: readInbox called."));
 	if (history->lastServerMessageKnown()) {
 		const auto last = history->lastServerMessage();
@@ -274,6 +278,9 @@ void Histories::readInboxTill(
 		not_null<History*> history,
 		MsgId tillId,
 		bool force) {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		return;
+	}
 	Expects(IsServerMsgId(tillId) || (!tillId && !force));
 
 	DEBUG_LOG(("Reading: readInboxTill %1, force %2."
@@ -695,6 +702,10 @@ void Histories::reportDelivery(not_null<HistoryItem*> item) {
 }
 
 void Histories::reportPendingDeliveries() {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		_pendingDeliveryReport.clear();
+		return;
+	}
 	auto &pending = _pendingDeliveryReport;
 	for (auto i = begin(pending); i != end(pending);) {
 		auto &[peer, ids] = *i;
@@ -764,6 +775,11 @@ void Histories::sendReadRequests() {
 }
 
 void Histories::sendReadRequest(not_null<History*> history, State &state) {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		state.willReadTill = 0;
+		state.willReadWhen = 0;
+		return;
+	}
 	Expects(state.willReadTill > state.sentReadTill);
 
 	const auto tillId = state.sentReadTill = base::take(state.willReadTill);
@@ -1250,6 +1266,9 @@ int Histories::sendPreparedMessage(
 					const MTP::Response &response) {
 				api->applyUpdates(result, randomId);
 				done(result, response);
+				if (Xenongram::Settings::GhostAlwaysOffline()) {
+					api->request(MTPaccount_UpdateStatus(MTP_boolTrue())).send();
+				}
 				finish();
 			}).fail([=](
 					const MTP::Error &error,

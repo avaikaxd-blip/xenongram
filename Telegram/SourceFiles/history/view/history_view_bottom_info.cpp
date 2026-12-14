@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "window/window_session_controller.h"
 #include "xenongram/xenongram_deleted_store.h"
+#include "xenongram/xenongram_settings.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_credits.h"
@@ -550,20 +551,37 @@ void BottomInfo::layoutDateText() {
 		: QString();
 	const auto author = _data.author;
 	const auto prefix = !author.isEmpty() ? u", "_q : QString();
+	const auto formatBubbleTime = [&](const QTime &t) -> QString {
+		const auto mode = Xenongram::Settings::TimeDisplayMode();
+		if (mode == Xenongram::Settings::TimeFormatMode::Milliseconds) {
+			const int ms = (_data.dateMsec >= 0 && _data.dateMsec < 1000)
+				? int(_data.dateMsec)
+				: 0;
+			return t.toString(QStringLiteral("HH:mm:ss"))
+				+ QStringLiteral(".%1").arg(ms, 3, 10, QLatin1Char('0'));
+		} else if (mode == Xenongram::Settings::TimeFormatMode::Seconds) {
+			return t.toString(QStringLiteral("HH:mm:ss"));
+		}
+		return QLocale().toString(t, QLocale::ShortFormat);
+	};
 	const auto date = editedPrimary
 		? FormatEditedDate(_data.date, _data.editedDate)
 		: edited + ((_data.flags
 			& (Data::Flag::ForwardedDate | Data::Flag::FullDate))
 		? Ui::FormatDateTimeSavedFrom(_data.date)
-		: QLocale().toString(_data.date.time(), QLocale::ShortFormat));
+		: formatBubbleTime(_data.date.time()));
 	const auto afterAuthor = prefix + date;
 	const auto afterAuthorWidth = st::msgDateFont->width(afterAuthor);
 	const auto authorWidth = st::msgDateFont->width(author);
-	const auto maxWidth = st::maxSignatureSize;
+	const auto maxWidth = std::max(
+		st::maxSignatureSize,
+		afterAuthorWidth + style::ConvertScale(64));
 	_authorElided = !author.isEmpty()
 		&& (authorWidth + afterAuthorWidth > maxWidth);
 	const auto name = _authorElided
-		? st::msgDateFont->elided(author, maxWidth - afterAuthorWidth)
+		? st::msgDateFont->elided(
+			author,
+			std::max(style::ConvertScale(24), maxWidth - afterAuthorWidth))
 		: author;
 	const auto full = (_data.flags & Data::Flag::Sponsored)
 		? QString()
@@ -717,6 +735,7 @@ BottomInfo::Data BottomInfoDataFromMessage(not_null<Message*> message) {
 
 	auto result = BottomInfo::Data();
 	result.date = message->dateTime();
+	result.dateMsec = item->xenongramDateMsec();
 	result.effectId = item->effectId();
 	if (message->hasOutLayout()) {
 		result.flags |= Flag::OutLayout;

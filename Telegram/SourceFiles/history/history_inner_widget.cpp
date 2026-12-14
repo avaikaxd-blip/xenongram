@@ -46,6 +46,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_quote_box.h"
+#include "xenongram/xenongram_settings.h"
 #include "data/data_forum_topic.h"
 #include "data/data_histories.h"
 #include "data/data_message_reaction_id.h"
@@ -4053,11 +4054,17 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 }
 
 bool HistoryInner::hasCopyRestriction(HistoryItem *item) const {
+	if (Xenongram::Settings::BypassNoForwards()) {
+		return false;
+	}
 	return !_peer->allowsForwarding() || (item && item->forbidsForward());
 }
 
 bool HistoryInner::hasCopyMediaRestriction(
 		not_null<HistoryItem*> item) const {
+	if (Xenongram::Settings::BypassNoForwards() && !item->forbidsSaving()) {
+		return false;
+	}
 	return hasCopyRestriction(item) || item->forbidsSaving();
 }
 

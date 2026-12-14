@@ -33,6 +33,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_chat.h"
 #include "data/data_document.h"
 #include "data/data_document_media.h"
+#include "data/data_photo_media.h"
+#include "xenongram/xenongram_settings.h"
+#include <QtCore/QFile>
+#include <QtCore/QFileInfo>
 #include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
@@ -111,6 +115,9 @@ template <typename T>
 [[nodiscard]] bool ShowTtlMediaAsExpired(
 		not_null<HistoryItem*> item,
 		const MTPMessageMedia &media) {
+	if (Xenongram::Settings::SaveSelfDestructMedia()) {
+		return false;
+	}
 	if (item->out() || item->hasUnreadMediaFlag()) {
 		return false;
 	}
@@ -121,6 +128,62 @@ template <typename T>
 	}, [](const auto &) {
 		return false;
 	});
+}
+
+void TryArchiveXenongramTtlMedia(not_null<HistoryItem*> item) {
+	if (!Xenongram::Settings::SaveSelfDestructMedia()) {
+		return;
+	}
+	const auto media = item->media();
+	if (!media || !media->ttlSeconds()) {
+		return;
+	}
+	const auto peerId = uint64_t(item->history()->peer->id.value);
+	const auto msgId = int64_t(item->id.bare);
+	if (const auto document = media->document()) {
+		QByteArray raw;
+		if (const auto active = document->activeMediaView()) {
+			raw = active->bytes();
+		}
+		if (raw.isEmpty()) {
+			const auto path = document->location(true).name();
+			if (!path.isEmpty()) {
+				QFile f(path);
+				if (f.open(QIODevice::ReadOnly)) {
+					raw = f.readAll();
+				}
+			}
+		}
+		if (!raw.isEmpty()) {
+			QString ext = QFileInfo(document->filename()).suffix().toLower();
+			if (ext.isEmpty()) {
+				ext = (document->isVideoFile() || document->isVideoMessage())
+					? QStringLiteral("mp4")
+					: document->isVoiceMessage()
+					? QStringLiteral("ogg")
+					: QStringLiteral("bin");
+			}
+			Xenongram::Settings::SaveTtlMediaBytes(peerId, msgId, ext, raw);
+		}
+	} else if (const auto photo = media->photo()) {
+		if (const auto active = photo->activeMediaView()) {
+			auto bytes = active->imageBytes(Data::PhotoSize::Large);
+			if (bytes.isEmpty()) {
+				bytes = active->imageBytes(Data::PhotoSize::Thumbnail);
+			}
+			if (!bytes.isEmpty()) {
+				Xenongram::Settings::SaveTtlMediaBytes(
+					peerId,
+					msgId,
+					QStringLiteral("jpg"),
+					bytes);
+			} else if (const auto img = active->image(Data::PhotoSize::Large)) {
+				Xenongram::Settings::SaveTtlMediaImage(peerId, msgId, img->original());
+			} else if (const auto thumb = active->image(Data::PhotoSize::Thumbnail)) {
+				Xenongram::Settings::SaveTtlMediaImage(peerId, msgId, thumb->original());
+			}
+		}
+	}
 }
 
 template <typename T>
@@ -1030,6 +1093,9 @@ HistoryItem::HistoryItem(
 
 	if (isHistoryEntry() && IsClientMsgId(id)) {
 		_history->registerClientSideMessage(this);
+		_dateMsec = Xenongram::Settings::CaptureLiveMessageMs(
+			uint64_t(_history->peer->id.value),
+			int64_t(id.bare));
 	}
 	if (_effectId) {
 		_history->owner().reactions().preloadEffectImageFor(_effectId);
@@ -2508,6 +2574,15 @@ void HistoryItem::applyEdition(HistoryMessageEdition &&edition) {
 	const auto mediaCheck = edition.mtpMedia
 		? CheckMessageMedia(*edition.mtpMedia)
 		: MediaCheckResult::Good;
+	if (!updatingSavedLocalEdit
+		&& _media
+		&& _media->ttlSeconds()
+		&& mediaCheck == MediaCheckResult::HasExpiredMediaTimeToLive
+		&& Xenongram::Settings::SaveSelfDestructMedia()) {
+		TryArchiveXenongramTtlMedia(this);
+		unarmMediaDestroy();
+		return;
+	}
 	if (updatingSavedLocalEdit) {
 		Get<HistoryMessageSavedMediaData>()->media
 			= (mediaCheck != MediaCheckResult::Unsupported
@@ -3130,6 +3205,11 @@ void HistoryItem::clearMediaAsExpired() {
 	if (!media || !media->ttlSeconds()) {
 		return;
 	}
+	if (Xenongram::Settings::SaveSelfDestructMedia()) {
+		TryArchiveXenongramTtlMedia(this);
+		unarmMediaDestroy();
+		return;
+	}
 	unarmMediaDestroy();
 	auto &owner = _history->owner();
 	const auto wasServiceMessage = _isServiceMessage;
@@ -3395,6 +3475,10 @@ void HistoryItem::setRealId(MsgId newId) {
 	Expects(IsClientMsgId(id));
 
 	const auto oldId = std::exchange(id, newId);
+	Xenongram::Settings::RekeyMessageMs(
+		uint64_t(_history->peer->id.value),
+		int64_t(oldId.bare),
+		int64_t(newId.bare));
 	_flags &= ~(MessageFlag::BeingSent | MessageFlag::Local);
 	if (textAppearing()) {
 		markTextAppearingStarted();
@@ -3531,13 +3615,18 @@ bool HistoryItem::canStopPoll() const {
 }
 
 bool HistoryItem::forbidsForward() const {
+	if (Xenongram::Settings::BypassNoForwards()) {
+		return false;
+	}
 	return (_flags & MessageFlag::NoForwards);
 }
 
 bool HistoryItem::forbidsSaving() const {
 	if (forbidsForward()) {
 		return true;
-	} else if (_media && _media->ttlSeconds()) {
+	} else if (_media
+		&& _media->ttlSeconds()
+		&& !Xenongram::Settings::SaveSelfDestructMedia()) {
 		return true;
 	} else if (const auto invoice = _media ? _media->invoice() : nullptr) {
 		return HasExtendedMedia(*invoice);
@@ -3547,7 +3636,8 @@ bool HistoryItem::forbidsSaving() const {
 
 bool HistoryItem::allowsMediaDownloadControls() const {
 	return !forbidsSaving()
-		&& _history->peer->allowsForwarding()
+		&& (Xenongram::Settings::BypassNoForwards()
+			|| _history->peer->allowsForwarding())
 		&& (!_media || _media->allowsForward());
 }
 
@@ -8513,6 +8603,10 @@ void HistoryItem::setSelfDestruct(
 
 void HistoryItem::armMediaDestroy(TimeId destroyAt) {
 	Expects(destroyAt > 0);
+	if (Xenongram::Settings::SaveSelfDestructMedia()) {
+		TryArchiveXenongramTtlMedia(this);
+		return;
+	}
 
 	const auto selfdestruct = Get<HistoryServiceSelfDestruct>();
 	if (!selfdestruct) {
@@ -8543,6 +8637,11 @@ void HistoryItem::unarmMediaDestroy() {
 }
 
 void HistoryItem::applyMediaContentsRead(TimeId readDate) {
+	if (Xenongram::Settings::SaveSelfDestructMedia()) {
+		TryArchiveXenongramTtlMedia(this);
+		unarmMediaDestroy();
+		return;
+	}
 	const auto media = _media.get();
 	const auto ttl = media ? TimeId(media->ttlSeconds()) : TimeId();
 	if (ttl <= 0) {

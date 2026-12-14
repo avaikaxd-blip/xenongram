@@ -37,6 +37,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <QtCore/QPointer>
 #include <QtCore/QSaveFile>
 #include <QtCore/QStandardPaths>
+#include <QtCore/QTimer>
 #include <QtGui/QImage>
 #include <QtGui/QLinearGradient>
 #include <QtGui/QPaintEvent>
@@ -209,6 +210,18 @@ void SaveArchive() {
 	}
 }
 
+void ScheduleArchiveSave() {
+	static bool gScheduled = false;
+	if (gScheduled) {
+		return;
+	}
+	gScheduled = true;
+	QTimer::singleShot(900, [] {
+		gScheduled = false;
+		SaveArchive();
+	});
+}
+
 void UpsertSnapshot(const DeletedSnapshot &snap) {
 	if (snap.peerId == 0 || snap.sourceMsgId == 0) {
 		return;
@@ -219,7 +232,7 @@ void UpsertSnapshot(const DeletedSnapshot &snap) {
 			&& existing.peerId == snap.peerId
 			&& existing.sourceMsgId == snap.sourceMsgId) {
 			existing = snap;
-			SaveArchive();
+			ScheduleArchiveSave();
 			return;
 		}
 	}
@@ -229,7 +242,7 @@ void UpsertSnapshot(const DeletedSnapshot &snap) {
 			storage.items.begin(),
 			storage.items.begin() + (storage.items.size() - kMaxArchiveSnapshots));
 	}
-	SaveArchive();
+	ScheduleArchiveSave();
 }
 
 void RemoveSnapshot(quint64 ownerUserId, quint64 peerId, qint64 sourceMsgId) {

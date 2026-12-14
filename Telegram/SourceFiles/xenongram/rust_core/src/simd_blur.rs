@@ -158,21 +158,17 @@ fn box_blur_v_row_major(
         }
     }
 
-    // Sweep y = 0..h row-by-row: contiguous inner loops auto-vectorize cleanly to SSE2/AVX2.
+    // Sweep y = 0..h row-by-row: AVX2 256-bit SIMD vertical output + accumulator step.
     for y in 0..h {
         let drow = &mut dst[y * dst_stride..y * dst_stride + row_bytes];
-        for i in 0..row_bytes {
-            drow[i] = ((acc[i].wrapping_mul(recip) + (1 << 23)) >> 24) as u8;
-        }
-
         let out_y = y.saturating_sub(r);
         let in_y = (y + r + 1).min(last_y);
         if out_y != in_y {
             let out_row = &src[out_y * src_stride..out_y * src_stride + row_bytes];
             let in_row = &src[in_y * src_stride..in_y * src_stride + row_bytes];
-            for i in 0..row_bytes {
-                acc[i] = acc[i] + in_row[i] as u32 - out_row[i] as u32;
-            }
+            crate::simd_x86::box_blur_v_row_step(acc, drow, Some(in_row), Some(out_row), recip);
+        } else {
+            crate::simd_x86::box_blur_v_row_step(acc, drow, None, None, recip);
         }
     }
 }
@@ -360,16 +356,7 @@ pub extern "C" fn xg_fast_blur_r3_rgba(
             let rp2 = &mid[(y + 2).min(last_y) * row_bytes..][..row_bytes];
             let rp3 = &mid[(y + 3).min(last_y) * row_bytes..][..row_bytes];
             let dst = &mut img[y * stride..y * stride + row_bytes];
-            for i in 0..row_bytes {
-                let s = rm3[i] as u32
-                    + (rm2[i] as u32) * 2
-                    + (rm1[i] as u32) * 3
-                    + (r0[i] as u32) * 4
-                    + (rp1[i] as u32) * 3
-                    + (rp2[i] as u32) * 2
-                    + rp3[i] as u32;
-                dst[i] = (s >> 4) as u8;
-            }
+            crate::simd_x86::blur_r3_v_row_dispatch(rm3, rm2, rm1, r0, rp1, rp2, rp3, dst);
         }
         shrink_if_huge(&mut tmp, 1024 * 1024);
     });

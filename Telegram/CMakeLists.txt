@@ -2891,6 +2891,10 @@ PRIVATE
     xenongram/xenongram_quote_renderer.h
     xenongram/xenongram_ram_optimizer.cpp
     xenongram/xenongram_ram_optimizer.h
+    xenongram/xenongram_settings.cpp
+    xenongram/xenongram_settings.h
+    xenongram/xenongram_settings_box.cpp
+    xenongram/xenongram_settings_box.h
     xenongram/xenongram_styles.cpp
     xenongram/xenongram_styles.h
     xenongram/xenongram_theme.cpp
@@ -3449,14 +3453,43 @@ add_custom_command(
         "${xenongram_rust_manifest}"
         "${src_loc}/xenongram/rust_core/src/lib.rs"
         "${src_loc}/xenongram/rust_core/src/animation_governor.rs"
+        "${src_loc}/xenongram/rust_core/src/cpu_features.rs"
+        "${src_loc}/xenongram/rust_core/src/dc_ping.rs"
+        "${src_loc}/xenongram/rust_core/src/ms_store.rs"
         "${src_loc}/xenongram/rust_core/src/pixel_ops.rs"
         "${src_loc}/xenongram/rust_core/src/ram_governor.rs"
+        "${src_loc}/xenongram/rust_core/src/reg_date.rs"
         "${src_loc}/xenongram/rust_core/src/simd_blur.rs"
+        "${src_loc}/xenongram/rust_core/src/simd_x86.rs"
         "${src_loc}/xenongram/rust_core/src/ton.rs"
         "${src_loc}/xenongram/rust_core/xenongram_rust.h"
-    COMMENT "Building Xenongram native Rust core (xenongram_core)"
+    COMMENT "Building Xenongram native Rust core (xenongram_core v0.3)"
     VERBATIM
 )
+
+# Per-unit aggressive C++ optimizations strictly on Xenongram hot modules (keeps ccache warm for tdesktop).
+if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    set_source_files_properties(
+        "${src_loc}/xenongram/xenongram_color_picker.cpp"
+        "${src_loc}/xenongram/xenongram_deleted_store.cpp"
+        "${src_loc}/xenongram/xenongram_emoji_overrides.cpp"
+        "${src_loc}/xenongram/xenongram_emoji_studio.cpp"
+        "${src_loc}/xenongram/xenongram_fake_batch_panel.cpp"
+        "${src_loc}/xenongram/xenongram_fake_store.cpp"
+        "${src_loc}/xenongram/xenongram_lottie_editor.cpp"
+        "${src_loc}/xenongram/xenongram_paint_box.cpp"
+        "${src_loc}/xenongram/xenongram_profile_box.cpp"
+        "${src_loc}/xenongram/xenongram_profile_store.cpp"
+        "${src_loc}/xenongram/xenongram_quote_box.cpp"
+        "${src_loc}/xenongram/xenongram_quote_renderer.cpp"
+        "${src_loc}/xenongram/xenongram_ram_optimizer.cpp"
+        "${src_loc}/xenongram/xenongram_settings.cpp"
+        "${src_loc}/xenongram/xenongram_settings_box.cpp"
+        "${src_loc}/xenongram/xenongram_styles.cpp"
+        "${src_loc}/xenongram/xenongram_theme.cpp"
+        PROPERTIES COMPILE_OPTIONS "-O3;-funroll-loops;-fno-semantic-interposition;-fomit-frame-pointer"
+    )
+endif()
 
 add_custom_target(xenongram_rust_core DEPENDS "${xenongram_rust_lib}")
 
@@ -3472,7 +3505,7 @@ if (LINUX)
 endif()
 
 if (LINUX AND NOT DESKTOP_APP_USE_PACKAGED)
-    target_link_options(Telegram PRIVATE -fuse-ld=lld)
+    target_link_options(Telegram PRIVATE -fuse-ld=lld -Wl,--gc-sections -Wl,-O2 -Wl,--icf=safe)
 endif()
 
 if (LINUX AND DESKTOP_APP_USE_PACKAGED)

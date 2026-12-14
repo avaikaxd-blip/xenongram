@@ -296,21 +296,7 @@ pub extern "C" fn xg_premultiply_argb32_inplace(
     let data = unsafe { slice::from_raw_parts_mut(rgba, stride * h) };
     for y in 0..h {
         let row = &mut data[y * stride..y * stride + w * 4];
-        for px in row.chunks_exact_mut(4) {
-            let a = px[3] as u32;
-            if a == 255 {
-                continue;
-            }
-            if a == 0 {
-                px[0] = 0;
-                px[1] = 0;
-                px[2] = 0;
-                continue;
-            }
-            px[0] = (((px[0] as u32 * a + 128) * 257) >> 16) as u8;
-            px[1] = (((px[1] as u32 * a + 128) * 257) >> 16) as u8;
-            px[2] = (((px[2] as u32 * a + 128) * 257) >> 16) as u8;
-        }
+        crate::simd_x86::premultiply_row_dispatch(row);
     }
     true
 }
@@ -468,7 +454,7 @@ pub extern "C" fn xg_lottie_encode_alpha(
     true
 }
 
-/// Auto-vectorized 32-byte-unrolled XOR for Lottie delta frames.
+/// AVX2/SSE2 runtime-dispatched 128-byte-unrolled XOR for Lottie delta frames.
 #[no_mangle]
 pub extern "C" fn xg_xor_bytes(dst: *mut u8, src: *const u8, len: usize) {
     if dst.is_null() || src.is_null() || len == 0 {
@@ -476,18 +462,7 @@ pub extern "C" fn xg_xor_bytes(dst: *mut u8, src: *const u8, len: usize) {
     }
     let d = unsafe { slice::from_raw_parts_mut(dst, len) };
     let s = unsafe { slice::from_raw_parts(src, len) };
-    let chunks_d = d.chunks_exact_mut(32);
-    let chunks_s = s.chunks_exact(32);
-    let rem_len = len % 32;
-    for (dc, sc) in chunks_d.zip(chunks_s) {
-        for i in 0..32 {
-            dc[i] ^= sc[i];
-        }
-    }
-    let tail_start = len - rem_len;
-    for i in tail_start..len {
-        d[i] ^= s[i];
-    }
+    crate::simd_x86::xor_bytes_dispatch(d, s);
 }
 
 /// Fast Rust replacement for lib_ui `Images::Colored(QImage&&, QColor)`.
@@ -543,24 +518,7 @@ pub extern "C" fn xg_opaque_argb32(
     let data = unsafe { slice::from_raw_parts_mut(rgba, stride * h) };
     for y in 0..h {
         let row = &mut data[y * stride..y * stride + w * 4];
-        for px in row.chunks_exact_mut(4) {
-            let a = px[3];
-            if a == 255 {
-                continue;
-            }
-            if a == 0 {
-                px[0] = 255;
-                px[1] = 255;
-                px[2] = 255;
-                px[3] = 255;
-                continue;
-            }
-            let inv = (255u32 - (a as u32)) * 255u32;
-            px[0] = (((px[0] as u32) * 256 + inv) >> 8).min(255) as u8;
-            px[1] = (((px[1] as u32) * 256 + inv) >> 8).min(255) as u8;
-            px[2] = (((px[2] as u32) * 256 + inv) >> 8).min(255) as u8;
-            px[3] = 255;
-        }
+        crate::simd_x86::opaque_row_dispatch(row);
     }
     true
 }

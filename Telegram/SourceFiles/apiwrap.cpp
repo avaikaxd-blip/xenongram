@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "apiwrap.h"
+#include "xenongram/xenongram_settings.h"
 
 #include "api/api_attached_stickers.h"
 #include "api/api_authorizations.h"
@@ -1514,6 +1515,9 @@ void ApiWrap::migrateFail(not_null<PeerData*> peer, const QString &error) {
 
 void ApiWrap::markContentsRead(
 		const base::flat_set<not_null<HistoryItem*>> &items) {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		return;
+	}
 	auto markedIds = QVector<MTPint>();
 	auto channelMarkedIds = base::flat_map<
 		not_null<ChannelData*>,
@@ -1545,6 +1549,9 @@ void ApiWrap::markContentsRead(
 }
 
 void ApiWrap::markContentsRead(not_null<HistoryItem*> item) {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		return;
+	}
 	if (!item->markContentsRead(true) || !item->isRegular()) {
 		return;
 	}
@@ -4003,12 +4010,14 @@ void ApiWrap::sendAction(const SendAction &action) {
 		const auto sublist = monoforumPeerId
 			? action.history->peer->monoforumSublistFor(monoforumPeerId)
 			: nullptr;
-		if (topic) {
-			topic->readTillEnd();
-		} else if (sublist && sublist->parentChat()) {
-			sublist->readTillEnd();
-		} else {
-			_session->data().histories().readInbox(action.history);
+		if (!Xenongram::Settings::GhostDontReadMessages()) {
+			if (topic) {
+				topic->readTillEnd();
+			} else if (sublist && sublist->parentChat()) {
+				sublist->readTillEnd();
+			} else {
+				_session->data().histories().readInbox(action.history);
+			}
 		}
 		action.history->getReadyFor(ShowAtTheEndMsgId);
 	}

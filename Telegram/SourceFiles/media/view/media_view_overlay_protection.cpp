@@ -14,12 +14,17 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/view/media_view_group_thumbs.h"
 #include "platform/platform_specific.h"
 #include "ui/widgets/rp_window.h"
+#include "xenongram/xenongram_settings.h"
 
 #include <QtGui/QWindow>
 
 namespace Media::View {
 
 bool OverlayWidget::contentNeedsScreenshotProtection() const {
+	if (Xenongram::Settings::BypassNoForwards()
+		|| Xenongram::Settings::SaveSelfDestructMedia()) {
+		return false;
+	}
 	if (const auto story = _stories ? _stories->story() : nullptr) {
 		return story->forbidsForward();
 	}

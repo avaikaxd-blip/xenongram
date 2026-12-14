@@ -86,6 +86,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_emoji_studio.h"
 #include "xenongram/xenongram_profile_box.h"
+#include "xenongram/xenongram_settings_box.h"
 #include "xenongram/xenongram_theme.h"
 
 #include <QtGui/QClipboard>
@@ -723,19 +724,17 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 			&st::menuIconEdit);
 	}
 	addAction(
-		QStringLiteral("Локальный профиль"),
+		QStringLiteral("Настройки Xenongram"),
 		[weak = base::make_weak(controller())] {
 			base::call_delayed(
 				st::defaultPopupMenu.showDuration,
 				[weak] {
 					if (const auto strong = weak.get()) {
-						Xenongram::ShowLocalProfileBox(
-							strong,
-							strong->session().user());
+						Xenongram::ShowXenongramSettingsBox(strong);
 					}
 				});
 		},
-		&st::menuIconProfile);
+		&st::menuIconManage);
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),
@@ -802,53 +801,29 @@ void Main::setupContent() {
 
 		addGlassCard(true, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
 			b.addButton({
-				.id = u"main/xenon-local-profile"_q,
-				.title = rpl::single(QStringLiteral("Локальный профиль")),
-				.icon = { &st::menuIconProfile },
+				.id = u"main/xenon-settings"_q,
+				.title = rpl::single(QStringLiteral("Настройки Xenongram")),
+				.icon = { &st::menuIconManage },
 				.onClick = [weak = base::make_weak(controller)] {
 					if (const auto strong = weak.get()) {
-						Xenongram::ShowLocalProfileBox(
-							strong,
-							strong->session().user());
-					}
-				},
-				.keywords = { u"local"_q, u"xenon"_q, u"nft"_q, u"profile"_q },
-			});
-			b.addButton({
-				.id = u"main/xenon-emoji-creator"_q,
-				.title = rpl::single(QStringLiteral("Студия эмодзи")),
-				.icon = { &st::menuIconEmoji },
-				.onClick = [weak = base::make_weak(controller)] {
-					if (const auto strong = weak.get()) {
-						Xenongram::ShowEmojiCreatorBox(strong);
+						Xenongram::ShowXenongramSettingsBox(strong);
 					}
 				},
 				.keywords = {
+					u"xenon"_q,
+					u"xenongram"_q,
+					u"ghost"_q,
+					u"призрак"_q,
+					u"оффлайн"_q,
 					u"emoji"_q,
-					u"lottie"_q,
-					u"creator"_q,
-					u"tgs"_q,
 					u"эмодзи"_q,
-					u"студия"_q,
-					u"создавание"_q,
-				},
-			});
-			b.addButton({
-				.id = u"main/xenon-anti-delete"_q,
-				.title = rpl::single(QStringLiteral("Удалённые сообщения")),
-				.icon = { &st::menuIconDelete },
-				.onClick = [weak = base::make_weak(controller)] {
-					if (const auto strong = weak.get()) {
-						Xenongram::ShowAntiDeleteSettingsBox(strong);
-					}
-				},
-				.keywords = {
-					u"antidelete"_q,
-					u"deleted"_q,
-					u"trash"_q,
-					u"корзина"_q,
 					u"удалённые"_q,
-					u"прозрачность"_q,
+					u"фейк"_q,
+					u"пинг"_q,
+					u"дизайн"_q,
+					u"цвет"_q,
+					u"секунды"_q,
+					u"миллисекунды"_q,
 				},
 			});
 		});

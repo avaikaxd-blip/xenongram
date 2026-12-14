@@ -6,6 +6,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "boxes/abstract_box.h"
 #include "ui/layers/box_content.h"
 #include "ui/widgets/buttons.h"
+#include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
 #include "xenongram/xenongram_theme.h"
 
@@ -146,12 +147,19 @@ private:
 		const int w = std::max(16, width() - 2);
 		const int h = std::max(16, height() - 2);
 		QImage img(w, h, QImage::Format_RGB32);
-		for (int y = 0; y < h; ++y) {
-			const int val = std::clamp(qRound((1.0 - double(y) / std::max(1, h - 1)) * 255.0), 0, 255);
-			QRgb *line = reinterpret_cast<QRgb*>(img.scanLine(y));
-			for (int x = 0; x < w; ++x) {
-				const int sat = std::clamp(qRound((double(x) / std::max(1, w - 1)) * 255.0), 0, 255);
-				line[x] = QColor::fromHsv(_hue, sat, val).rgb();
+		if (!xg_render_hsv_square_argb32(
+				img.bits(),
+				int32_t(w),
+				int32_t(h),
+				int32_t(img.bytesPerLine()),
+				int32_t(_hue))) {
+			for (int y = 0; y < h; ++y) {
+				const int val = std::clamp(qRound((1.0 - double(y) / std::max(1, h - 1)) * 255.0), 0, 255);
+				QRgb *line = reinterpret_cast<QRgb*>(img.scanLine(y));
+				for (int x = 0; x < w; ++x) {
+					const int sat = std::clamp(qRound((double(x) / std::max(1, w - 1)) * 255.0), 0, 255);
+					line[x] = QColor::fromHsv(_hue, sat, val).rgb();
+				}
 			}
 		}
 		_cache = std::move(img);

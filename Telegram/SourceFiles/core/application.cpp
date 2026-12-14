@@ -84,6 +84,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/themes/window_themes_embedded.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+#include "xenongram/xenongram_settings.h"
 #include "xenongram/xenongram_theme.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
@@ -276,6 +277,7 @@ void Application::closeAdditionalWindows() {
 }
 
 Application::~Application() {
+	Xenongram::Settings::FlushOnExit();
 	if (_savedWindows) {
 		_savedWindows->writeNow();
 	}
@@ -590,6 +592,7 @@ void Application::startDomain() {
 void Application::startSettingsAndBackground() {
 	Local::rewriteSettingsIfNeeded();
 	Xenongram::Theme::LoadThemePreferences(cWorkingDir());
+	Xenongram::Settings::Load(cWorkingDir());
 	Window::Theme::Background()->start();
 	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v4"_q;
 	if (!QFileInfo::exists(xenonThemeMarker)) {

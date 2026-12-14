@@ -1,16 +1,26 @@
 mod animation_governor;
+mod cpu_features;
+mod dc_ping;
+mod ms_store;
 mod pixel_ops;
 mod ram_governor;
+mod reg_date;
 mod simd_blur;
+mod simd_x86;
 mod ton;
 
 use std::ptr;
 use std::slice;
 
 pub use animation_governor::*;
+pub use cpu_features::*;
+pub use dc_ping::*;
+pub use ms_store::*;
 pub use pixel_ops::*;
 pub use ram_governor::*;
+pub use reg_date::*;
 pub use simd_blur::*;
+pub use simd_x86::*;
 pub use ton::*;
 
 #[repr(C)]
@@ -72,11 +82,8 @@ pub extern "C" fn xg_blob_compress_rgba(rgba: *const u8, len: usize) -> XgByteBu
     let mut i = 0usize;
     while i < px_count {
         let cur = read_px(src, i);
-        let mut run = 1usize;
         let max_run = (px_count - i).min(129);
-        while run < max_run && read_px(src, i + run) == cur {
-            run += 1;
-        }
+        let run = crate::simd_x86::find_equal_u32_run(src, i, max_run, cur).max(1);
         if run >= 2 {
             out.push(0x80 | ((run - 2) as u8));
             out.extend_from_slice(&cur.to_ne_bytes());
@@ -513,5 +520,74 @@ mod tests {
         assert_eq!(&op[4..8], &[255, 255, 255, 255]);
         assert_eq!(op[11], 255);
         assert!(op[8] >= 188 && op[8] <= 194);
+    }
+
+    #[test]
+    fn avx2_wide_buffers_and_new_engines_work() {
+        // Test wide buffers (>= 32 bytes) to exercise AVX2 code paths directly!
+        let mut a = vec![0x5Au8; 259];
+        let b = vec![0xA5u8; 259];
+        xg_xor_bytes(a.as_mut_ptr(), b.as_ptr(), a.len());
+        assert!(a.iter().all(|&v| v == 0xFF));
+
+        let mut premul = vec![0u8; 32 * 4];
+        for i in 0..32usize {
+            premul[i * 4] = 200;
+            premul[i * 4 + 1] = 100;
+            premul[i * 4 + 2] = 50;
+            premul[i * 4 + 3] = if i % 3 == 0 { 128 } else if i % 3 == 1 { 255 } else { 0 };
+        }
+        assert!(xg_premultiply_argb32_inplace(premul.as_mut_ptr(), 32, 1, 128));
+        assert!((premul[0] as i32 - 100).abs() <= 1);
+        assert_eq!(premul[3], 128);
+        assert_eq!(&premul[4..8], &[200, 100, 50, 255]);
+        assert_eq!(&premul[8..12], &[0, 0, 0, 0]);
+
+        let mut opq = premul.clone();
+        assert!(xg_opaque_argb32(opq.as_mut_ptr(), 32, 1, 128));
+        assert_eq!(opq[3], 255);
+        assert_eq!(&opq[8..12], &[255, 255, 255, 255]);
+
+        // HSV square
+        let mut hsv = vec![0u8; 16 * 16 * 4];
+        assert!(xg_render_hsv_square_argb32(hsv.as_mut_ptr(), 16, 16, 64, 0));
+        // Top-left (s=0, v=255) -> white; Top-right (s=255, v=255, hue=0) -> pure red (BGRA: 0,0,255,255)
+        assert_eq!(&hsv[0..4], &[255, 255, 255, 255]);
+        assert_eq!(&hsv[15 * 4..16 * 4], &[0, 0, 255, 255]);
+        // Bottom row (v=0) -> black
+        assert_eq!(&hsv[15 * 64..15 * 64 + 4], &[0, 0, 0, 255]);
+
+        // Complex gradient
+        let colors = [0xFFFF0000u32, 0xFF00FF00, 0xFF0000FF, 0xFFFFFF00];
+        let pts = [0.1f32, 0.1, 0.9, 0.1, 0.1, 0.9, 0.9, 0.9];
+        let mut grad = vec![0u8; 16 * 16 * 4];
+        assert!(xg_generate_complex_gradient_argb32(
+            grad.as_mut_ptr(), 16, 16, 64, colors.as_ptr(), pts.as_ptr(), 4
+        ));
+        assert_eq!(grad[3], 255);
+
+        // CPU summary
+        let mut summary = vec![0u8; 128];
+        let slen = xg_cpu_simd_summary(summary.as_mut_ptr(), summary.len());
+        assert!(slen > 5);
+
+        // Registration date estimation
+        let est_id = xg_estimate_reg_date(1_100_000_000, 0, 0, 0, 1_800_000_000);
+        assert_eq!(est_id.year, 2020);
+        assert_eq!(est_id.month, 1);
+        assert_eq!(est_id.source_kind, 2);
+
+        let est_off = xg_estimate_reg_date(5_500_000_000, 2022, 8, 0, 1_800_000_000);
+        assert_eq!(est_off.year, 2022);
+        assert_eq!(est_off.month, 8);
+        assert_eq!(est_off.source_kind, 0);
+        assert!(!est_off.is_approximate);
+
+        // Millisecond store
+        xg_ms_store_put(12345, 99, 417);
+        assert_eq!(xg_ms_store_get(12345, 99), 417);
+        xg_ms_store_rekey(12345, 99, 500);
+        assert_eq!(xg_ms_store_get(12345, 99), -1);
+        assert_eq!(xg_ms_store_get(12345, 500), 417);
     }
 }

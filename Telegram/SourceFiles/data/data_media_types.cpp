@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_game.h"
 #include "data/data_photo.h"
 #include "data/data_photo_media.h"
+#include "xenongram/xenongram_settings.h"
 #include "data/data_poll.h"
 #include "data/data_session.h"
 #include "data/data_stories.h"
@@ -1021,7 +1022,7 @@ crl::time MediaPhoto::ttlSeconds() const {
 }
 
 bool MediaPhoto::allowsForward() const {
-	return !ttlSeconds();
+	return !ttlSeconds() || Xenongram::Settings::SaveSelfDestructMedia();
 }
 
 bool MediaPhoto::updateInlineResultMedia(const MTPMessageMedia &media) {
@@ -1437,7 +1438,7 @@ crl::time MediaFile::ttlSeconds() const {
 }
 
 bool MediaFile::allowsForward() const {
-	return !ttlSeconds();
+	return !ttlSeconds() || Xenongram::Settings::SaveSelfDestructMedia();
 }
 
 bool MediaFile::updateInlineResultMedia(const MTPMessageMedia &media) {

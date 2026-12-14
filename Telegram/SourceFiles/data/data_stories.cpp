@@ -30,6 +30,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "storage/storage_account.h"
 #include "ui/layers/show.h"
 #include "ui/text/text_utilities.h"
+#include "xenongram/xenongram_settings.h"
 
 namespace Data {
 namespace {
@@ -1261,6 +1262,9 @@ void Stories::loadAround(FullStoryId id, StoriesContext context) {
 void Stories::markAsRead(FullStoryId id, bool viewed) {
 	if (id.peer == _owner->session().userPeerId()) {
 		setViewedSelfTill(id.story);
+		return;
+	}
+	if (Xenongram::Settings::GhostDontReadMessages()) {
 		return;
 	}
 	const auto maybeStory = lookup(id);

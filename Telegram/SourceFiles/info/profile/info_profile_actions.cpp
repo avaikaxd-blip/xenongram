@@ -48,6 +48,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
 #include "data/data_peer_values.h"
+#include "data/data_photo.h"
 #include "data/data_saved_sublist.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -107,6 +108,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_peer_menu_contact.h"
 #include "window/window_separate_id.h"
+#include "ui/widgets/tooltip.h"
+#include "xenongram/rust_core/xenongram_rust.h"
+#include "xenongram/xenongram_theme.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
@@ -1806,7 +1810,8 @@ BlockPart DetailsFiller::makeInfo() {
 		qrButton->setClickedCallback(showQr);
 
 		{
-			const auto idText = QString::number(user->id.value & PeerId::kChatTypeMask);
+			const auto rawUserId = uint64_t(user->id.value & PeerId::kChatTypeMask);
+			const auto idText = QString::number(rawUserId);
 			const auto idLine = addInfoOneLine(
 				QStringLiteral("ID"),
 				rpl::single(tr::link(idText, u"internal:~peer_id~:copy:"_q + idText)),
@@ -1825,6 +1830,170 @@ BlockPart DetailsFiller::makeInfo() {
 				}
 				return false;
 			});
+
+			// Request official PeerSettings (includes registration_month when exposed by Telegram).
+			if (!user->registrationYear()) {
+				user->session().api().requestPeerSettings(user);
+			}
+
+			class XenongramRegDateButton final
+				: public Ui::AbstractButton
+				, public Ui::AbstractTooltipShower {
+			public:
+				XenongramRegDateButton(
+					QWidget *parent,
+					not_null<UserData*> user,
+					uint64_t rawId)
+				: Ui::AbstractButton(parent)
+				, _user(user)
+				, _rawId(rawId) {
+					resize(style::ConvertScale(32), style::ConvertScale(32));
+					setCursor(style::cur_pointer);
+					installEventFilter(this);
+					setAccessibleName(QStringLiteral("Дата регистрации аккаунта"));
+				}
+
+				[[nodiscard]] QString formattedDateShort() const {
+					const auto est = computeEstimate();
+					return QStringLiteral("%1.%2.%3")
+						.arg(est.day, 2, 10, QLatin1Char('0'))
+						.arg(est.month, 2, 10, QLatin1Char('0'))
+						.arg(est.year);
+				}
+
+				QString tooltipText() const override {
+					const auto est = computeEstimate();
+					const auto dateStr = QStringLiteral("%1.%2.%3")
+						.arg(est.day, 2, 10, QLatin1Char('0'))
+						.arg(est.month, 2, 10, QLatin1Char('0'))
+						.arg(est.year);
+					const auto nowUnix = int64_t(base::unixtime::now());
+					const auto diffDays = std::max<int64_t>(0, (nowUnix - est.unix_ts) / 86400);
+					const auto years = diffDays / 365;
+					const auto months = (diffDays % 365) / 30;
+					const auto ageStr = (years > 0)
+						? QStringLiteral("%1 г. %2 мес.").arg(years).arg(months)
+						: QStringLiteral("%1 мес.").arg(std::max<int64_t>(1, months));
+					const auto sourceStr = (est.source_kind == 0)
+						? QStringLiteral("Telegram PeerSettings + ID")
+						: (est.source_kind == 1)
+						? QStringLiteral("ID + дата первого фото")
+						: QStringLiteral("Калибровка по User ID");
+					QString out = QStringLiteral("Дата регистрации: %1\nВозраст: %2\nИсточник: %3")
+						.arg(dateStr, ageStr, sourceStr);
+					if (const auto cc = _user->phoneCountryCode(); !cc.isEmpty()) {
+						out += QStringLiteral("\nРегион номера: %1").arg(cc);
+					}
+					return out;
+				}
+
+				QPoint tooltipPos() const override {
+					return mapToGlobal(QPoint(width() / 2, 0));
+				}
+
+				bool tooltipWindowActive() const override {
+					return Ui::AppInFocus() && Ui::InFocusChain(window());
+				}
+
+			protected:
+				bool eventFilter(QObject *obj, QEvent *e) override {
+					if (obj == this) {
+						if (e->type() == QEvent::Enter) {
+							Ui::Tooltip::Show(90, this);
+						} else if (e->type() == QEvent::Leave) {
+							Ui::Tooltip::Hide();
+						}
+					}
+					return Ui::AbstractButton::eventFilter(obj, e);
+				}
+
+				void paintEvent(QPaintEvent *) override {
+					QPainter p(this);
+					p.setRenderHint(QPainter::Antialiasing, true);
+					const auto pal = Xenongram::Theme::CurrentAccentPalette();
+					const bool hovered = isOver() || isDown();
+					if (hovered) {
+						p.setPen(Qt::NoPen);
+						QColor bg = pal.primary;
+						bg.setAlpha(isDown() ? 58 : 34);
+						p.setBrush(bg);
+						p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 8.0, 8.0);
+					}
+					const QColor stroke = hovered
+						? pal.bright
+						: st::windowSubTextFg->c;
+					const QRectF box(
+						(width() - 16.0) * 0.5,
+						(height() - 15.0) * 0.5 + 1.0,
+						16.0,
+						14.5);
+					// Calendar body
+					p.setBrush(Qt::NoBrush);
+					p.setPen(QPen(stroke, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+					p.drawRoundedRect(box, 3.0, 3.0);
+					// Top header separator
+					p.drawLine(
+						QPointF(box.left() + 0.5, box.top() + 4.5),
+						QPointF(box.right() - 0.5, box.top() + 4.5));
+					// Calendar binding rings
+					p.drawLine(
+						QPointF(box.left() + 4.2, box.top() - 2.0),
+						QPointF(box.left() + 4.2, box.top() + 1.5));
+					p.drawLine(
+						QPointF(box.right() - 4.2, box.top() - 2.0),
+						QPointF(box.right() - 4.2, box.top() + 1.5));
+					// Day grid dots inside calendar
+					p.setPen(Qt::NoPen);
+					p.setBrush(stroke);
+					for (int row = 0; row < 2; ++row) {
+						for (int col = 0; col < 3; ++col) {
+							const qreal cx = box.left() + 4.0 + col * 4.0;
+							const qreal cy = box.top() + 8.0 + row * 3.5;
+							p.drawEllipse(QPointF(cx, cy), 1.05, 1.05);
+						}
+					}
+				}
+
+			private:
+				[[nodiscard]] XgRegDateEstimate computeEstimate() const {
+					int64_t oldestPhotoTs = 0;
+					if (const auto photoId = _user->userpicPhotoId()) {
+						const auto photo = _user->owner().photo(photoId);
+						if (photo->date() > 0) {
+							oldestPhotoTs = int64_t(photo->date());
+						}
+					}
+					return xg_estimate_reg_date(
+						_rawId,
+						int32_t(_user->registrationYear()),
+						int32_t(_user->registrationMonth()),
+						oldestPhotoTs,
+						int64_t(base::unixtime::now()));
+				}
+
+				const not_null<UserData*> _user;
+				uint64_t _rawId = 0;
+			};
+
+			const auto regBtn = Ui::CreateChild<XenongramRegDateButton>(
+				idLine.text->parentWidget(),
+				user,
+				rawUserId);
+			fitLabelToButton(regBtn, idLine.text, rightSkip);
+			fitLabelToButton(regBtn, idLine.subtext, rightSkip);
+			regBtn->setClickedCallback([=, weakCtrl = weak] {
+				const auto dateStr = regBtn->formattedDateShort();
+				TextUtilities::SetClipboardText({ dateStr });
+				if (const auto strong = weakCtrl.get()) {
+					strong->showToast(u"Дата регистрации скопирована: "_q + dateStr);
+				}
+			});
+			user->session().changes().peerUpdates(
+				user,
+				Data::PeerUpdate::Flag::FullInfo | Data::PeerUpdate::Flag::BarSettings
+			) | rpl::on_next([=] {
+				regBtn->update();
+			}, regBtn->lifetime());
 		}
 
 		if (!user->isBot()) {

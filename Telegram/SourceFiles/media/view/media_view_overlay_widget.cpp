@@ -47,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_media_rotation.h"
 #include "data/data_peer_values.h"
 #include "data/data_photo_media.h"
+#include "xenongram/xenongram_settings.h"
 #include "data/data_poll.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
@@ -1492,9 +1493,21 @@ bool OverlayWidget::hasCopyMediaRestriction(bool skipPremiumCheck) const {
 		if (story->call()) {
 			return true;
 		}
+		if (Xenongram::Settings::BypassNoForwards()) {
+			return false;
+		}
 		return skipPremiumCheck
 			? !story->canDownloadIfPremium()
 			: !story->canDownloadChecked();
+	}
+	if (Xenongram::Settings::BypassNoForwards()) {
+		if (_message
+			&& _message->media()
+			&& _message->media()->ttlSeconds()
+			&& !Xenongram::Settings::SaveSelfDestructMedia()) {
+			return true;
+		}
+		return false;
 	}
 	return (_history && !_history->peer->allowsForwarding())
 		|| (_message && _message->forbidsSaving())

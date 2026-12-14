@@ -43,6 +43,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/reactions/history_view_reactions_button.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_message.h"
+#include "xenongram/xenongram_settings.h"
 #include "history/view/history_view_read_metrics_tracker.h"
 #include "history/view/history_view_reply.h"
 #include "history/view/history_view_reply_button.h"
@@ -747,6 +748,15 @@ QString DateTooltipText(not_null<Element*> view) {
 	const auto format = QLocale::LongFormat;
 	const auto item = view->data();
 	auto dateText = locale.toString(view->dateTime(), format);
+	if (Xenongram::Settings::TimeDisplayMode()
+		== Xenongram::Settings::TimeFormatMode::Milliseconds) {
+		const int ms = (item->xenongramDateMsec() >= 0
+			&& item->xenongramDateMsec() < 1000)
+			? int(item->xenongramDateMsec())
+			: 0;
+		dateText += QStringLiteral(" (+%1 мс)")
+			.arg(ms, 3, 10, QLatin1Char('0'));
+	}
 	if (item->awaitingVideoProcessing()) {
 		dateText += '\n' + tr::lng_approximate_about(tr::now);
 	}

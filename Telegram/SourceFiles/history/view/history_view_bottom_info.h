@@ -56,6 +56,7 @@ public:
 
 		QDateTime date;
 		QDateTime editedDate;
+		int16 dateMsec = -1;
 		QString author;
 		EffectId effectId = 0;
 		int64 tonStake = 0;

@@ -23,6 +23,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "xenongram/xenongram_settings.h"
 
 namespace Data {
 namespace {
@@ -965,6 +966,12 @@ void RepliesList::readTill(
 }
 
 void RepliesList::sendReadTillRequest() {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		if (_readRequestTimer.isActive()) {
+			_readRequestTimer.cancel();
+		}
+		return;
+	}
 	if (_readRequestTimer.isActive()) {
 		_readRequestTimer.cancel();
 	}

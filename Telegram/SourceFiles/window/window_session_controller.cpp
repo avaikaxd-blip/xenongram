@@ -34,6 +34,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_filters_menu.h"
 #include "window/window_separate_id.h"
 #include "xenongram/xenongram_ram_optimizer.h"
+#include "xenongram/xenongram_settings.h"
 //#include "history/view/reactions/history_view_reactions_button.h"
 #include "api/api_blocked_peers.h"
 #include "api/api_chat_invite.h"
@@ -152,6 +153,10 @@ base::options::toggle OptionExternalMediaViewer({
 });
 
 [[nodiscard]] bool HasSavingRestriction(HistoryItem *item) {
+	if (Xenongram::Settings::BypassNoForwards()
+		&& (!item || !item->forbidsSaving())) {
+		return false;
+	}
 	return item
 		&& (item->forbidsSaving()
 			|| !item->history()->peer->allowsForwarding());

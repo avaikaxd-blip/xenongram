@@ -38,6 +38,7 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include <cmath>
 #include <deque>
 #include <limits>
+#include <list>
 #include <unordered_map>
 
 namespace Xenongram::Theme {
@@ -68,14 +69,43 @@ struct BubbleRimCacheKey {
 	bool operator==(const BubbleRimCacheKey &other) const = default;
 };
 
+struct BubbleRimCacheKeyHash {
+	size_t operator()(const BubbleRimCacheKey &k) const noexcept {
+		uint64_t h = uint64_t(uint32_t(k.size.width())) | (uint64_t(uint32_t(k.size.height())) << 32);
+		h = xg_fast_hash64(h ^ (uint64_t(uint32_t(k.dprScaled)) << 16) ^ uint64_t(uint32_t(k.tl)));
+		h ^= xg_fast_hash64(
+			uint64_t(uint32_t(k.tr))
+			| (uint64_t(uint32_t(k.br)) << 16)
+			| (uint64_t(uint32_t(k.bl)) << 32)
+			| (uint64_t(k.leftTail ? 1u : 0u) << 48)
+			| (uint64_t(k.rightTail ? 2u : 0u) << 48)
+			| (uint64_t(k.outbg ? 4u : 0u) << 48)
+			| (uint64_t(k.selected ? 8u : 0u) << 48)
+			| (uint64_t(k.dark ? 16u : 0u) << 48));
+		h ^= xg_fast_hash64(uint64_t(k.accentRgb) ^ (k.epoch * 0x9E3779B97F4A7C15ULL));
+		return size_t(h);
+	}
+};
+
 struct BubbleRimCacheEntry {
 	BubbleRimCacheKey key;
 	QPoint localOrigin;
 	QImage image;
 };
 
-[[nodiscard]] std::deque<BubbleRimCacheEntry> &BubbleRimCacheStorage() {
-	static std::deque<BubbleRimCacheEntry> cache;
+struct BubbleRimLruCache {
+	using List = std::list<BubbleRimCacheEntry>;
+	List lru;
+	std::unordered_map<BubbleRimCacheKey, List::iterator, BubbleRimCacheKeyHash> index;
+
+	void clear() {
+		index.clear();
+		lru.clear();
+	}
+};
+
+[[nodiscard]] BubbleRimLruCache &BubbleRimCacheStorage() {
+	static BubbleRimLruCache cache;
 	return cache;
 }
 constexpr auto kMaxBackdropCacheEntries = 24;
@@ -2050,16 +2080,13 @@ void PaintGlassBubbleRim(
 	};
 
 	auto &cache = BubbleRimCacheStorage();
-	for (auto it = cache.begin(); it != cache.end(); ++it) {
-		if (it->key == key) {
-			p.drawImage(rect.topLeft() + it->localOrigin, it->image);
-			if (it != cache.begin()) {
-				auto found = std::move(*it);
-				cache.erase(it);
-				cache.push_front(std::move(found));
-			}
-			return;
+	if (const auto mapIt = cache.index.find(key); mapIt != cache.index.end()) [[likely]] {
+		const auto listIt = mapIt->second;
+		p.drawImage(rect.topLeft() + listIt->localOrigin, listIt->image);
+		if (listIt != cache.lru.begin()) {
+			cache.lru.splice(cache.lru.begin(), cache.lru, listIt);
 		}
+		return;
 	}
 
 	const auto localRect = QRect(QPoint(0, 0), rect.size());
@@ -2085,13 +2112,15 @@ void PaintGlassBubbleRim(
 	}
 	p.drawImage(rect.topLeft() + localOrigin, cachedImg);
 
-	cache.push_front(BubbleRimCacheEntry{
+	cache.lru.push_front(BubbleRimCacheEntry{
 		.key = key,
 		.localOrigin = localOrigin,
 		.image = std::move(cachedImg),
 	});
-	while (cache.size() > kMaxBubbleRimCache) {
-		cache.pop_back();
+	cache.index[key] = cache.lru.begin();
+	while (cache.lru.size() > kMaxBubbleRimCache) {
+		cache.index.erase(cache.lru.back().key);
+		cache.lru.pop_back();
 	}
 }
 

@@ -9,6 +9,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "api/api_common.h"
 #include "apiwrap.h"
+#include "xenongram/xenongram_settings.h"
 #include "base/event_filter.h"
 #include "base/unixtime.h"
 #include "boxes/abstract_box.h"
@@ -993,7 +994,7 @@ void SetupUnreadMentionsMenu(
 			Fn<void()> done,
 			auto resend) -> void {
 		const auto thread = weakThread.get();
-		if (!thread) {
+		if (!thread || Xenongram::Settings::GhostDontReadMessages()) {
 			done();
 			return;
 		}
@@ -1034,7 +1035,7 @@ void SetupUnreadReactionsMenu(
 			Fn<void()> done,
 			auto resend) -> void {
 		const auto thread = weakThread.get();
-		if (!thread) {
+		if (!thread || Xenongram::Settings::GhostDontReadMessages()) {
 			done();
 			return;
 		}
@@ -1080,7 +1081,7 @@ void SetupUnreadPollVotesMenu(
 			Fn<void()> done,
 			auto resend) -> void {
 		const auto thread = weakThread.get();
-		if (!thread) {
+		if (!thread || Xenongram::Settings::GhostDontReadMessages()) {
 			done();
 			return;
 		}

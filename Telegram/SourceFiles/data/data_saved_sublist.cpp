@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/history_unread_things.h"
 #include "main/main_session.h"
 #include "window/notifications_manager.h"
+#include "xenongram/xenongram_settings.h"
 
 namespace Data {
 namespace {
@@ -646,6 +647,12 @@ void SavedSublist::readTill(
 }
 
 void SavedSublist::sendReadTillRequest() {
+	if (Xenongram::Settings::GhostDontReadMessages()) {
+		if (_readRequestTimer.isActive()) {
+			_readRequestTimer.cancel();
+		}
+		return;
+	}
 	const auto parentChat = _parent->parentChat();
 	if (!parentChat) {
 		return;
