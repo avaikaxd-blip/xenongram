@@ -1025,9 +1025,8 @@ void TabbedSelector::paintContent(QPainter &p) {
 				false,
 				152);
 		}
-	const auto drawRoundedPillRim = !tabbed()
-		&& (!_dropDown || _noFooter)
-		&& (_roundRadius > 0);
+	}
+
 	auto sidesTop = marginTop();
 	auto sidesHeight = height() - sidesTop - marginBottom();
 	if (_restrictedLabel) {
@@ -1044,7 +1043,7 @@ void TabbedSelector::paintContent(QPainter &p) {
 			myrtlrect(0, sidesTop, st::emojiPanRadius, sidesHeight),
 			_st.bg);
 	}
-	if (drawRoundedPillRim) {
+	if (_roundRadius > 0) {
 		Xenongram::Theme::PaintGlassServicePillRim(p, rect(), _roundRadius);
 	}
 }
