@@ -109,6 +109,7 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/stickers_list_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/chat_helpers/tabbed_selector.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/dialogs/dialogs_widget.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/dialogs/ui/dialogs_layout.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/core/application.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/core/core_screenshot_protection.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/core/file_utilities.cpp.o \
@@ -122,6 +123,7 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_user.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/data_session.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/data/stickers/data_custom_emoji.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/info_content_widget.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/info_top_bar.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/info_profile_actions.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/info/profile/info_profile_top_bar.cpp.o \
@@ -135,6 +137,7 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/sections/settings_chat.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/sections/settings_local_storage.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/sections/settings_main.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/settings/settings_builder.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/storage/localimageloader.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/notifications_manager_default.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/window/themes/window_themes_embedded.cpp.o \

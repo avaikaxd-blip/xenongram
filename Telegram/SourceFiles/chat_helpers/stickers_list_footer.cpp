@@ -32,7 +32,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "styles/style_chat_helpers.h"
 #include "xenongram/rust_core/xenongram_rust.h"
-#include "xenongram/xenongram_theme.h"
 
 #include <QtWidgets/QApplication>
 
@@ -722,20 +721,6 @@ void StickersListFooter::paintSelectionBg(
 		p.setPen(Qt::NoPen);
 		p.setBrush(st().categoriesBgOver);
 		p.drawRoundedRect(rect, radius, radius);
-	}
-	if (rect.width() >= 12 && rect.height() >= 12) {
-		p.save();
-		auto hq = PainterHighQualityEnabler(p);
-		const auto rf = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5);
-		const auto rad = std::min(rf.height() * 0.5, qreal(area) * 0.5);
-		const auto isDark = Xenongram::Theme::IsDarkPalette();
-		auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
-		rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 92 : 178));
-		rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 34) : QColor(0, 0, 0, 22));
-		p.setBrush(Qt::NoBrush);
-		p.setPen(QPen(QBrush(rim), 1.0));
-		p.drawRoundedRect(rf, rad, rad);
-		p.restore();
 	}
 }
 

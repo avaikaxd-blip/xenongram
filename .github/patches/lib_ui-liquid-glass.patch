@@ -1,3 +1,283 @@
+diff --git a/ui/colors.palette b/ui/colors.palette
+index a93498f..adec49a 100644
+--- a/ui/colors.palette
++++ b/ui/colors.palette
+@@ -8,20 +8,20 @@
+ // basic
+ windowBg: #ffffff; // white: fallback for background
+ windowFg: #000000; // black: fallback for text
+-windowBgOver: #f1f1f1; // light gray: fallback for background with mouse over
+-windowBgRipple: #e5e5e5; // darker gray: fallback for ripple effect
++windowBgOver: #f2f2f7; // light gray: fallback for background with mouse over
++windowBgRipple: #e5e5ea; // darker gray: fallback for ripple effect
+ windowFgOver: windowFg; // black: fallback for text with mouse over
+-windowSubTextFg: #999999; // gray: fallback for additional text
+-windowSubTextFgOver: #919191; // darker gray: fallback for additional text with mouse over
+-windowBoldFg: #222222; // dark gray: fallback for bold text
+-windowBoldFgOver: #222222; // dark gray: fallback for bold text with mouse over
+-windowBgActive: #40a7e3; // bright blue: fallback for blue filled active areas
++windowSubTextFg: #8e8e93; // gray: fallback for additional text
++windowSubTextFgOver: #636366; // darker gray: fallback for additional text with mouse over
++windowBoldFg: #000000; // dark gray: fallback for bold text
++windowBoldFgOver: #000000; // dark gray: fallback for bold text with mouse over
++windowBgActive: #007aff; // bright blue: fallback for blue filled active areas
+ windowFgActive: #ffffff; // white: fallback for text on active areas
+-windowActiveTextFg: #168acd; // online blue: fallback for active text like online status
++windowActiveTextFg: #007aff; // online blue: fallback for active text like online status
+ windowShadowFg: #000000; // black: fallback for shadow
+ windowShadowFgFallback: #f1f1f1; // gray: fallback for shadow without opacity
+ 
+-shadowFg: #00000018; // most shadows (including opacity)
++shadowFg: #3c3c4329; // most shadows (including opacity)
+ slideFadeOutBg: #0000003c; // slide animation (chat to profile) fade out filling
+ slideFadeOutShadowFg: windowShadowFg; // slide animation (chat to profile) fade out right section shadow
+ 
+@@ -30,8 +30,8 @@ imageBgTransparent: #ffffff; // image background when displaying an image with o
+ 
+ // widgets
+ activeButtonBg: windowBgActive; // default active button background
+-activeButtonBgOver: #39a5db; // default active button background with mouse over
+-activeButtonBgRipple: #2095d0; // default active button ripple effect
++activeButtonBgOver: #0071eb; // default active button background with mouse over
++activeButtonBgRipple: #0062cc; // default active button ripple effect
+ activeButtonFg: windowFgActive; // default active button text
+ activeButtonFgOver: activeButtonFg; // default active button text with mouse over
+ activeButtonSecondaryFg: #cceeff; // default active button additional text (selected messages counter in forward / delete buttons)
+@@ -59,8 +59,8 @@ menuSubmenuArrowFg: #373737; // default popup menu submenu arrow icon (like in m
+ menuFgDisabled: #cccccc; // default popup menu item disabled text (like unavailable items in message field context menu)
+ menuSeparatorFg: #f1f1f1; // default popup menu separator (like in message field context menu)
+ 
+-scrollBarBg: #00000053; // default scroll bar current rectangle, the bar itself (like in chats list)
+-scrollBarBgOver: #0000007a; // default scroll bar current rectangle with mouse over it
++scrollBarBg: #00000038; // default scroll bar current rectangle, the bar itself (like in chats list)
++scrollBarBgOver: #0000005c; // default scroll bar current rectangle with mouse over it
+ scrollBg: #0000001a; // default scroll bar background
+ scrollBgOver: #0000002c; // default scroll bar background with mouse over the scroll bar
+ 
+@@ -74,8 +74,8 @@ placeholderFg: windowSubTextFg; // default input field placeholder when field is
+ placeholderFgActive: #aaaaaa; // default input field placeholder when field is focused
+ inputBorderFg: #e0e0e0; // default input field bottom border (like in code input field when you log in and field is not focused)
+ filterInputBorderFg: #54c3f3; // default rounded input field border (like in chats list search field when field is focused)
+-filterInputActiveBg: windowBg; // default rounded input field active background (like in chats list search field when field is focused)
+-filterInputInactiveBg: windowBgOver; // default rounded input field inactive background (like in chats list search field when field is inactive)
++filterInputActiveBg: #efeff0; // default rounded input field active background (like in chats list search field when field is focused)
++filterInputInactiveBg: #efeff0; // default rounded input field inactive background (like in chats list search field when field is inactive)
+ checkboxFg: #b3b3b3; // default unchecked checkbox rounded rectangle
+ 
+ botKbBg: menuBgOver; // bot keyboard button background
+@@ -144,7 +144,7 @@ boxTitleAdditionalFg: #808080; // box title additional text (like in create grou
+ boxTitleCloseFg: cancelIconFg; // settings close icon and box search cancel icon (like in contacts box)
+ boxTitleCloseFgOver: cancelIconFgOver; // settings close icon and box search cancel icon (like in contacts box) with mouse over
+ 
+-boxDividerBg: windowBgOver; // gray divider in boxes and layers
++boxDividerBg: #f2f2f7; // gray divider in boxes and layers
+ boxDividerFg: windowShadowFg; // gray divider shadow in boxes and layers
+ 
+ paymentsTipActive: #01ad0f; // tip button text in payments checkout form
+@@ -181,7 +181,7 @@ introCoverPlaneTop: #ffffff; // intro plane part
+ dialogsMenuIconFg: menuIconFg; // main menu and passcode lock icon
+ dialogsMenuIconFgOver: menuIconFgOver; // main menu and passcode lock icon with mouse over
+ 
+-dialogsBg: windowBg; // chat list background
++dialogsBg: #ffffff; // chat list background
+ dialogsNameFg: windowBoldFg; // chat list name text
+ dialogsChatIconFg: dialogsNameFg; // chat list group or channel icon
+ dialogsDateFg: windowSubTextFg; // chat list date text
+@@ -192,14 +192,14 @@ dialogsVerifiedIconBg: windowBgActive; // chat list verified icon background
+ dialogsVerifiedIconFg: windowFgActive; // chat list verified icon check
+ dialogsSendingIconFg: #c1c1c1; // chat list sending message icon (clock)
+ dialogsSentIconFg: #5dc452; // chat list sent message tick / double tick icon
+-dialogsUnreadBg: windowBgActive; // chat list unread badge background for not muted chat
+-dialogsUnreadBgMuted: #bbbbbb; // chat list unread badge background for muted chat
++dialogsUnreadBg: #007aff; // chat list unread badge background for not muted chat
++dialogsUnreadBgMuted: #c7c7cc; // chat list unread badge background for muted chat
+ dialogsUnreadFg: windowFgActive; // chat list unread badge text
+ dialogsArchiveFg: #525252 | dialogsNameFg; // chat list archive name text
+ dialogsOnlineBadgeFg: #4dc920 | dialogsUnreadBg; // chat list online status
+ dialogsScamFg: dialogsDraftFg; // chat list scam label
+ 
+-dialogsBgOver: windowBgOver; // chat list background with mouse over
++dialogsBgOver: #f2f2f7; // chat list background with mouse over
+ dialogsNameFgOver: windowBoldFgOver; // chat list name text with mouse over
+ dialogsChatIconFgOver: dialogsNameFgOver; // chat list group or channel icon with mouse over
+ dialogsDateFgOver: windowSubTextFgOver; // chat list date text with mouse over
+@@ -216,7 +216,7 @@ dialogsUnreadFgOver: dialogsUnreadFg; // chat list unread badge text with mouse
+ dialogsArchiveFgOver: #525252 | dialogsNameFgOver; // chat list archive name text with mouse over
+ dialogsScamFgOver: dialogsDraftFgOver; // chat list scam label with mouse over
+ 
+-dialogsBgActive: #419fd9; // chat list background for current (active) chat
++dialogsBgActive: #007aff; // chat list background for current (active) chat
+ dialogsNameFgActive: windowFgActive; // chat list name text for current (active) chat
+ dialogsChatIconFgActive: dialogsNameFgActive; // chat list group or channel icon for current (active) chat
+ dialogsDateFgActive: windowFgActive; // chat list date text for current (active) chat
+@@ -244,7 +244,7 @@ searchedTextCurrentMatchBg: #f5ab5c; // in-page search current result highlight
+ searchedTextCurrentMatchFg: #000000; // in-page search current result highlight text (Instant View, markdown editor)
+ 
+ // history
+-topBarBg: windowBg; // top bar background (in chat view, media overview..)
++topBarBg: #f7f7f7; // top bar background (in chat view, media overview..)
+ 
+ emojiPanBg: windowBg; // emoji panel background
+ emojiPanCategories: #f7f7f7 | windowBg; // emoji panel categories background
+@@ -258,22 +258,22 @@ stickerPreviewBg: #ffffffb0; // sticker and GIF preview background (when you pre
+ stickerPanPremium1: #5a99ff; // premium sticker pack icon gradient 1
+ stickerPanPremium2: #45b9f3; // premium sticker pack icon gradient 2
+ 
+-historyTextInFg: windowFg; // inbox message text
++historyTextInFg: #000000; // inbox message text
+ historyTextInFgSelected: historyTextInFg; // inbox message selected text or text in a selected message
+-historyTextOutFg: windowFg; // outbox message text
++historyTextOutFg: #ffffff; // outbox message text
+ historyTextOutFgSelected: historyTextOutFg; // outbox message selected text or text in a selected message
+ historyLinkInFg: windowActiveTextFg; // inbox message link
+ historyLinkInFgSelected: historyLinkInFg; // inbox message link in a selected text or message
+-historyLinkOutFg: windowActiveTextFg; // outbox message link
++historyLinkOutFg: #d8ecff; // outbox message link
+ historyLinkOutFgSelected: historyLinkOutFg; // outbox message link in a selected text or message
+ historyFileNameInFg: historyTextInFg; // inbox media filename text
+ historyFileNameInFgSelected: historyFileNameInFg; // inbox media filename text in a selected message
+ historyFileNameOutFg: historyTextOutFg; // outbox media filename text
+ historyFileNameOutFgSelected: historyFileNameOutFg; // outbox media filename text in a selected message
+-historyOutIconFg: #57b84c; // outbox message tick / double tick icon
+-historyOutIconFgSelected: #45a3aa; // outbox message tick / double tick icon in a selected message
++historyOutIconFg: #ffffffd0; // outbox message tick / double tick icon
++historyOutIconFgSelected: #ffffff; // outbox message tick / double tick icon in a selected message
+ historyIconFgInverted: windowFgActive; // media message tick / double tick icon (like in sent photo)
+-historySendingOutIconFg: #98d292; // outbox sending message icon (clock)
++historySendingOutIconFg: #ffffff99; // outbox sending message icon (clock)
+ historySendingInIconFg: #a0adb5; // inbox sending message icon (clock) (like in sent messages to yourself or in sent messages to a channel)
+ historySendingInvertedIconFg: #ffffffc8; // media sending message icon (clock) (like in sent photo)
+ historyCallArrowInFg: #32b032; // received phone call arrow
+@@ -328,14 +328,14 @@ historyPeer7UserpicBg2: #359ad4 | historyPeer7UserpicBg; // the second sea userp
+ historyPeer8UserpicBg2: #f68136 | historyPeer8UserpicBg; // the second orange userpic background
+ historyPeerSavedMessagesBg2: historyPeer4UserpicBg2; // the second saved messages userpic background
+ 
+-settingsIconBg1: #f06964; // red settings icon background
+-settingsIconBg2: #6dc534; // green settings icon background
+-settingsIconBg3: #ed9f20; // light-orange settings icon background
+-settingsIconBg4: #56b3f5; // light-blue settings icon background
+-settingsIconBg5: #7595ff; // dark-blue settings icon background
+-settingsIconBg6: #b580e2; // purple settings icon background
+-settingsIconBg8: #f2925b; // dark-orange settings icon background
+-settingsIconBgArchive: #9da2b0; // archive main menu icon background
++settingsIconBg1: #ff3b30; // red settings icon background
++settingsIconBg2: #34c759; // green settings icon background
++settingsIconBg3: #ff9500; // light-orange settings icon background
++settingsIconBg4: #32ade6; // light-blue settings icon background
++settingsIconBg5: #007aff; // dark-blue settings icon background
++settingsIconBg6: #af52de; // purple settings icon background
++settingsIconBg8: #5856d6; // dark-orange settings icon background
++settingsIconBgArchive: #8e8e93; // archive main menu icon background
+ settingsIconFg: #ffffff; // settings icon shape
+ 
+ // Some values are marked as (adjusted), it means they're adjusted by
+@@ -347,34 +347,34 @@ historyScrollBarBgOver: #517c41bc; // scroll bar current rectangle with mouse ov
+ historyScrollBg: #517c414c; // scroll bar background (adjusted)
+ historyScrollBgOver: #517c416b; // scroll bar background with mouse over the scroll bar (adjusted)
+ 
+-msgInBg: windowBg; // inbox message background
+-msgInBgSelected: #c2dcf2; // inbox selected message background (and background of selected text in those messages)
+-msgOutBg: #effdde; // outbox message background
+-msgOutBgSelected: #b7dbdb; // outbox selected message background (and background of selected text in those messages)
++msgInBg: #ffffff; // inbox message background
++msgInBgSelected: #d6ebff; // inbox selected message background (and background of selected text in those messages)
++msgOutBg: #007aff; // outbox message background
++msgOutBgSelected: #0062cc; // outbox selected message background (and background of selected text in those messages)
+ msgSelectOverlay: #358cd44c; // overlay which is filling the media parts of selected messages (like in selected photo message)
+ msgStickerOverlay: #358cd47f; // overlay which is filling the selected sticker message
+ msgInServiceFg: windowActiveTextFg; // inbox message information text (like information about a forwarded message original sender)
+ msgInServiceFgSelected: windowActiveTextFg; // inbox selected message information text (like information about a forwarded message original sender)
+-msgOutServiceFg: #45a32d; // outbox message information text (like information about a forwarded message original sender)
+-msgOutServiceFgSelected: #469992; // outbox message information text (like information about a forwarded message original sender)
+-msgInShadow: #748ea229; // inbox message shadow (below the bubble)
++msgOutServiceFg: #ffffffd8; // outbox message information text (like information about a forwarded message original sender)
++msgOutServiceFgSelected: #ffffff; // outbox message information text (like information about a forwarded message original sender)
++msgInShadow: #00000012; // inbox message shadow (below the bubble)
+ msgInShadowSelected: #548dbb29; // inbox selected message shadow (below the bubble)
+-msgOutShadow: #3ac3461d; // outbox message shadow (below the bubble)
+-msgOutShadowSelected: #37a78d22; // outbox selected message shadow (below the bubble)
++msgOutShadow: #00000000; // outbox message shadow (below the bubble)
++msgOutShadowSelected: #00000000; // outbox selected message shadow (below the bubble)
+ msgInDateFg: #a0acb6; // inbox message time text
+ msgInDateFgSelected: #6a9cc5; // inbox selected message time text
+-msgOutDateFg: #6db566; // outbox message time text
+-msgOutDateFgSelected: #56b2a6; // outbox selected message time text
++msgOutDateFg: #ffffffb8; // outbox message time text
++msgOutDateFgSelected: #ffffffd8; // outbox selected message time text
+ msgServiceFg: windowFgActive; // service message text (like date dividers or service message about the group title being changed)
+-msgServiceBg: #517c417f; // service message background (like in a service message about group title being changed) (adjusted)
++msgServiceBg: #00000046; // service message background (like in a service message about group title being changed) (adjusted)
+ msgServiceBgSelected: #96b38ba2; // service message selected text background (like in a service message about group title being changed) (adjusted)
+ msgInReplyBarColor: activeLineFg; // inbox message reply outline
+ msgInReplyBarSelColor: activeLineFg; // inbox selected message reply outline
+-msgOutReplyBarColor: #5eb854; // outbox message reply outline
+-msgOutReplyBarSelColor: historyOutIconFgSelected; // outbox selected message reply outline
++msgOutReplyBarColor: #ffffff; // outbox message reply outline
++msgOutReplyBarSelColor: #ffffff; // outbox selected message reply outline
+ msgImgReplyBarColor: msgServiceFg; // sticker message reply outline
+ msgInMonoFg: #4e7391; // inbox message monospace text (like a message sent with `test` text)
+-msgOutMonoFg: #459866; // outbox message monospace text
++msgOutMonoFg: #e8f3ff; // outbox message monospace text
+ msgInMonoFgSelected: msgInMonoFg; // inbox message monospace text in a selected text or message
+ msgOutMonoFgSelected: msgOutMonoFg; // outbox message monospace text in a selected text or message
+ msgDateImgFg: msgServiceFg; // media message time text (like time text in a sent photo)
+@@ -384,13 +384,13 @@ msgDateImgBgSelected: #1c4a7187; // selected media message time bubble backgroun
+ 
+ msgFileThumbLinkInFg: lightButtonFg; // inbox media file message with thumbnail download / open with button text
+ msgFileThumbLinkInFgSelected: lightButtonFgOver; // inbox selected media file message with thumbnail download / open with button text
+-msgFileThumbLinkOutFg: #4ba831; // outbox media file message with thumbnail download / open with button text
+-msgFileThumbLinkOutFgSelected: #31a298; // outbox selected media file message with thumbnail download / open with button text
++msgFileThumbLinkOutFg: #ffffff; // outbox media file message with thumbnail download / open with button text
++msgFileThumbLinkOutFgSelected: #ffffff; // outbox selected media file message with thumbnail download / open with button text
+ msgFileInBg: windowBgActive; // inbox audio file download circle background
+ msgFileInBgOver: #4eade3; // inbox audio file download circle background with mouse over
+ msgFileInBgSelected: #51a3d3; // inbox selected audio file download circle background
+-msgFileOutBg: #5fbe67; // outbox audio file download circle background
+-msgFileOutBgSelected: #50ac9b; // outbox selected audio file download circle background
++msgFileOutBg: #ffffff; // outbox audio file download circle background
++msgFileOutBgSelected: #e8f3ff; // outbox selected audio file download circle background
+ 
+ msgFile1Bg: #72b1df; // blue shared links / files without image square thumbnail
+ msgFile1BgDark: #5c9ece; // blue shared files without image download circle background
+@@ -413,10 +413,10 @@ historyFileInIconFg: msgInBg; // inbox file without thumbnail (like audio file)
+ historyFileInIconFgSelected: msgInBgSelected; // inbox selected file without thumbnail (like audio file) download arrow icon
+ historyFileInRadialFg: historyFileInIconFg; // inbox file without thumbnail (like audio file) radial download animation line
+ historyFileInRadialFgSelected: historyFileInIconFgSelected; // inbox selected file without thumbnail (like audio file) radial download animation line
+-historyFileOutIconFg: msgOutBg; // outbox file without thumbnail (like audio file) download arrow icon
+-historyFileOutIconFgSelected: msgOutBgSelected; // outbox selected file without thumbnail (like audio file) download arrow icon
+-historyFileOutRadialFg: historyFileOutIconFg; // outbox file without thumbnail (like audio file) radial download animation line
+-historyFileOutRadialFgSelected: historyFileOutIconFgSelected; // outbox selected file without thumbnail (like audio file) radial download animation line
++historyFileOutIconFg: #007aff; // outbox file without thumbnail (like audio file) download arrow icon
++historyFileOutIconFgSelected: #0062cc; // outbox selected file without thumbnail (like audio file) download arrow icon
++historyFileOutRadialFg: #007aff; // outbox file without thumbnail (like audio file) radial download animation line
++historyFileOutRadialFgSelected: #0062cc; // outbox selected file without thumbnail (like audio file) radial download animation line
+ historyFileThumbIconFg: msgInBg; // file with thumbnail (or photo / video) download arrow icon
+ historyFileThumbIconFgSelected: msgInBgSelected; // selected file with thumbnail (or photo / video) download arrow icon
+ historyFileThumbRadialFg: historyFileThumbIconFg; // file with thumbnail (or photo / video) radial download animation line
+@@ -428,10 +428,10 @@ msgWaveformInActive: windowBgActive; // inbox voice message active waveform line
+ msgWaveformInActiveSelected: #51a3d3; // inbox selected voice message active waveform lines (like played part of currently playing voice message)
+ msgWaveformInInactive: #d4dee6; // inbox voice message inactive waveform lines (like upcoming part of currently playing voice message)
+ msgWaveformInInactiveSelected: #9cc1e1; // inbox selected voice message inactive waveform lines (like upcoming part of currently playing voice message)
+-msgWaveformOutActive: #5ebd66; // outbox voice message active waveform lines (like played part of currently playing voice message)
+-msgWaveformOutActiveSelected: #6badad; // outbox selected voice message active waveform lines (like played part of currently playing voice message)
+-msgWaveformOutInactive: #b3e2b4; // outbox voice message inactive waveform lines (like upcoming part of currently playing voice message)
+-msgWaveformOutInactiveSelected: #91c3c3; // outbox selected voice message inactive waveform lines (like upcoming part of currently playing voice message)
++msgWaveformOutActive: #ffffff; // outbox voice message active waveform lines (like played part of currently playing voice message)
++msgWaveformOutActiveSelected: #ffffff; // outbox selected voice message active waveform lines (like played part of currently playing voice message)
++msgWaveformOutInactive: #ffffff66; // outbox voice message inactive waveform lines (like upcoming part of currently playing voice message)
++msgWaveformOutInactiveSelected: #ffffff80; // outbox selected voice message inactive waveform lines (like upcoming part of currently playing voice message)
+ 
+ msgBotKbOverBgAdd: #ffffff20; // this is painted over a bot inline keyboard button (which has msgServiceBg background) when mouse is over that button
+ msgBotKbIconFg: msgServiceFg; // bot inline keyboard button icon in the top-right corner (like in @vote bot when a poll is ready to be shared)
+@@ -456,7 +456,7 @@ historyToDownFg: menuIconFg; // arrow button icon
+ historyToDownFgOver: menuIconFgOver; // arrow button icon with mouse over
+ historyToDownShadow: #00000040; // arrow button shadow
+ 
+-historyComposeAreaBg: msgInBg; // history compose area background (message write area / reply information / forwarding information)
++historyComposeAreaBg: #f7f7f7; // history compose area background (message write area / reply information / forwarding information)
+ historyComposeAreaFg: historyTextInFg; // history compose area text
+ historyComposeAreaFgService: msgInDateFg; // history compose area text when replying to a media message
+ historyComposeIconFg: menuIconFg; // history compose area icon (like emoji, attach, bot command..)
 diff --git a/ui/effects/animations.cpp b/ui/effects/animations.cpp
 index bb268d6..c1100c2 100644
 --- a/ui/effects/animations.cpp
@@ -396,7 +676,7 @@ index a5a5faa..7870fe5 100644
  		const auto bg = anim::shifted(QColor(Qt::white));
  		const auto width = image.width();
 diff --git a/ui/layers/box_layer_widget.cpp b/ui/layers/box_layer_widget.cpp
-index bec3661..144afcc 100644
+index bec3661..5d90879 100644
 --- a/ui/layers/box_layer_widget.cpp
 +++ b/ui/layers/box_layer_widget.cpp
 @@ -10,12 +10,15 @@
@@ -415,32 +695,7 @@ index bec3661..144afcc 100644
  #include <limits>
  
  namespace Ui {
-@@ -160,6 +163,24 @@ void BoxLayerWidget::paintEvent(QPaintEvent *e) {
- 			p.fillRect(rect, st().bg);
- 		}
- 	}
-+	if (width() > 8 && height() > 8 && (_customCornersFilling == RectPart::None)) {
-+		PainterHighQualityEnabler hq(p);
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-+		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
-+		if (isDark) {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 76));
-+			rim.setColorAt(0.35, QColor(255, 255, 255, 22));
-+			rim.setColorAt(1.0, QColor(255, 255, 255, 34));
-+		} else {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 210));
-+			rim.setColorAt(0.40, QColor(0, 0, 0, 16));
-+			rim.setColorAt(1.0, QColor(255, 255, 255, 140));
-+		}
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(r, st::boxRadius, st::boxRadius);
-+	}
- 	if (!_additionalTitle.current().isEmpty()
- 		&& clip.intersects(QRect(0, 0, width(), titleHeight()))) {
- 		paintAdditionalTitle(p);
-@@ -303,15 +324,52 @@ void BoxLayerWidget::updateSize() {
+@@ -303,15 +306,52 @@ void BoxLayerWidget::updateSize() {
  
  void BoxLayerWidget::updateButtonsPositions() {
  	if (!_buttons.empty() || _leftButton) {
@@ -830,42 +1085,11 @@ index 6b6e97d..9411549 100644
  
  private:
  	void load(Loading &state);
-diff --git a/ui/toast/toast_widget.cpp b/ui/toast/toast_widget.cpp
-index 433b8f3..2ced14d 100644
---- a/ui/toast/toast_widget.cpp
-+++ b/ui/toast/toast_widget.cpp
-@@ -511,6 +511,26 @@ void Widget::setShownLevel(float64 shownLevel) {
- void Widget::paintBackground(QPainter &p) {
- 	auto hq = PainterHighQualityEnabler(p);
- 	_roundRect.paint(p, rect());
-+
-+	const auto r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-+	const auto rad = std::min({ qreal(_st->radius), r.width() * 0.5, r.height() * 0.5 });
-+	const bool isDark = (st::windowBg->c.lightness() < 128);
-+
-+	auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.55));
-+	sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 30 : 72));
-+	sheen.setColorAt(0.5, QColor(255, 255, 255, isDark ? 8 : 18));
-+	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-+	p.setPen(Qt::NoPen);
-+	p.setBrush(sheen);
-+	p.drawRoundedRect(r, rad, rad);
-+
-+	auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
-+	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 92) : QColor(255, 255, 255, 200));
-+	rim.setColorAt(0.45, isDark ? QColor(255, 255, 255, 22) : QColor(0, 0, 0, 14));
-+	rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 42) : QColor(255, 255, 255, 130));
-+	p.setBrush(Qt::NoBrush);
-+	p.setPen(QPen(QBrush(rim), 1.0));
-+	p.drawRoundedRect(r, rad, rad);
- }
- 
- void Widget::paintToProxy() {
 diff --git a/ui/ui_utility.cpp b/ui/ui_utility.cpp
-index b067d4d..bfec5b0 100644
+index b067d4d..04e8b5e 100644
 --- a/ui/ui_utility.cpp
 +++ b/ui/ui_utility.cpp
-@@ -15,13 +15,25 @@
+@@ -15,13 +15,22 @@
  #include <QtGui/QtEvents>
  #include <QWheelEvent>
  
@@ -878,9 +1102,6 @@ index b067d4d..bfec5b0 100644
  
  constexpr auto kDefaultWheelScrollLines = 3;
  
-+std::atomic<uint32_t> GlassAccentArgb{ 0 };
-+std::atomic<int> GlassTransPct{ 64 };
-+std::atomic<int> GlassGlowPct{ 75 };
 +std::atomic<bool> GlobalAnimationsMinimized{ false };
 +
 +Fn<void()> &AnimResumeHookStorage() {
@@ -891,37 +1112,10 @@ index b067d4d..bfec5b0 100644
  class WidgetCreator : public QWidget {
  public:
  	static void Create(not_null<QWidget*> widget) {
-@@ -334,4 +346,50 @@ QColor BlendColors(QColor color1, QColor color2, float64 ratio) {
+@@ -334,4 +343,23 @@ QColor BlendColors(QColor color1, QColor color2, float64 ratio) {
  		int(color1.alpha() * invRatio + color2.alpha() * clampedRatio));
  }
  
-+void SetLiquidGlassParams(
-+		uint32_t accentArgb,
-+		int transparencyPercent,
-+		int glowPercent) {
-+	GlassAccentArgb.store(accentArgb, std::memory_order_relaxed);
-+	GlassTransPct.store(std::clamp(transparencyPercent, 15, 85), std::memory_order_relaxed);
-+	GlassGlowPct.store(std::clamp(glowPercent, 35, 160), std::memory_order_relaxed);
-+}
-+
-+QColor LiquidGlassAccent(QColor fallback) {
-+	const auto raw = GlassAccentArgb.load(std::memory_order_relaxed);
-+	if (raw != 0) {
-+		return QColor::fromRgba(raw);
-+	}
-+	return (fallback.isValid() && fallback.alpha() > 0)
-+		? fallback
-+		: QColor(10, 132, 255);
-+}
-+
-+int LiquidGlassTransparencyPercent() {
-+	return GlassTransPct.load(std::memory_order_relaxed);
-+}
-+
-+int LiquidGlassGlowPercent() {
-+	return GlassGlowPct.load(std::memory_order_relaxed);
-+}
-+
 +void SetAnimationsMinimized(bool minimized) {
 +	const auto was = GlobalAnimationsMinimized.exchange(
 +		minimized,
@@ -943,304 +1137,149 @@ index b067d4d..bfec5b0 100644
 +
  } // namespace Ui
 diff --git a/ui/ui_utility.h b/ui/ui_utility.h
-index b21d5c1..8396289 100644
+index b21d5c1..ad474c8 100644
 --- a/ui/ui_utility.h
 +++ b/ui/ui_utility.h
-@@ -175,4 +175,15 @@ struct RowsRange {
+@@ -175,4 +175,8 @@ struct RowsRange {
  	};
  }
  
-+void SetLiquidGlassParams(
-+	uint32_t accentArgb,
-+	int transparencyPercent,
-+	int glowPercent);
-+[[nodiscard]] QColor LiquidGlassAccent(QColor fallback);
-+[[nodiscard]] int LiquidGlassTransparencyPercent();
-+[[nodiscard]] int LiquidGlassGlowPercent();
 +void SetAnimationsMinimized(bool minimized);
 +[[nodiscard]] bool AnimationsMinimized();
 +void RegisterAnimResumeHook(Fn<void()> hook);
 +
  } // namespace Ui
 diff --git a/ui/widgets/box_content_divider.cpp b/ui/widgets/box_content_divider.cpp
-index 948271f..640e0d1 100644
+index 948271f..a3acb91 100644
 --- a/ui/widgets/box_content_divider.cpp
 +++ b/ui/widgets/box_content_divider.cpp
-@@ -7,9 +7,11 @@
- #include "ui/widgets/box_content_divider.h"
- 
- #include "styles/style_layers.h"
-+#include "ui/ui_utility.h"
- #include "styles/style_widgets.h"
- #include "styles/palette.h"
- 
-+#include <QtGui/QLinearGradient>
- #include <QtGui/QPainter>
- #include <QtGui/QtEvents>
- 
-@@ -30,6 +32,20 @@ void BoxContentDivider::paintEvent(QPaintEvent *e) {
+@@ -30,12 +30,6 @@ void BoxContentDivider::paintEvent(QPaintEvent *e) {
  	QPainter p(this);
  
  	p.fillRect(e->rect(), _st.bg);
-+	const auto *parent = parentWidget();
-+	const bool inGlassCard = (parent && parent->property("xgGlassCardInstalled").toBool())
-+		|| (parent && parent->parentWidget() && parent->parentWidget()->property("xgGlassCardInstalled").toBool());
-+	if (inGlassCard && width() > 8 && height() >= 2) {
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		const auto sep = isDark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 16);
-+		if (_parts & RectPart::Top) {
-+			p.fillRect(QRectF(0, 0, width(), 1), sep);
-+		}
-+		if (_parts & RectPart::Bottom) {
-+			p.fillRect(QRectF(0, height() - 1, width(), 1), sep);
-+		}
-+		return;
-+	}
- 	if (_parts & RectPart::Top) {
- 		paintTop(p);
- 	}
+-	if (_parts & RectPart::Top) {
+-		paintTop(p);
+-	}
+-	if (_parts & RectPart::Bottom) {
+-		paintBottom(p);
+-	}
+ }
+ 
+ void BoxContentDivider::paintTop(QPainter &p, int skip) {
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..437931c 100644
+index bac6449..ddff42f 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
-@@ -16,12 +16,44 @@
- #include "ui/rect.h"
- #include "ui/qt_object_factory.h"
- #include "ui/round_rect.h"
-+#include "ui/ui_utility.h"
-+#include "styles/palette.h"
+@@ -944,6 +944,13 @@ void SettingsButton::setToggleLocked(bool locked) {
+ 	}
+ }
  
-+#include <QtGui/QImage>
-+#include <QtGui/QPainterPath>
- #include <QtGui/QtEvents>
- 
-+#include <algorithm>
-+#include <cmath>
-+#include <deque>
-+
- namespace Ui {
- namespace {
- 
-+struct ButtonRimCacheKey {
-+	QSize size;
-+	int dprScaled = 100;
-+	QRgb accentRgb = 0;
-+	QRgb bgRgb = 0;
-+	bool active = false;
-+	bool fullRadius = false;
-+	bool hasCornerRadii = false;
-+	std::array<int, 4> cornerRadii = {};
-+	int radius = 0;
-+
-+	bool operator==(const ButtonRimCacheKey &other) const = default;
-+};
-+
-+struct ButtonRimCacheEntry {
-+	ButtonRimCacheKey key;
-+	QImage image;
-+};
-+
-+[[nodiscard]] std::deque<ButtonRimCacheEntry> &ButtonRimCache() {
-+	static std::deque<ButtonRimCacheEntry> cache;
-+	return cache;
++void SettingsButton::setShowChevron(bool shown) {
++	if (_showChevron != shown) {
++		_showChevron = shown;
++		update();
++	}
 +}
 +
- class SimpleRippleButton : public RippleButton {
- public:
- 	using RippleButton::RippleButton;
-@@ -529,6 +561,122 @@ void RoundButton::paintEvent(QPaintEvent *e) {
- 			rounded.topLeft(),
- 			_rippleOverride ? &*_rippleOverride : nullptr);
- 	}
-+	const auto bgCol = _roundRect.color()->c;
-+	const auto isFlatWindowBg = !_brushOverride
-+		&& (bgCol == st::windowBg->c || bgCol == st::boxBg->c);
-+	const auto hasVisibleContent = !_text.isEmpty() || !_st.icon.empty();
-+	if (!_penOverride
-+		&& hasVisibleContent
-+		&& !isFlatWindowBg
-+		&& (_brushOverride || bgCol.alpha() > 0)
-+		&& !rounded.isEmpty()) {
-+		const auto fill = myrtlrect(rounded);
-+		const auto activeRim = over || down;
-+		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		const auto radius = _st.radius ? _st.radius : st::buttonRadius;
-+
-+		if (!_brushOverride && bgCol.alpha() > 40) {
-+			p.save();
-+			PainterHighQualityEnabler hq(p);
-+			const auto glossRect = QRectF(fill).adjusted(0.5, 0.5, -0.5, -fill.height() * 0.45);
-+			const auto r = _fullRadius ? (fill.height() * 0.5) : qreal(radius);
-+			auto gloss = QLinearGradient(glossRect.topLeft(), glossRect.bottomLeft());
-+			const bool lightBg = (bgCol.lightness() > 140);
-+			gloss.setColorAt(0.0, QColor(255, 255, 255, lightBg ? (activeRim ? 72 : 48) : (activeRim ? 48 : 30)));
-+			gloss.setColorAt(1.0, QColor(255, 255, 255, 0));
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(gloss);
-+			if (_fullRadius || !_cornerRadii) {
-+				p.drawRoundedRect(fill, r, r);
-+			}
-+			p.restore();
-+		}
-+
-+		const auto paintRimInto = [&](QPainter &target, const QRect &targetRect) {
-+			const auto fillF = QRectF(targetRect).adjusted(0.5, 0.5, -0.5, -0.5);
-+			PainterHighQualityEnabler hq(target);
-+			auto rim = QLinearGradient(fillF.topLeft(), fillF.bottomLeft());
-+			if (isDark) {
-+				rim.setColorAt(0.0, QColor(255, 255, 255, activeRim ? 82 : 54));
-+				rim.setColorAt(0.5, QColor(255, 255, 255, 16));
-+				rim.setColorAt(1.0, QColor(255, 255, 255, activeRim ? 42 : 24));
-+			} else {
-+				rim.setColorAt(0.0, QColor(255, 255, 255, activeRim ? 140 : 100));
-+				rim.setColorAt(0.5, QColor(0, 0, 0, activeRim ? 20 : 12));
-+				rim.setColorAt(1.0, QColor(255, 255, 255, activeRim ? 96 : 64));
-+			}
-+			target.setBrush(Qt::NoBrush);
-+			target.setPen(QPen(QBrush(rim), 1.0));
-+			if (_fullRadius) {
-+				const auto r = targetRect.height() / 2.;
-+				target.drawRoundedRect(fillF, r, r);
-+			} else if (_cornerRadii) {
-+				const auto complexPath = ComplexRoundedRectPath(
-+					targetRect,
-+					(*_cornerRadii)[0],
-+					(*_cornerRadii)[1],
-+					(*_cornerRadii)[2],
-+					(*_cornerRadii)[3]);
-+				target.save();
-+				target.setClipPath(complexPath, Qt::IntersectClip);
-+				target.drawPath(complexPath);
-+				target.restore();
-+			} else {
-+				target.drawRoundedRect(fillF, radius, radius);
-+			}
-+		};
-+
-+		if (fill.width() > 0 && fill.height() > 0 && fill.width() <= 640 && fill.height() <= 160) {
-+			const qreal dpr = p.device()
-+				? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
-+				: 1.0;
-+			ButtonRimCacheKey key;
-+			key.size = fill.size();
-+			key.dprScaled = int(std::lround(dpr * 100.0));
-+			key.accentRgb = acc.rgba();
-+			key.bgRgb = st::windowBg->c.rgba();
-+			key.active = activeRim;
-+			key.fullRadius = _fullRadius;
-+			key.hasCornerRadii = _cornerRadii.has_value();
-+			if (_cornerRadii) {
-+				key.cornerRadii = *_cornerRadii;
-+			}
-+			key.radius = radius;
-+
-+			auto &cache = ButtonRimCache();
-+			QImage cachedImg;
-+			for (auto it = cache.begin(); it != cache.end(); ++it) {
-+				if (it->key == key) {
-+					cachedImg = it->image;
-+					if (it != cache.begin()) {
-+						auto found = std::move(*it);
-+						cache.erase(it);
-+						cache.push_front(std::move(found));
-+					}
-+					break;
-+				}
-+			}
-+			if (cachedImg.isNull()) {
-+				const int pw = std::max(1, int(std::ceil(fill.width() * dpr)));
-+				const int ph = std::max(1, int(std::ceil(fill.height() * dpr)));
-+				cachedImg = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
-+				cachedImg.setDevicePixelRatio(dpr);
-+				cachedImg.fill(Qt::transparent);
-+				{
-+					QPainter cp(&cachedImg);
-+					paintRimInto(cp, QRect(QPoint(0, 0), fill.size()));
-+				}
-+				cache.push_front(ButtonRimCacheEntry{ key, cachedImg });
-+				while (cache.size() > 28) {
-+					cache.pop_back();
-+				}
-+			}
-+			p.drawImage(fill.topLeft(), cachedImg);
-+		} else {
-+			paintRimInto(p, fill);
-+		}
-+	}
+ rpl::producer<bool> SettingsButton::toggledChanges() const {
+ 	if (_toggle) {
+ 		return _toggle->checkedChanges();
+@@ -993,19 +1000,61 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
+ 	Painter p(this);
  
- 	const auto textTop = _st.padding.top() + _st.textTop;
- 	auto textLeft = _st.padding.left()
-@@ -995,7 +1143,18 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
  	const auto paintOver = (isOver() || isDown()) && !isDisabled();
++	const auto isIosCardChild = property("xgIosCardChild").toBool();
++	const auto cardPos = property("xgIosCardPos").toInt();
++	const auto clipCorners = isIosCardChild && (cardPos != 0);
++	if (clipCorners) {
++		const auto topR = (cardPos == 1 || cardPos == 3) ? 14 : 0;
++		const auto botR = (cardPos == 2 || cardPos == 3) ? 14 : 0;
++		p.save();
++		p.setClipPath(
++			ComplexRoundedRectPath(rect(), topR, topR, botR, botR),
++			Qt::IntersectClip);
++	}
  	paintBg(p, e->rect(), paintOver);
  
--	paintRipple(p, 0, 0);
-+	if (width() >= 20 && height() >= 12) {
-+		const auto pill = QRectF(6.0, 2.0, width() - 12.0, height() - 4.0);
-+		const auto rad = std::min(10.0, pill.height() * 0.35);
-+		p.save();
-+		QPainterPath clipPath;
-+		clipPath.addRoundedRect(pill, rad, rad);
-+		p.setClipPath(clipPath, Qt::IntersectClip);
-+		paintRipple(p, 0, 0);
+ 	paintRipple(p, 0, 0);
++	if (clipCorners) {
 +		p.restore();
-+	} else {
-+		paintRipple(p, 0, 0);
 +	}
  
  	const auto outerw = width();
  	paintText(p, paintOver, outerw);
-@@ -1006,7 +1165,33 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
+ 
+ 	if (_toggle) {
+ 		paintToggle(p, outerw);
++	} else if (_showChevron) {
++		// Authentic Apple iOS right-aligned disclosure chevron ›
++		PainterHighQualityEnabler hq(p);
++		auto c = st::windowSubTextFg->c;
++		c.setAlpha(140);
++		QPen pen(c, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
++		p.setPen(pen);
++		p.setBrush(Qt::NoBrush);
++		const auto cx = outerw - 17.;
++		const auto cy = height() / 2.;
++		p.drawLine(QPointF(cx - 2.5, cy - 4.5), QPointF(cx + 2.0, cy));
++		p.drawLine(QPointF(cx + 2.0, cy), QPointF(cx - 2.5, cy + 4.5));
++	}
++
++	if (property("xgIosInsetSep").toBool()) {
++		const auto sepProp = property("xgIosInsetSepLeft");
++		const auto sepLeft = sepProp.isValid() ? sepProp.toDouble() : 58.;
++		if (outerw > sepLeft) {
++			p.fillRect(
++				QRectF(sepLeft, height() - 0.5, outerw - sepLeft, 0.5),
++				st::shadowFg);
++		}
+ 	}
  }
  
  void SettingsButton::paintBg(Painter &p, const QRect &rect, bool over) const {
--	p.fillRect(rect, over ? _st.textBgOver : _st.textBg);
-+	p.fillRect(rect, _st.textBg);
-+	if (!over || width() < 20 || height() < 12) {
++	if (property("xgIosCardChild").toBool()) {
++		if (over) {
++			p.fillRect(rect, _st.textBgOver);
++		}
 +		return;
 +	}
-+	const auto pill = QRectF(6.0, 2.0, width() - 12.0, height() - 4.0);
-+	const auto rad = std::min(10.0, pill.height() * 0.35);
-+	const bool isDark = (st::windowBg->c.lightness() < 128);
-+	const auto overCol = _st.textBgOver->c;
-+	auto hq = PainterHighQualityEnabler(p);
-+	auto fill = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+	if (isDark) {
-+		fill.setColorAt(0.0, Ui::BlendColors(overCol, QColor(255, 255, 255), 0.05));
-+		fill.setColorAt(1.0, overCol);
-+	} else {
-+		fill.setColorAt(0.0, Ui::BlendColors(overCol, QColor(255, 255, 255), 0.16));
-+		fill.setColorAt(1.0, overCol);
-+	}
-+	p.setPen(Qt::NoPen);
-+	p.setBrush(fill);
-+	p.drawRoundedRect(pill, rad, rad);
-+
-+	auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
-+	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 38) : QColor(255, 255, 255, 140));
-+	rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 16) : QColor(0, 0, 0, 14));
-+	p.setBrush(Qt::NoBrush);
-+	p.setPen(QPen(QBrush(rim), 1.0));
-+	p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
+ 	p.fillRect(rect, over ? _st.textBgOver : _st.textBg);
  }
  
- void SettingsButton::paintText(Painter &p, bool over, int outerw) const {
+diff --git a/ui/widgets/buttons.h b/ui/widgets/buttons.h
+index ce40933..bcf0ed2 100644
+--- a/ui/widgets/buttons.h
++++ b/ui/widgets/buttons.h
+@@ -333,6 +333,7 @@ public:
+ 	rpl::producer<bool> toggledValue() const;
+ 
+ 	void setToggleLocked(bool locked);
++	void setShowChevron(bool shown);
+ 	void setColorOverride(std::optional<QColor> textColorOverride);
+ 	void setPaddingOverride(style::margins padding);
+ 	void setAllowTextLines(int lines = 0);
+@@ -369,6 +370,7 @@ private:
+ 	std::unique_ptr<Ui::ToggleView> _toggle;
+ 	std::optional<QColor> _textColorOverride;
+ 	Text::MarkedContext _context;
++	bool _showChevron = false;
+ 
+ };
+ 
 diff --git a/ui/widgets/checkbox.cpp b/ui/widgets/checkbox.cpp
-index df0dc58..8ec552a 100644
+index df0dc58..cdae4b9 100644
 --- a/ui/widgets/checkbox.cpp
 +++ b/ui/widgets/checkbox.cpp
-@@ -16,6 +16,9 @@
- #include <QtGui/QtEvents>
- #include <QtCore/QtMath>
+@@ -76,7 +76,7 @@ ToggleView::ToggleView(
+ }
  
-+#include <algorithm>
-+#include <cmath>
-+
- namespace Ui {
+ QSize ToggleView::getSize() const {
+-	return QSize(2 * _st->border + _st->diameter + _st->width, 2 * _st->border + _st->diameter);
++	return QSize(46, 28);
+ }
  
- AbstractCheckView::AbstractCheckView(int duration, bool checked, Fn<void()> updateCallback)
-@@ -84,38 +87,73 @@ void ToggleView::setStyle(const style::Toggle &st) {
+ void ToggleView::setStyle(const style::Toggle &st) {
+@@ -84,38 +84,59 @@ void ToggleView::setStyle(const style::Toggle &st) {
  }
  
  void ToggleView::paint(QPainter &p, int left, int top, int outerWidth) {
@@ -1256,77 +1295,45 @@ index df0dc58..8ec552a 100644
 -	auto bgRect = style::rtlrect(left + _st->shift, top + _st->shift, fullWidth - 2 * _st->shift, innerDiameter, outerWidth);
 -	auto fgRect = style::rtlrect(toggleLeft, top, _st->diameter, _st->diameter, outerWidth);
 -	auto fgBrush = anim::brush(_st->untoggledFg, _st->toggledFg, toggled);
+-
 +	const auto toggled = currentAnimationValue();
-+	const auto fullWidth = _st->diameter + _st->width;
-+	const auto totalW = float64(2 * _st->border + fullWidth);
-+	const auto totalH = float64(2 * _st->border + _st->diameter);
-+	const bool isDark = (st::windowBg->c.lightness() < 128);
++	constexpr auto kTrackW = 46.;
++	constexpr auto kTrackH = 28.;
++	constexpr auto kKnobD = 24.;
++	constexpr auto kMargin = 2.;
 +
-+	// Authentic Apple iPhone UISwitch capsule track (#30D158 / #34C759 Apple Green ON).
-+	const auto trackOff = isDark ? QColor(57, 57, 61) : QColor(229, 229, 234);
-+	const auto trackOn = isDark ? QColor(48, 209, 88) : QColor(52, 199, 89);
-+	const auto trackCol = (toggled <= 0.)
-+		? trackOff
-+		: (toggled >= 1.)
-+		? trackOn
-+		: anim::color(trackOff, trackOn, toggled);
++	const auto isDark = (_st->untoggledBg->c.lightness() < 128);
++	const auto offTrack = isDark
++		? QColor(57, 57, 61)
++		: QColor(233, 233, 234);
++	const auto onTrack = isDark
++		? QColor(48, 209, 88)
++		: QColor(52, 199, 89);
++	const auto trackColor = anim::color(offTrack, onTrack, toggled);
 +
-+	const auto capsule = style::rtlrect(
-+		QRectF(left + 0.5, top + 0.5, totalW - 1.0, totalH - 1.0),
++	const auto trackRect = style::rtlrect(
++		QRectF(left, top, kTrackW, kTrackH),
 +		outerWidth);
-+	const auto capsuleR = capsule.height() * 0.5;
- 
  	p.setPen(Qt::NoPen);
 -	p.setBrush(fgBrush);
 -	p.drawRoundedRect(bgRect, innerRadius, innerRadius);
-+	p.setBrush(trackCol);
-+	p.drawRoundedRect(capsule, capsuleR, capsuleR);
-+
-+	// Delicate iOS inner capsule sheen + hairline rim (zero colored accent bleed).
-+	if (capsule.width() > 8. && capsule.height() > 6.) {
-+		auto sheen = QLinearGradient(capsule.topLeft(), capsule.bottomLeft());
-+		sheen.setColorAt(0.0, QColor(255, 255, 255, int(std::lround(10 + 22 * toggled))));
-+		sheen.setColorAt(0.55, QColor(255, 255, 255, 0));
-+		sheen.setColorAt(1.0, QColor(0, 0, 0, isDark ? 16 : 10));
-+		p.setBrush(sheen);
-+		p.drawRoundedRect(capsule, capsuleR, capsuleR);
-+
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(
-+			isDark
-+				? QColor(255, 255, 255, int(std::lround(26 + 24 * toggled)))
-+				: QColor(0, 0, 0, int(std::lround(16 * (1. - toggled)))),
-+			0.8));
-+		p.drawRoundedRect(capsule, capsuleR, capsuleR);
-+	}
++	p.setBrush(trackColor);
++	p.drawRoundedRect(trackRect, kTrackH / 2., kTrackH / 2.);
  
 -	auto pen = anim::pen(_st->untoggledFg, _st->toggledFg, toggled);
 -	pen.setWidth(_st->border);
 -	p.setPen(pen);
 -	p.setBrush(anim::brush(_st->untoggledBg, _st->toggledBg, toggled));
 -	p.drawEllipse(fgRect);
-+	// Authentic Apple iPhone pure white floating circular thumb with soft drop shadow.
-+	const auto pad = std::clamp(capsule.height() * 0.095, 1.8, 3.0);
-+	const auto thumbD = std::max(6.0, capsule.height() - 2.0 * pad);
-+	const auto travel = std::max(0.0, capsule.width() - 2.0 * pad - thumbD);
-+	const auto thumbX = left + 0.5 + pad + travel * toggled;
-+	const auto thumbRect = style::rtlrect(
-+		QRectF(thumbX, top + 0.5 + pad, thumbD, thumbD),
++	const auto travel = kTrackW - kKnobD - 2. * kMargin;
++	const auto knobX = left + kMargin + travel * toggled;
++	const auto knobY = top + kMargin;
++	const auto knobRect = style::rtlrect(
++		QRectF(knobX, knobY, kKnobD, kKnobD),
 +		outerWidth);
-+
-+	p.setPen(Qt::NoPen);
-+	p.setBrush(QColor(0, 0, 0, isDark ? 68 : 42));
-+	p.drawEllipse(thumbRect.translated(0., 1.0));
-+	p.setBrush(QColor(0, 0, 0, isDark ? 26 : 18));
-+	p.drawEllipse(thumbRect.adjusted(-0.4, 0.2, 0.4, 1.4));
-+
-+	p.setBrush(QColor(255, 255, 255));
-+	p.setPen(QPen(QColor(0, 0, 0, isDark ? 18 : 14), 0.5));
-+	p.drawEllipse(thumbRect);
  
 -	if (_locked || _st->xsize > 0) {
-+	if (_locked) {
- 		p.setPen(Qt::NoPen);
+-		p.setPen(Qt::NoPen);
 -		p.setBrush(fgBrush);
 -		if (_locked) {
 -			const auto color = anim::color(_st->untoggledFg, _st->toggledFg, toggled);
@@ -1334,418 +1341,34 @@ index df0dc58..8ec552a 100644
 -		} else {
 -			paintXV(p, toggleLeft, top, outerWidth, toggled, fgBrush);
 -		}
-+		const auto color = anim::color(_st->untoggledFg, _st->toggledFg, toggled);
-+		const auto lockLeft = int(std::lround(thumbX + (thumbD - _st->diameter) * 0.5));
-+		_st->lockIcon.paint(p, lockLeft, top + _st->border, outerWidth, color);
- 	}
- }
- 
-@@ -235,21 +273,44 @@ void CheckView::setStyle(const style::Check &st) {
- 
- void CheckView::paint(QPainter &p, int left, int top, int outerWidth) {
- 	auto toggled = currentAnimationValue();
--	auto pen = _untoggledOverride
--		? anim::pen(*_untoggledOverride, _st->toggledFg, toggled)
--		: anim::pen(_st->untoggledFg, _st->toggledFg, toggled);
-+	const auto toggledFg = Ui::LiquidGlassAccent(_st->toggledFg->c);
-+	const auto untoggled = _untoggledOverride
-+		? *_untoggledOverride
-+		: _st->untoggledFg->c;
-+	const auto strokeColor = (toggled <= 0.)
-+		? untoggled
-+		: (toggled >= 1.)
-+		? toggledFg
-+		: anim::color(untoggled, toggledFg, toggled);
-+	auto pen = QPen(strokeColor);
- 	pen.setWidth(_st->thickness);
- 	p.setPen(pen);
--	p.setBrush(anim::brush(
--		_st->bg,
--		(_untoggledOverride
--			? anim::color(*_untoggledOverride, _st->toggledFg, toggled)
--			: anim::color(_st->untoggledFg, _st->toggledFg, toggled)),
--		toggled));
--
-+	p.setBrush((toggled <= 0.)
-+		? QBrush(_st->bg->c)
-+		: (toggled >= 1.)
-+		? QBrush(toggledFg)
-+		: QBrush(anim::color(_st->bg->c, strokeColor, toggled)));
-+
-+	const auto boxRect = style::rtlrect(
-+		QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(
-+			QMarginsF(
-+				_st->thickness / 2.,
-+				_st->thickness / 2.,
-+				_st->thickness / 2.,
-+				_st->thickness / 2.)),
-+		outerWidth);
-+	const auto boxRadius = st::roundRadiusSmall - (_st->thickness / 2.);
- 	{
- 		PainterHighQualityEnabler hq(p);
--		p.drawRoundedRect(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(_st->thickness / 2., _st->thickness / 2., _st->thickness / 2., _st->thickness / 2.)), outerWidth), st::roundRadiusSmall - (_st->thickness / 2.), st::roundRadiusSmall - (_st->thickness / 2.));
-+		p.drawRoundedRect(boxRect, boxRadius, boxRadius);
-+		if (toggled > 0.05 && boxRect.width() > 6.) {
-+			auto sheen = QLinearGradient(boxRect.topLeft(), boxRect.bottomLeft());
-+			sheen.setColorAt(0.0, QColor(255, 255, 255, int(std::lround(56 * toggled))));
-+			sheen.setColorAt(0.45, QColor(255, 255, 255, 0));
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(sheen);
-+			p.drawRoundedRect(boxRect, boxRadius, boxRadius);
-+		}
- 	}
- 
- 	if (toggled > 0) {
-@@ -349,9 +410,17 @@ void RoundCheckView::paint(QPainter &p, int left, int top, int outerWidth) {
- 	{
- 		PainterHighQualityEnabler hq(p);
- 		const auto remove = _st->thickness / 2.;
--		p.drawEllipse(style::rtlrect(
-+		const auto ell = style::rtlrect(
- 			QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(
--				QMarginsF(remove, remove, remove, remove)), outerWidth));
-+				QMarginsF(remove, remove, remove, remove)), outerWidth);
-+		p.drawEllipse(ell);
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		auto rim = QLinearGradient(ell.topLeft(), ell.bottomRight());
-+		rim.setColorAt(0.0, QColor(255, 255, 255, anim::interpolate(isDark ? 64 : 140, 136, toggled)));
-+		rim.setColorAt(1.0, QColor(255, 255, 255, anim::interpolate(isDark ? 22 : 40, 64, toggled)));
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawEllipse(ell);
- 	}
- 
- 	if (toggled > 0) {
-@@ -411,7 +480,16 @@ void RadioView::paint(QPainter &p, int left, int top, int outerWidth) {
- 	//int32 skip = qCeil(_st->thickness / 2.);
- 	//p.drawEllipse(_checkRect.marginsRemoved(QMargins(skip, skip, skip, skip)));
- 	const auto skip = (_st->outerSkip / 10.) + (_st->thickness / 2);
--	p.drawEllipse(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(skip, skip, skip, skip)), outerWidth));
-+	const auto outerEll = style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(skip, skip, skip, skip)), outerWidth);
-+	p.drawEllipse(outerEll);
-+
-+	const bool isDark = (st::windowBg->c.lightness() < 128);
-+	auto outerRim = QLinearGradient(outerEll.topLeft(), outerEll.bottomRight());
-+	outerRim.setColorAt(0.0, QColor(255, 255, 255, anim::interpolate(isDark ? 56 : 132, 108, toggled)));
-+	outerRim.setColorAt(1.0, QColor(255, 255, 255, anim::interpolate(isDark ? 18 : 34, 48, toggled)));
-+	p.setBrush(Qt::NoBrush);
-+	p.setPen(QPen(QBrush(outerRim), 0.9));
-+	p.drawEllipse(outerEll);
- 
- 	if (toggled > 0) {
- 		p.setPen(Qt::NoPen);
-@@ -424,18 +502,15 @@ void RadioView::paint(QPainter &p, int left, int top, int outerWidth) {
- 				: anim::brush(_st->untoggledFg, _st->toggledFg, toggled)));
- 
- 		const auto skip0 = _st->diameter / 2., skip1 = _st->skip / 10., checkSkip = skip0 * (1. - toggled) + skip1 * toggled;
--		p.drawEllipse(style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(checkSkip, checkSkip, checkSkip, checkSkip)), outerWidth));
--		//int32 fskip = qFloor(checkSkip), cskip = qCeil(checkSkip);
--		//if (2 * fskip < _checkRect.width()) {
--		//	if (fskip != cskip) {
--		//		p.setOpacity(float64(cskip) - checkSkip);
--		//		p.drawEllipse(_checkRect.marginsRemoved(QMargins(fskip, fskip, fskip, fskip)));
--		//		p.setOpacity(1.);
--		//	}
--		//	if (2 * cskip < _checkRect.width()) {
--		//		p.drawEllipse(_checkRect.marginsRemoved(QMargins(cskip, cskip, cskip, cskip)));
--		//	}
--		//}
-+		const auto dotEll = style::rtlrect(QRectF(left, top, _st->diameter, _st->diameter).marginsRemoved(QMarginsF(checkSkip, checkSkip, checkSkip, checkSkip)), outerWidth);
-+		p.drawEllipse(dotEll);
-+		if (dotEll.width() >= 4. && toggled > 0.35) {
-+			auto dotGloss = QLinearGradient(dotEll.topLeft(), dotEll.bottomLeft());
-+			dotGloss.setColorAt(0.0, QColor(255, 255, 255, int(76 * toggled)));
-+			dotGloss.setColorAt(1.0, QColor(255, 255, 255, 0));
-+			p.setBrush(dotGloss);
-+			p.drawEllipse(dotEll);
-+		}
- 	}
- }
- 
-diff --git a/ui/widgets/fields/input_field.cpp b/ui/widgets/fields/input_field.cpp
-index 1365603..cffeafb 100644
---- a/ui/widgets/fields/input_field.cpp
-+++ b/ui/widgets/fields/input_field.cpp
-@@ -2949,18 +2949,50 @@ void InputField::paintRoundSurrounding(
- 	const auto divide = _st.borderDenominator ? _st.borderDenominator : 1;
- 	const auto border = _st.border / float64(divide);
- 	const auto borderHalf = border / 2.;
-+	PainterHighQualityEnabler hq(p);
-+	const auto radius = _st.borderRadius - borderHalf;
-+	const auto fieldRect = QRectF(0, 0, width(), height()).marginsRemoved(
-+		QMarginsF(borderHalf, borderHalf, borderHalf, borderHalf));
-+	const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
-+
-+	// When hosted inside a live-blurred Liquid Glass pill (e.g. Dialogs search bar),
-+	// keep the field interior transparent so live optical blur shines through cleanly.
-+	if (property("xgGlassHost").toBool()) {
-+		if (focusedDegree > 0.01 && width() > 20) {
-+			p.setBrush(Qt::NoBrush);
-+			auto focusCol = acc;
-+			focusCol.setAlpha(int(145. * focusedDegree));
-+			p.setPen(QPen(focusCol, 1.2));
-+			p.drawRoundedRect(fieldRect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-+		}
-+		return;
-+	}
-+
- 	auto pen = anim::pen(_st.borderFg, _st.borderFgActive, focusedDegree);
- 	pen.setWidthF(border);
- 	p.setPen(pen);
- 	p.setBrush(anim::brush(_st.textBg, _st.textBgActive, focusedDegree));
--
--	PainterHighQualityEnabler hq(p);
--	const auto radius = _st.borderRadius - borderHalf;
--	p.drawRoundedRect(
--		QRectF(0, 0, width(), height()).marginsRemoved(
--			QMarginsF(borderHalf, borderHalf, borderHalf, borderHalf)),
--		radius,
--		radius);
-+	p.drawRoundedRect(fieldRect, radius, radius);
-+	if (radius >= 8. && width() > 20) {
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		auto rim = QLinearGradient(fieldRect.topLeft(), fieldRect.bottomLeft());
-+		if (focusedDegree > 0.05) {
-+			const auto focusAlpha = int(136 * focusedDegree);
-+			rim.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), focusAlpha));
-+			rim.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), std::max(36, focusAlpha - 24)));
-+		} else if (isDark) {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 34));
-+			rim.setColorAt(0.5, QColor(255, 255, 255, 14));
-+			rim.setColorAt(1.0, QColor(255, 255, 255, 22));
-+		} else {
-+			rim.setColorAt(0.0, QColor(0, 0, 0, 20));
-+			rim.setColorAt(0.5, QColor(0, 0, 0, 12));
-+			rim.setColorAt(1.0, QColor(0, 0, 0, 16));
-+		}
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(fieldRect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
-+	}
- }
- 
- void InputField::paintFlatSurrounding(
-diff --git a/ui/widgets/inner_dropdown.cpp b/ui/widgets/inner_dropdown.cpp
-index 4476642..bf247ef 100644
---- a/ui/widgets/inner_dropdown.cpp
-+++ b/ui/widgets/inner_dropdown.cpp
-@@ -10,7 +10,9 @@
- #include "ui/widgets/shadow.h"
- #include "ui/effects/panel_animation.h"
- #include "ui/image/image_prepare.h"
-+#include "ui/painter.h"
- #include "ui/ui_utility.h"
-+#include "styles/palette.h"
- 
- namespace Ui {
- 
-@@ -128,6 +130,33 @@ void InnerDropdown::paintEvent(QPaintEvent *e) {
- 		const auto inner = rect().marginsRemoved(_st.padding);
- 		_boxShadow.paint(p, inner, st::innerDropdownRadius);
- 		_roundRect.paint(p, inner);
-+
-+		if (inner.width() >= 16 && inner.height() >= 16) {
-+			auto hq = PainterHighQualityEnabler(p);
-+			const auto innerF = QRectF(inner).adjusted(0.5, 0.5, -0.5, -0.5);
-+			const auto rad = std::min({
-+				qreal(st::innerDropdownRadius),
-+				innerF.width() * 0.5,
-+				innerF.height() * 0.5,
-+			});
-+			const bool isDark = (st::windowBg->c.lightness() < 128);
-+			auto caustic = QLinearGradient(
-+				innerF.topLeft(),
-+				QPointF(innerF.left(), innerF.top() + std::min(32., innerF.height() * 0.34)));
-+			caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 36 : 92));
-+			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(caustic);
-+			p.drawRoundedRect(innerF, rad, rad);
-+
-+			auto rimGrad = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
-+			rimGrad.setColorAt(0.0, isDark ? QColor(255, 255, 255, 104) : QColor(255, 255, 255, 210));
-+			rimGrad.setColorAt(0.45, isDark ? QColor(255, 255, 255, 24) : QColor(0, 0, 0, 14));
-+			rimGrad.setColorAt(1.0, isDark ? QColor(255, 255, 255, 44) : QColor(255, 255, 255, 136));
-+			p.setBrush(Qt::NoBrush);
-+			p.setPen(QPen(QBrush(rimGrad), 1.0));
-+			p.drawRoundedRect(innerF, rad, rad);
-+		}
- 	}
- }
- 
-diff --git a/ui/widgets/menu/menu_action.cpp b/ui/widgets/menu/menu_action.cpp
-index 2fd7376..a07f2af 100644
---- a/ui/widgets/menu/menu_action.cpp
-+++ b/ui/widgets/menu/menu_action.cpp
-@@ -9,8 +9,11 @@
- #include "base/invoke_queued.h"
- #include "ui/effects/ripple_animation.h"
- #include "ui/painter.h"
-+#include "ui/ui_utility.h"
-+#include "styles/palette.h"
- 
- #include <QAction>
-+#include <QtGui/QPainterPath>
- #include <QtGui/QtEvents>
- 
- namespace Ui::Menu {
-@@ -112,10 +115,36 @@ void Action::paintEvent(QPaintEvent *e) {
- void Action::paintBackground(QPainter &p, bool selected) {
- 	if (selected && _st.itemBgOver->c.alpha() < 255) {
- 		p.fillRect(0, 0, width(), _height, _st.itemBg);
-+	} else if (!selected) {
-+		p.fillRect(QRect(0, 0, width(), _height), _st.itemBg);
-+		return;
-+	}
-+	const auto pill = QRectF(5.5, 2.0, std::max(4., width() - 11.), std::max(4., _height - 4.));
-+	const auto rad = std::min(9.0, pill.height() * 0.42);
-+	const bool isDark = (st::windowBg->c.lightness() < 128);
-+	const auto baseBg = _st.itemBg->c;
-+	if (_st.itemBgOver->c.alpha() >= 255) {
-+		p.fillRect(QRect(0, 0, width(), _height), baseBg);
-+	}
-+	auto hq = PainterHighQualityEnabler(p);
-+	auto fill = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+	if (isDark) {
-+		fill.setColorAt(0.0, QColor(255, 255, 255, 28));
-+		fill.setColorAt(1.0, QColor(255, 255, 255, 16));
-+	} else {
-+		fill.setColorAt(0.0, QColor(0, 0, 0, 14));
-+		fill.setColorAt(1.0, QColor(0, 0, 0, 10));
- 	}
--	p.fillRect(
--		QRect(0, 0, width(), _height),
--		selected ? _st.itemBgOver : _st.itemBg);
++	// Soft authentic iOS knob elevation shadow
 +	p.setPen(Qt::NoPen);
-+	p.setBrush(fill);
-+	p.drawRoundedRect(pill, rad, rad);
++	p.setBrush(QColor(0, 0, 0, isDark ? 72 : 40));
++	p.drawEllipse(knobRect.translated(0., 1.2));
 +
-+	auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
-+	rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 48) : QColor(255, 255, 255, 160));
-+	rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 20) : QColor(0, 0, 0, 16));
-+	p.setBrush(Qt::NoBrush);
-+	p.setPen(QPen(QBrush(rim), 1.0));
-+	p.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), rad, rad);
- }
- 
- void Action::paintText(Painter &p) {
-@@ -132,7 +161,18 @@ void Action::paint(Painter &p) {
- 	const auto selected = isSelected();
- 	paintBackground(p, selected);
- 	if (enabled) {
--		RippleButton::paintRipple(p, 0, 0);
-+		if (width() > 14 && _height > 8) {
-+			const auto pill = QRectF(5.5, 2.0, std::max(4., width() - 11.), std::max(4., _height - 4.));
-+			const auto rad = std::min(8.5, pill.height() * 0.42);
-+			p.save();
-+			QPainterPath clipPath;
-+			clipPath.addRoundedRect(pill, rad, rad);
-+			p.setClipPath(clipPath, Qt::IntersectClip);
-+			RippleButton::paintRipple(p, 0, 0);
-+			p.restore();
-+		} else {
-+			RippleButton::paintRipple(p, 0, 0);
-+		}
++	// Pure white floating iOS knob
++	p.setBrush(Qt::white);
++	p.setPen(isDark
++		? Qt::NoPen
++		: QPen(QColor(0, 0, 0, 18), 0.5));
++	p.drawEllipse(knobRect);
++
++	if (_locked) {
++		const auto color = anim::color(
++			isDark ? QColor(120, 120, 128) : QColor(142, 142, 147),
++			onTrack,
++			toggled);
++		_st->lockIcon.paint(
++			p,
++			int(knobX + (kKnobD - _st->lockIcon.width()) / 2.),
++			int(knobY + (kKnobD - _st->lockIcon.height()) / 2.),
++			outerWidth,
++			color);
  	}
- 	if (const auto icon = (selected ? _iconOver : _icon)) {
- 		icon->paint(p, _st.itemIconPosition, width());
-diff --git a/ui/widgets/menu/menu_separator.cpp b/ui/widgets/menu/menu_separator.cpp
-index e3c6fc5..9062869 100644
---- a/ui/widgets/menu/menu_separator.cpp
-+++ b/ui/widgets/menu/menu_separator.cpp
-@@ -7,8 +7,12 @@
- #include "ui/widgets/menu/menu_separator.h"
- 
- #include "ui/painter.h"
-+#include "ui/ui_utility.h"
- #include "styles/style_widgets.h"
- 
-+#include <algorithm>
-+#include <cmath>
-+
- namespace Ui::Menu {
- 
- Separator::Separator(
-@@ -28,12 +32,25 @@ Separator::Separator(
- 		Painter p(this);
- 
- 		p.fillRect(0, 0, width(), _height, _bg);
--		p.fillRect(
--			_padding.left(),
--			_padding.top(),
--			width() - _padding.left() - _padding.right(),
--			_lineWidth,
--			_fg);
-+		const auto lineLeft = _padding.left();
-+		const auto lineW = width() - _padding.left() - _padding.right();
-+		if (lineW > 0) {
-+			const auto base = _fg->c;
-+			const auto scale = std::clamp(
-+				1.27 - (Ui::LiquidGlassTransparencyPercent() / 100.0),
-+				0.40,
-+				1.15);
-+			const auto centerAlpha = std::clamp(
-+				int(std::lround(std::max(base.alpha(), 36) * scale)),
-+				24,
-+				140);
-+			auto fade = QLinearGradient(lineLeft, 0, lineLeft + lineW, 0);
-+			fade.setColorAt(0.0, QColor(base.red(), base.green(), base.blue(), 0));
-+			fade.setColorAt(0.14, QColor(base.red(), base.green(), base.blue(), centerAlpha));
-+			fade.setColorAt(0.86, QColor(base.red(), base.green(), base.blue(), centerAlpha));
-+			fade.setColorAt(1.0, QColor(base.red(), base.green(), base.blue(), 0));
-+			p.fillRect(lineLeft, _padding.top(), lineW, _lineWidth, fade);
-+		}
- 	}, lifetime());
  }
  
-diff --git a/ui/widgets/popup_menu.cpp b/ui/widgets/popup_menu.cpp
-index 6a41ea2..19237fa 100644
---- a/ui/widgets/popup_menu.cpp
-+++ b/ui/widgets/popup_menu.cpp
-@@ -20,6 +20,7 @@
- #include "ui/screen_reader_mode.h"
- #include "base/timer.h"
- #include "ui/ui_utility.h"
-+#include "styles/palette.h"
- 
- #include <QtGui/QtEvents>
- #include <QtGui/QCursor>
-@@ -275,6 +276,33 @@ void PopupMenu::updateRoundingOverlay() {
- 		_roundRect.paint(p, _inner, RectPart::AllCorners);
- 		if (!_grabbingForPanelAnimation) {
- 			p.setCompositionMode(QPainter::CompositionMode_SourceOver);
-+			const auto innerF = QRectF(_inner);
-+			const bool isDark = (st::windowBg->c.lightness() < 128);
-+			auto caustic = QLinearGradient(
-+				innerF.topLeft(),
-+				QPointF(innerF.left(), innerF.top() + std::min(14., innerF.height() * 0.16)));
-+			caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? 28 : 64));
-+			caustic.setColorAt(0.55, QColor(255, 255, 255, isDark ? 8 : 18));
-+			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
-+			p.setPen(Qt::NoPen);
-+			p.setBrush(caustic);
-+			p.drawRoundedRect(innerF.adjusted(1., 1., -1., -1.), _st.radius - 1., _st.radius - 1.);
-+			auto rimGrad = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
-+			if (isDark) {
-+				rimGrad.setColorAt(0.0, QColor(255, 255, 255, 112));
-+				rimGrad.setColorAt(0.40, QColor(255, 255, 255, 28));
-+				rimGrad.setColorAt(1.0, QColor(255, 255, 255, 48));
-+			} else {
-+				rimGrad.setColorAt(0.0, QColor(255, 255, 255, 210));
-+				rimGrad.setColorAt(0.45, QColor(0, 0, 0, 14));
-+				rimGrad.setColorAt(1.0, QColor(255, 255, 255, 140));
-+			}
-+			p.setBrush(Qt::NoBrush);
-+			p.setPen(QPen(QBrush(rimGrad), 1.0));
-+			p.drawRoundedRect(
-+				innerF.adjusted(0.5, 0.5, -0.5, -0.5),
-+				_st.radius,
-+				_st.radius);
- 			_boxShadow.paint(p, _inner, _st.radius);
- 		}
- 	}, _roundingOverlay->lifetime());
 diff --git a/ui/widgets/scroll_area.cpp b/ui/widgets/scroll_area.cpp
-index 67ff1f9..a25aac5 100644
+index 67ff1f9..63172e8 100644
 --- a/ui/widgets/scroll_area.cpp
 +++ b/ui/widgets/scroll_area.cpp
 @@ -18,6 +18,13 @@
@@ -1780,7 +1403,7 @@ index 67ff1f9..a25aac5 100644
  }
  
  void ScrollShadow::changeVisibility(bool shown) {
-@@ -306,15 +322,29 @@ void ScrollBar::paintEvent(QPaintEvent *e) {
+@@ -306,15 +322,18 @@ void ScrollBar::paintEvent(QPaintEvent *e) {
  	auto bar = anim::color(_st->barBg, _st->barBgOver, _a_barOver.value((_overbar || _moving) ? 1. : 0.));
  	bar.setAlpha(anim::interpolate(0, bar.alpha(), opacity));
  	const auto outer = QRect(deltal, deltat, width() - deltal - deltar, height() - deltat - deltab);
@@ -1802,21 +1425,10 @@ index 67ff1f9..a25aac5 100644
  		p.setBrush(bar);
 -		p.drawRoundedRect(_bar, radius, radius);
 +		p.drawRoundedRect(_bar, capsuleRadius, capsuleRadius);
-+		if (capsuleRadius >= 2.0 && bar.alpha() > 8) {
-+			const auto barF = QRectF(_bar).adjusted(0.5, 0.5, -0.5, -0.5);
-+			const int rimA = anim::interpolate(0, (_overbar || _moving) ? 88 : 40, opacity);
-+			const int botA = anim::interpolate(0, (_overbar || _moving) ? 46 : 20, opacity);
-+			auto barRim = QLinearGradient(barF.topLeft(), barF.bottomLeft());
-+			barRim.setColorAt(0.0, QColor(255, 255, 255, rimA));
-+			barRim.setColorAt(1.0, QColor(255, 255, 255, botA));
-+			p.setBrush(Qt::NoBrush);
-+			p.setPen(QPen(QBrush(barRim), 0.8));
-+			p.drawRoundedRect(barF, std::max(0.0, capsuleRadius - 0.5), std::max(0.0, capsuleRadius - 0.5));
-+		}
  	} else {
  		p.fillRect(outer, bg);
  		p.fillRect(_bar, bar);
-@@ -412,7 +442,12 @@ ScrollArea::ScrollArea(
+@@ -412,7 +431,12 @@ ScrollArea::ScrollArea(
  , _verticalBar(this, true, &_st)
  , _topShadow(this, &_st)
  , _bottomShadow(this, &_st)
@@ -1830,7 +1442,7 @@ index 67ff1f9..a25aac5 100644
  	setLayoutDirection(style::LayoutDirection());
  	setFocusPolicy(Qt::NoFocus);
  
-@@ -491,9 +526,10 @@ void ScrollArea::scrolled() {
+@@ -491,9 +515,10 @@ void ScrollArea::scrolled() {
  		}
  	}
  	if (em) {
@@ -1854,436 +1466,52 @@ index a05ab78..0093435 100644
  
  	Fn<bool(not_null<QWheelEvent*>)> _customWheelProcess;
  	Fn<bool(not_null<QTouchEvent*>)> _customTouchProcess;
-diff --git a/ui/widgets/side_bar_button.cpp b/ui/widgets/side_bar_button.cpp
-index 141fe0e..9f83c53 100644
---- a/ui/widgets/side_bar_button.cpp
-+++ b/ui/widgets/side_bar_button.cpp
-@@ -8,17 +8,45 @@
- 
- #include "ui/effects/ripple_animation.h"
- #include "ui/painter.h"
-+#include "ui/ui_utility.h"
- #include "styles/style_widgets.h"
-+#include "styles/palette.h"
- 
-+#include <QtGui/QImage>
-+#include <QtGui/QPainterPath>
- #include <QtGui/QtEvents>
- #include <QAccessible>
- 
-+#include <algorithm>
-+#include <cmath>
-+#include <deque>
-+
- namespace Ui {
- namespace {
- 
- constexpr auto kMaxLabelLines = 3;
- constexpr auto kPremiumLockedOpacity = 0.6;
- 
-+struct SideBarPillCacheKey {
-+	QSize size;
-+	int dprScaled = 100;
-+	QRgb accentRgb = 0;
-+	QRgb bgRgb = 0;
-+	bool active = false;
-+
-+	bool operator==(const SideBarPillCacheKey &other) const = default;
-+};
-+
-+struct SideBarPillCacheEntry {
-+	SideBarPillCacheKey key;
-+	QImage image;
-+};
-+
-+[[nodiscard]] std::deque<SideBarPillCacheEntry> &SideBarPillCache() {
-+	static std::deque<SideBarPillCacheEntry> cache;
-+	return cache;
-+}
-+
- } // namespace
- 
- SideBarButton::SideBarButton(
-@@ -174,10 +202,121 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
- 	auto p = Painter(this);
- 	const auto clip = e->rect();
- 
--	const auto &bg = _active ? _st.textBgActive : _st.textBg;
--	p.fillRect(clip, bg);
-+	p.fillRect(clip, _st.textBg);
-+
-+	const auto hasPill = (width() > 14 && height() > 8);
-+	const auto pill = QRectF(rect()).adjusted(6., 3., -6., -3.);
-+	const auto r = 12.;
-+
-+	if ((_active || isOver() || isDown()) && hasPill) {
-+		const auto acc = Ui::LiquidGlassAccent(st::windowBgActive->c);
-+		const bool isDark = (_st.textBg->c.lightness() < 128);
-+		const qreal dpr = p.device()
-+			? std::clamp(p.device()->devicePixelRatioF(), 1.0, 3.0)
-+			: 1.0;
-+		const SideBarPillCacheKey key{
-+			.size = size(),
-+			.dprScaled = int(std::lround(dpr * 100.0)),
-+			.accentRgb = acc.rgba(),
-+			.bgRgb = _st.textBg->c.rgba(),
-+			.active = _active,
-+		};
-+
-+		auto &cache = SideBarPillCache();
-+		QImage cachedImg;
-+		for (auto it = cache.begin(); it != cache.end(); ++it) {
-+			if (it->key == key) {
-+				cachedImg = it->image;
-+				if (it != cache.begin()) {
-+					auto found = std::move(*it);
-+					cache.erase(it);
-+					cache.push_front(std::move(found));
-+				}
-+				break;
-+			}
-+		}
-+		if (cachedImg.isNull()) {
-+			const int pw = std::max(1, int(std::ceil(width() * dpr)));
-+			const int ph = std::max(1, int(std::ceil(height() * dpr)));
-+			cachedImg = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
-+			cachedImg.setDevicePixelRatio(dpr);
-+			cachedImg.fill(Qt::transparent);
-+
-+			QPainter cp(&cachedImg);
-+			PainterHighQualityEnabler hq(cp);
-+			auto grad = QLinearGradient(pill.topLeft(), pill.bottomLeft());
-+			if (_active) {
-+				if (isDark) {
-+					grad.setColorAt(0.0, QColor(
-+						(acc.red() * 68) / 100,
-+						(acc.green() * 68) / 100,
-+						(acc.blue() * 68) / 100,
-+						148));
-+					grad.setColorAt(1.0, QColor(
-+						(acc.red() * 34) / 100,
-+						(acc.green() * 34) / 100,
-+						(acc.blue() * 34) / 100,
-+						172));
-+				} else {
-+					grad.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 46));
-+					grad.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 72));
-+				}
-+			} else if (isDark) {
-+				grad.setColorAt(0.0, QColor(52, 52, 56, 126));
-+				grad.setColorAt(1.0, QColor(34, 34, 38, 138));
-+			} else {
-+				grad.setColorAt(0.0, QColor(255, 255, 255, 185));
-+				grad.setColorAt(1.0, QColor(242, 242, 247, 196));
-+			}
-+			cp.setPen(Qt::NoPen);
-+			cp.setBrush(grad);
-+			cp.drawRoundedRect(pill, r, r);
-+
-+			auto caustic = QLinearGradient(
-+				pill.topLeft(),
-+				QPointF(pill.left(), pill.top() + pill.height() * 0.48));
-+			caustic.setColorAt(0.0, QColor(255, 255, 255, isDark ? (_active ? 64 : 36) : (_active ? 104 : 84)));
-+			caustic.setColorAt(0.5, QColor(255, 255, 255, isDark ? (_active ? 16 : 8) : 24));
-+			caustic.setColorAt(1.0, QColor(255, 255, 255, 0));
-+			cp.setBrush(caustic);
-+			cp.drawRoundedRect(pill, r, r);
-+
-+			auto rim = QLinearGradient(pill.topLeft(), pill.bottomRight());
-+			if (isDark) {
-+				rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 124 : 68));
-+				rim.setColorAt(0.42, QColor(255, 255, 255, 24));
-+				rim.setColorAt(1.0, _active
-+					? QColor(acc.red(), acc.green(), acc.blue(), 112)
-+					: QColor(255, 255, 255, 34));
-+			} else {
-+				rim.setColorAt(0.0, QColor(255, 255, 255, _active ? 180 : 140));
-+				rim.setColorAt(0.42, QColor(0, 0, 0, 14));
-+				rim.setColorAt(1.0, _active
-+					? QColor(acc.red(), acc.green(), acc.blue(), 92)
-+					: QColor(0, 0, 0, 18));
-+			}
-+			cp.setBrush(Qt::NoBrush);
-+			cp.setPen(QPen(QBrush(rim), 1.0));
-+			cp.drawRoundedRect(pill.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
- 
--	RippleButton::paintRipple(p, 0, 0);
-+			cache.push_front(SideBarPillCacheEntry{ key, cachedImg });
-+			while (cache.size() > 14) {
-+				cache.pop_back();
-+			}
-+		}
-+		p.drawImage(0, 0, cachedImg);
-+	}
-+
-+	if (hasPill) {
-+		p.save();
-+		QPainterPath rippleClip;
-+		rippleClip.addRoundedRect(pill, r, r);
-+		p.setClipPath(rippleClip, Qt::IntersectClip);
-+		RippleButton::paintRipple(p, 0, 0);
-+		p.restore();
-+	} else {
-+		RippleButton::paintRipple(p, 0, 0);
-+	}
- 
- 	if (_lock.locked) {
- 		p.setOpacity(kPremiumLockedOpacity);
-@@ -242,8 +381,6 @@ void SideBarButton::paintEvent(QPaintEvent *e) {
- 			p.translate(
- 				(width() - lineWidths.front()) / 2.,
- 				_st.textTop + (_st.style.font->height - size.height()) / 2.);
--			p.setOpacity(1.);
--			p.fillRect(QRect(QPoint(), size), bg);
- 			p.setOpacity(kPremiumLockedOpacity);
- 			p.translate(-_st.style.font->spacew / 2., 0);
- 		} else {
-diff --git a/ui/widgets/tooltip.cpp b/ui/widgets/tooltip.cpp
-index 42e9d7a..b86deae 100644
---- a/ui/widgets/tooltip.cpp
-+++ b/ui/widgets/tooltip.cpp
-@@ -16,6 +16,7 @@
- #include "ui/qt_object_factory.h"
- #include "base/invoke_queued.h"
- #include "styles/style_widgets.h"
-+#include "styles/palette.h"
- 
- #include <QtGui/QScreen>
- #include <QtGui/QWindow>
-@@ -178,10 +179,42 @@ void Tooltip::paintEvent(QPaintEvent *e) {
- 	Painter p(this);
- 
- 	if (_useTransparency) {
--		p.setPen(_st->textBorder);
--		p.setBrush(_st->textBg);
- 		PainterHighQualityEnabler hq(p);
--		p.drawRoundedRect(QRectF(0.5, 0.5, width() - 1., height() - 1.), st::roundRadiusSmall, st::roundRadiusSmall);
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		const auto r = QRectF(0.5, 0.5, width() - 1., height() - 1.);
-+		const auto rad = 12.;
-+		auto bgGrad = QLinearGradient(r.topLeft(), r.bottomLeft());
-+		if (isDark) {
-+			bgGrad.setColorAt(0.0, QColor(40, 40, 44, 212));
-+			bgGrad.setColorAt(1.0, QColor(26, 26, 30, 224));
-+		} else {
-+			bgGrad.setColorAt(0.0, QColor(255, 255, 255, 240));
-+			bgGrad.setColorAt(1.0, QColor(246, 246, 250, 246));
-+		}
-+		p.setPen(Qt::NoPen);
-+		p.setBrush(bgGrad);
-+		p.drawRoundedRect(r, rad, rad);
-+
-+		auto sheen = QLinearGradient(r.topLeft(), QPointF(r.left(), r.top() + r.height() * 0.50));
-+		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 40 : 90));
-+		sheen.setColorAt(0.45, QColor(255, 255, 255, isDark ? 10 : 24));
-+		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-+		p.setBrush(sheen);
-+		p.drawRoundedRect(r, rad, rad);
-+
-+		auto rim = QLinearGradient(r.topLeft(), r.bottomRight());
-+		if (isDark) {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 108));
-+			rim.setColorAt(0.45, QColor(255, 255, 255, 28));
-+			rim.setColorAt(1.0, QColor(255, 255, 255, 48));
-+		} else {
-+			rim.setColorAt(0.0, QColor(255, 255, 255, 210));
-+			rim.setColorAt(0.45, QColor(0, 0, 0, 14));
-+			rim.setColorAt(1.0, QColor(255, 255, 255, 140));
-+		}
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(r, rad, rad);
- 	} else {
- 		p.fillRect(rect(), _st->textBg);
- 
-@@ -455,6 +488,22 @@ void ImportantTooltip::paintEvent(QPaintEvent *e) {
- 			path.lineTo(r.x() + arrow, r.y() + arrow);
- 		}
- 		p.drawPath(path);
-+
-+		const bool isDark = (st::windowBg->c.lightness() < 128);
-+		const auto innerF = QRectF(inner).adjusted(0.5, 0.5, -0.5, -0.5);
-+		const auto rad = std::min({ qreal(_st.radius), innerF.width() * 0.5, innerF.height() * 0.5 });
-+		auto sheen = QLinearGradient(innerF.topLeft(), QPointF(innerF.left(), innerF.top() + innerF.height() * 0.5));
-+		sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 36 : 76));
-+		sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-+		p.setBrush(sheen);
-+		p.drawRoundedRect(innerF, rad, rad);
-+
-+		auto rim = QLinearGradient(innerF.topLeft(), innerF.bottomRight());
-+		rim.setColorAt(0.0, isDark ? QColor(255, 255, 255, 102) : QColor(255, 255, 255, 200));
-+		rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 44) : QColor(0, 0, 0, 16));
-+		p.setBrush(Qt::NoBrush);
-+		p.setPen(QPen(QBrush(rim), 1.0));
-+		p.drawRoundedRect(innerF, rad, rad);
- 	}
- }
- 
 diff --git a/ui/widgets/widgets.style b/ui/widgets/widgets.style
-index 078cd86..91b103f 100644
+index 078cd86..159c83d 100644
 --- a/ui/widgets/widgets.style
 +++ b/ui/widgets/widgets.style
-@@ -811,13 +811,13 @@ defaultScrollArea: ScrollArea {
+@@ -811,11 +811,11 @@ defaultScrollArea: ScrollArea {
  	barBg: scrollBarBg;
  	barBgOver: scrollBarBgOver;
  
 -	round: 2px;
 +	round: 3px;
  
- 	width: 10px;
--	minHeight: 20px;
+-	width: 10px;
++	width: 8px;
+ 	minHeight: 20px;
 -	deltax: 3px;
--	deltat: 3px;
--	deltab: 3px;
-+	minHeight: 24px;
 +	deltax: 2px;
-+	deltat: 4px;
-+	deltab: 4px;
+ 	deltat: 3px;
+ 	deltab: 3px;
  
- 	topsh: 0px;
- 	bottomsh: 0px;
-@@ -829,10 +829,10 @@ defaultScrollArea: ScrollArea {
- scrollBarMin: 40px;
- 
- defaultSolidScroll: ScrollArea(defaultScrollArea) {
--	deltax: 5px;
--	width: 14px;
--	deltat: 6px;
--	deltab: 6px;
-+	deltax: 3px;
-+	width: 11px;
-+	deltat: 5px;
-+	deltab: 5px;
- 
- 	hiding: 0;
- }
 @@ -993,7 +993,7 @@ defaultPopupMenu: PopupMenu {
  
  	menu: defaultMenu;
  
 -	radius: 8px;
-+	radius: 16px;
++	radius: 14px;
  	duration: 150;
  	showDuration: 200;
  }
 diff --git a/ui/wrap/vertical_blocks.cpp b/ui/wrap/vertical_blocks.cpp
-index 9daebee..1465bf2 100644
+index 9daebee..de555ac 100644
 --- a/ui/wrap/vertical_blocks.cpp
 +++ b/ui/wrap/vertical_blocks.cpp
-@@ -27,7 +27,7 @@ enum class Neighbor {
- 
- class Divider final : public RpWidget {
- public:
--	Divider(QWidget *parent, int skip, bool text);
-+	Divider(QWidget *parent, int skip, bool text, bool drawLines = true);
- 
- 	[[nodiscard]] FlatLabel *label() const;
- 	bool setNeighbors(Neighbor above, Neighbor below);
-@@ -44,6 +44,7 @@ private:
- 
- 	const style::DividerBar &_st;
- 	const int _skip = 0;
-+	const bool _drawLines = true;
- 	object_ptr<FlatLabel> _label = { nullptr };
- 	Neighbor _above = Neighbor::Content;
- 	Neighbor _below = Neighbor::Content;
-@@ -51,10 +52,11 @@ private:
- 
- };
- 
--Divider::Divider(QWidget *parent, int skip, bool text)
-+Divider::Divider(QWidget *parent, int skip, bool text, bool drawLines)
- : RpWidget(parent)
- , _st(st::defaultDividerLabel.bar)
--, _skip(skip) {
-+, _skip(skip)
-+, _drawLines(drawLines) {
- 	if (text) {
- 		_label.create(this, st::defaultDividerLabel.label);
- 		_label->heightValue() | rpl::on_next([=] {
-@@ -115,13 +117,17 @@ int Divider::resizeGetHeight(int newWidth) {
- void Divider::paintEvent(QPaintEvent *e) {
- 	auto p = QPainter(this);
- 
-+	if (!_label && !_drawLines) {
-+		p.fillRect(e->rect(), _st.bg);
-+		return;
-+	}
+@@ -118,16 +118,6 @@ void Divider::paintEvent(QPaintEvent *e) {
  	const auto top = topSkip();
  	const auto bottom = height() - bottomSkip();
  	p.fillRect(0, top, width(), bottom - top, _st.bg);
 -	if (_above != Neighbor::Divider) {
-+	if (_drawLines && _above != Neighbor::Divider) {
- 		_st.top.fill(p, QRect(0, top, width(), _st.top.height()));
- 	}
+-		_st.top.fill(p, QRect(0, top, width(), _st.top.height()));
+-	}
 -	if (_below != Neighbor::Divider) {
-+	if (_drawLines && _below != Neighbor::Divider) {
- 		_st.bottom.fill(p, QRect(
- 			0,
- 			bottom - _st.bottom.height(),
-@@ -173,7 +179,7 @@ struct VerticalBlocks::State {
- 
- VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
- : layout(layout)
--, args(args) {
-+, args(std::move(args)) {
- 	InvokeQueued(layout, [=] {
- 		refresh();
- 		building = false;
-@@ -181,7 +187,13 @@ VerticalBlocks::State::State(not_null<VerticalLayout*> layout, Args args)
+-		_st.bottom.fill(p, QRect(
+-			0,
+-			bottom - _st.bottom.height(),
+-			width(),
+-			_st.bottom.height()));
+-	}
  }
  
- void VerticalBlocks::State::addPart(Part &&part) {
--	const auto raw = layout->add(std::move(part.widget));
-+	const auto fullWidth = part.fullWidth;
-+	const auto raw = layout->add(
-+		std::move(part.widget),
-+		fullWidth ? style::margins() : args.blockMargin);
-+	if (raw && !fullWidth && args.decorateBlock) {
-+		args.decorateBlock(raw);
-+	}
- 	const auto index = int(items.size());
- 	const auto slide = dynamic_cast<SlideWrap<RpWidget>*>(raw);
- 	items.push_back({ .kind = Kind::Part, .part = raw, .slide = slide });
-@@ -206,7 +218,11 @@ int VerticalBlocks::State::addDivider(Kind kind) {
- 	const auto text = (kind != Kind::Separator);
- 	const auto wrap = layout->add(object_ptr<SlideWrap<Divider>>(
- 		layout,
--		object_ptr<Divider>(layout, args.skip, text)));
-+		object_ptr<Divider>(
-+			layout,
-+			args.skip,
-+			text,
-+			args.paintDividerLines)));
- 	if (args.duration) {
- 		wrap->setDuration(*args.duration);
- 	}
-diff --git a/ui/wrap/vertical_blocks.h b/ui/wrap/vertical_blocks.h
-index 6c0bf6d..7903f0d 100644
---- a/ui/wrap/vertical_blocks.h
-+++ b/ui/wrap/vertical_blocks.h
-@@ -8,6 +8,9 @@
- 
- #include "base/object_ptr.h"
- #include "ui/text/text_entity.h"
-+#include "ui/style/style_core_types.h"
-+
-+#include <functional>
- 
- namespace Ui {
- 
-@@ -21,10 +24,14 @@ public:
- 		int skip = 0;
- 		std::optional<int> duration;
- 		bool closingDivider = false;
-+		style::margins blockMargin = style::margins();
-+		bool paintDividerLines = true;
-+		std::function<void(not_null<RpWidget*>)> decorateBlock = nullptr;
- 	};
- 	struct Part {
- 		object_ptr<RpWidget> widget = { nullptr };
- 		rpl::producer<bool> shown;
-+		bool fullWidth = false;
- 	};
- 	struct Text {
- 		rpl::producer<TextWithEntities> text;
+ } // namespace

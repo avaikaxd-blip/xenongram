@@ -8,7 +8,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "dialogs/dialogs_inner_widget.h"
 
 #include "xenongram/xenongram_profile_store.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "api/api_chat_filters.h"
 #include "api/api_feed_events.h"
@@ -1152,9 +1151,7 @@ void InnerWidget::paintEvent(QPaintEvent *e) {
 
 	p.setInactive(
 		_controller->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	if (!Xenongram::Theme::InBackdropCapture()
-		&& !_savedSublists
-		&& _controller->contentOverlapped(this, e)) {
+	if (!_savedSublists && _controller->contentOverlapped(this, e)) {
 		return;
 	}
 	const auto activeEntry = _controller->activeChatEntryCurrent();

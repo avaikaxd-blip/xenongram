@@ -78,7 +78,7 @@ private:
 		ScheduleEllipse,
 	};
 
-	[[nodiscard]] QPixmap grabContent(bool iconOnly);
+	[[nodiscard]] QPixmap grabContent();
 	void updateSize();
 
 	[[nodiscard]] StarsGeometry starsGeometry() const;
@@ -86,14 +86,6 @@ private:
 	[[nodiscard]] RippleShape currentRippleShape() const;
 	[[nodiscard]] QRect sendEllipseRect() const;
 	[[nodiscard]] QRect scheduleEllipseRect() const;
-	[[nodiscard]] QRectF orbRect() const;
-	[[nodiscard]] bool usesCircularOrb() const;
-	[[nodiscard]] qreal currentAccentMix() const;
-	void paintOrbAndRipple(
-		QPainter &p,
-		bool over,
-		qreal accentMix,
-		bool allowRipple = true);
 
 	void paintRecord(QPainter &p, bool over);
 	void paintRound(QPainter &p, bool over);
@@ -117,9 +109,6 @@ private:
 
 	Ui::Animations::Simple _stateChangeAnimation;
 	int _stateChangeFromWidth = 0;
-	qreal _previousAccentMix = 0.;
-	bool _crossfadeWithSharedOrb = false;
-	bool _grabbingIconOnly = false;
 
 	QString _slowmodeDelayText;
 	Ui::Text::String _starsToSendText;

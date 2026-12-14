@@ -12,7 +12,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "base/weak_qptr.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
-#include "ui/ui_utility.h"
 
 #include "styles/style_widgets.h"
 
@@ -248,29 +247,21 @@ void FilledSlider::paintEvent(QPaintEvent *e) {
 	const auto from = seekRect.x();
 	const auto mid = int(base::SafeRound(from + value * seekRect.width()));
 	const auto end = from + seekRect.width();
-	const auto trackTop = height() - lineWidthRounded;
-	const auto rad = std::min(lineWidthRounded * 0.5, 4.0);
-	const auto inactiveCol = _st.activeFg->c;
-	if (end > from && over > 0.05) {
-		p.setOpacity(masterOpacity * over * 0.14);
-		p.setBrush(QColor(inactiveCol.red(), inactiveCol.green(), inactiveCol.blue(), 120));
-		p.drawRoundedRect(QRectF(from, trackTop, end - from, lineWidthRounded), rad, rad);
-	}
 	if (mid > from) {
 		p.setOpacity(masterOpacity);
-		const auto fillRect = QRectF(from, trackTop, mid - from, lineWidthRounded + lineWidthPartial * 0.5);
-		const auto baseFg = disabled ? _st.disabledFg->c : _st.activeFg->c;
-		auto grad = QLinearGradient(fillRect.topLeft(), fillRect.bottomLeft());
-		grad.setColorAt(0.0, Ui::BlendColors(baseFg, Qt::white, disabled ? 0.0 : 0.18));
-		grad.setColorAt(1.0, baseFg);
-		p.setBrush(grad);
-		p.drawRoundedRect(fillRect, rad, rad);
+		p.fillRect(from, height() - lineWidthRounded, (mid - from), lineWidthRounded, disabled ? _st.disabledFg : _st.activeFg);
+		if (lineWidthPartial > 0.01) {
+			p.setOpacity(masterOpacity * lineWidthPartial);
+			p.fillRect(from, height() - lineWidthRounded - 1, (mid - from), 1, disabled ? _st.disabledFg : _st.activeFg);
+		}
 	}
 	if (end > mid && over > 0) {
 		p.setOpacity(masterOpacity * over);
-		const auto restRect = QRectF(mid, trackTop, end - mid, lineWidthRounded + lineWidthPartial * 0.5);
-		p.setBrush(_st.inactiveFg);
-		p.drawRoundedRect(restRect, rad, rad);
+		p.fillRect(mid, height() - lineWidthRounded, (end - mid), lineWidthRounded, _st.inactiveFg);
+		if (lineWidthPartial > 0.01) {
+			p.setOpacity(masterOpacity * over * lineWidthPartial);
+			p.fillRect(mid, height() - lineWidthRounded - 1, (end - mid), 1, _st.inactiveFg);
+		}
 	}
 }
 
@@ -573,15 +564,6 @@ void MediaSlider::paintEvent(QPaintEvent *e) {
 				ellipseRect -= Margins(borderHalf);
 			}
 			p.drawEllipse(ellipseRect);
-			if (ellipseRect.width() >= 6) {
-				const auto rf = QRectF(ellipseRect).adjusted(0.5, 0.5, -0.5, -0.5);
-				auto sheen = QLinearGradient(rf.topLeft(), rf.bottomRight());
-				sheen.setColorAt(0.0, QColor(255, 255, 255, 138));
-				sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
-				p.setBrush(Qt::NoBrush);
-				p.setPen(QPen(QBrush(sheen), 1.0));
-				p.drawEllipse(rf);
-			}
 		}
 	}
 }

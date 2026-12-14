@@ -40,7 +40,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "window/window_session_controller.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat_helpers.h"
 
@@ -1006,26 +1005,6 @@ void TabbedSelector::paintContent(QPainter &p) {
 		}
 		p.fillRect(0, _footerTop, width(), _st.footer, footerBg);
 	}
-	if (!_roundRadius) {
-		if (_tabsSlider && !_dropDown) {
-			Xenongram::Theme::PaintFrostedBar(
-				p,
-				this,
-				QRect(0, 0, width(), _tabsSlider->height()),
-				false,
-				true,
-				152);
-		}
-		if (!_noFooter) {
-			Xenongram::Theme::PaintFrostedBar(
-				p,
-				this,
-				QRect(0, _footerTop, width(), _st.footer),
-				true,
-				false,
-				152);
-		}
-	}
 
 	auto sidesTop = marginTop();
 	auto sidesHeight = height() - sidesTop - marginBottom();
@@ -1042,9 +1021,6 @@ void TabbedSelector::paintContent(QPainter &p) {
 		p.fillRect(
 			myrtlrect(0, sidesTop, st::emojiPanRadius, sidesHeight),
 			_st.bg);
-	}
-	if (_roundRadius > 0) {
-		Xenongram::Theme::PaintGlassServicePillRim(p, rect(), _roundRadius);
 	}
 }
 

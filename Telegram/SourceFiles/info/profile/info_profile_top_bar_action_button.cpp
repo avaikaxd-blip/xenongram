@@ -7,15 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_top_bar_action_button.h"
 
-#include "xenongram/xenongram_theme.h"
-
 #include "lottie/lottie_icon.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/painter.h"
 #include "ui/rect.h"
-
-#include <QtGui/QPainterPath>
 
 #include "styles/style_info.h"
 #include "styles/style_layers.h"
@@ -153,28 +149,23 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 		/ st::infoProfileTopBarActionButtonSize;
 	p.setOpacity(progress);
 
-	const auto squircleRadius = std::min(
-		16.,
-		std::min(width(), height()) * 0.42);
-	const auto hovered = _rippleColor
-		? _overAnimation.value((isOver() || _dragHover) ? 1. : 0.)
-		: (_overAnimation.value((isOver() || _dragHover) ? 1. : 0.) * 0.85);
+	p.setPen(Qt::NoPen);
+	p.setBrush(_bgColor);
 	{
-		Xenongram::Theme::LiquidGlassStyle glassStyle;
-		glassStyle.radius = squircleRadius;
-		glassStyle.hover = hovered;
-		glassStyle.floatingShadow = false;
-		glassStyle.drawCaustic = true;
-		glassStyle.drawCrimsonEdge = false;
-		glassStyle.baseAlpha = 108;
-		Xenongram::Theme::PaintLiquidGlassSurface(
-			p,
-			QRectF(rect()),
-			this,
-			glassStyle);
+		auto hq = PainterHighQualityEnabler(p);
+		constexpr auto kIosActionCardRadius = 12;
+		p.drawRoundedRect(rect(), kIosActionCardRadius, kIosActionCardRadius);
 
+		const auto hovered = _rippleColor
+			? _overAnimation.value((isOver() || _dragHover) ? 1. : 0.)
+			: 0.;
+		if (hovered > 0.) {
+			p.setOpacity(progress * hovered);
+			p.setBrush(*_rippleColor);
+			p.drawRoundedRect(rect(), kIosActionCardRadius, kIosActionCardRadius);
+			p.setOpacity(progress);
+		}
 		if (_dragHover) {
-			auto hq = PainterHighQualityEnabler(p);
 			const auto border = st::infoProfileTopBarActionButtonDragBorder;
 			const auto half = border / 2.;
 			p.setPen(QPen(
@@ -184,22 +175,12 @@ void TopBarActionButton::paintEvent(QPaintEvent *e) {
 			p.drawRoundedRect(
 				QRectF(rect()).marginsRemoved(
 					{ half, half, half, half }),
-				squircleRadius - half,
-				squircleRadius - half);
+				kIosActionCardRadius - half,
+				kIosActionCardRadius - half);
 		}
 	}
 
-	{
-		p.save();
-		QPainterPath rippleClip;
-		rippleClip.addRoundedRect(
-			QRectF(rect()),
-			squircleRadius,
-			squircleRadius);
-		p.setClipPath(rippleClip, Qt::IntersectClip);
-		paintRipple(p, 0, 0, _rippleColor ? &*_rippleColor : nullptr);
-		p.restore();
-	}
+	paintRipple(p, 0, 0, _rippleColor ? &*_rippleColor : nullptr);
 
 	const auto iconSize = st::infoProfileTopBarActionButtonIconSize;
 	const auto iconTop = st::infoProfileTopBarActionButtonIconTop;
@@ -275,8 +256,7 @@ void TopBarActionButton::onStateChanged(
 }
 
 QImage TopBarActionButton::prepareRippleMask() const {
-	const auto r = int(std::min(16., std::min(width(), height()) * 0.42));
-	return Ui::RippleAnimation::RoundRectMask(size(), std::max(8, r));
+	return Ui::RippleAnimation::RoundRectMask(size(), 12);
 }
 
 QPoint TopBarActionButton::prepareRippleStartPosition() const {

@@ -110,7 +110,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 #include "xenongram/xenongram_profile_store.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_helpers.h"
@@ -209,24 +208,17 @@ void BackdropIconButton::setBackdropColor(std::optional<QColor> color) {
 }
 
 void BackdropIconButton::paintEvent(QPaintEvent *e) {
-	if (width() >= 24 && height() >= 24) {
+	if (_bgColor) {
 		auto p = QPainter(this);
-		const auto diameter = std::clamp(
-			qreal(std::min(width(), height()) - 6),
-			28.,
-			34.);
-		const auto orbRect = QRectF(
-			(width() - diameter) * 0.5,
-			(height() - diameter) * 0.5,
-			diameter,
-			diameter);
-		Xenongram::Theme::PaintLiquidGlassOrb(
-			p,
-			orbRect,
-			this,
-			false,
-			_overAnimation.value(isOver() ? 1. : 0.),
-			false);
+		auto hq = PainterHighQualityEnabler(p);
+		p.setPen(Qt::NoPen);
+		p.setBrush(*_bgColor);
+		p.setOpacity(anim::interpolateF(
+			st::infoProfileTopBarBackdropOpacity,
+			st::infoProfileTopBarBackdropOverOpacity,
+			_overAnimation.value(isOver() ? 1. : 0.)));
+		const auto radius = std::min(width(), height()) / 2.;
+		p.drawEllipse(QRectF(rect()).marginsRemoved(QMarginsF(2, 2, 2, 2)));
 	}
 	Ui::IconButton::paintEvent(e);
 }
@@ -2152,16 +2144,7 @@ void TopBar::paintEdges(
 }
 
 void TopBar::paintEdges(QPainter &p, const QRect &clip) const {
-	if (!_solidBg) {
-		Xenongram::Theme::PaintProfileTopBarBackdrop(
-			p,
-			rect(),
-			clip,
-			st::boxRadius,
-			clipTouchesRoundedCorners(clip));
-	} else {
-		paintEdges(p, clip, *_solidBg);
-	}
+	paintEdges(p, clip, _solidBg ? *_solidBg : st::boxDividerBg->c);
 }
 
 int TopBar::titleMostLeft() const {
@@ -3139,41 +3122,7 @@ void TopBar::paintEvent(QPaintEvent *e) {
 		}
 	}
 	if (!_hasGradientBg) {
-		if (!_savedMessages && !_topicIconView && !_peer->isMonoforum()) {
-			const auto key = _peer->userpicUniqueKey(_userpicView);
-			const auto overlayActive = _uploadOverlay && _uploadOverlay->shown();
-			const auto awaitingCloud = _waitingUserpicCloudLoad
-				&& !_peer->userpicCloudImage(_userpicView);
-			if (!overlayActive && !awaitingCloud && (_cachedUserpic.isNull() || _userpicUniqueKey != key)) {
-				_waitingUserpicCloudLoad = false;
-				_userpicUniqueKey = key;
-				const auto fullSize = st::infoProfileTopBarPhotoSize;
-				const auto scaled = fullSize * style::DevicePixelRatio();
-				const auto radius = (_source == Source::Community)
-					? std::optional<int>(
-						int(scaled * Ui::ForumUserpicRadiusMultiplier()))
-					: std::nullopt;
-				_cachedUserpic = PeerData::GenerateUserpicImage(
-					_peer,
-					_userpicView,
-					scaled,
-					radius);
-				_cachedUserpic.setDevicePixelRatio(style::DevicePixelRatio());
-			}
-		}
-		if (!_cachedUserpic.isNull()) {
-			Xenongram::Theme::PaintAvatarAmbientBackdrop(
-				p,
-				rect(),
-				clipBounds,
-				_cachedUserpic,
-				_peer->id.value,
-				1. - _progress.current(),
-				_roundEdges ? st::boxRadius : 0.,
-				clipTouchesRoundedCorners(clipBounds));
-		} else {
-			paintEdges(p, clipBounds);
-		}
+		paintEdges(p, clipBounds);
 	} else {
 		const auto x = (width()
 			- _cachedGradient.width() / style::DevicePixelRatio())
@@ -3208,30 +3157,6 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	if (clipBounds.intersects(geometry)) {
 		paintUserpic(p, geometry);
-		if (_progress.current() > 0.15
-			&& !_topicIconView
-			&& !_peer->isMonoforum()) {
-			p.save();
-			auto hq = PainterHighQualityEnabler(p);
-			const auto haloRect = QRectF(geometry).adjusted(
-				-1.2,
-				-1.2,
-				1.2,
-				1.2);
-			auto halo = QLinearGradient(
-				haloRect.topLeft(),
-				haloRect.bottomLeft());
-			halo.setColorAt(0.0, QColor(255, 255, 255, 96));
-			halo.setColorAt(0.55, QColor(255, 255, 255, 34));
-			halo.setColorAt(1.0, QColor(255, 255, 255, 52));
-			p.setBrush(Qt::NoBrush);
-			p.setPen(QPen(QBrush(halo), 1.4));
-			const auto radius = (_source == Source::Community)
-				? (haloRect.width() * Ui::ForumUserpicRadiusMultiplier())
-				: (haloRect.width() * 0.5);
-			p.drawRoundedRect(haloRect, radius, radius);
-			p.restore();
-		}
 		paintStoryOutline(p, geometry);
 	}
 
@@ -4268,13 +4193,9 @@ TopBarActionButtonStyle TopBar::mapActionStyle(
 		};
 	} else {
 		return TopBarActionButtonStyle{
-			.bgColor = anim::with_alpha(
-				st::boxBg->c,
-				1. - st::infoProfileTopBarActionButtonBgOpacity),
-			.fgColor = std::nullopt,
-			.shadowColor = Window::Theme::IsNightMode()
-				? std::nullopt
-				: std::make_optional(st::windowShadowFgFallback->c),
+			.bgColor = st::windowBg->c,
+			.fgColor = st::windowActiveTextFg->c,
+			.shadowColor = std::nullopt,
 		};
 	}
 }

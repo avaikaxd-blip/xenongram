@@ -141,7 +141,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -1446,15 +1445,12 @@ void HistoryInner::startEffectOnRead(not_null<HistoryItem*> item) {
 }
 
 void HistoryInner::paintEvent(QPaintEvent *e) {
-	const auto capture = Xenongram::Theme::InBackdropCapture();
-	const auto overlapped = !capture && _controller->contentOverlapped(this, e);
+	const auto overlapped = _controller->contentOverlapped(this, e);
 	const auto pendingResized = hasPendingResizedItems();
-	if (!capture) {
-		refreshReadMetricsScreen();
-	}
+	refreshReadMetricsScreen();
 	if (overlapped || pendingResized) {
 		return;
-	} else if (!capture && _recountedAfterPendingResizedItems) {
+	} else if (_recountedAfterPendingResizedItems) {
 		_recountedAfterPendingResizedItems = false;
 		mouseActionUpdate();
 	}

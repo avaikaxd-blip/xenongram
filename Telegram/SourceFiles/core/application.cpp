@@ -85,7 +85,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_ram_optimizer.h"
 #include "xenongram/xenongram_settings.h"
-#include "xenongram/xenongram_theme.h"
 #include "ui/widgets/tooltip.h"
 #include "ui/gl/gl_detection.h"
 #include "ui/text/text_options.h"
@@ -591,48 +590,22 @@ void Application::startDomain() {
 
 void Application::startSettingsAndBackground() {
 	Local::rewriteSettingsIfNeeded();
-	Xenongram::Theme::LoadThemePreferences(cWorkingDir());
 	Xenongram::Settings::Load(cWorkingDir());
 	Window::Theme::Background()->start();
-	const auto xenonThemeMarker = cWorkingDir() + u"tdata/xenon_theme_v4"_q;
-	if (!QFileInfo::exists(xenonThemeMarker)) {
+	// One-time clean migration from legacy Xenongram custom theme overrides to clean iOS theme.
+	const auto iosThemeMarker = cWorkingDir() + u"tdata/ios_theme_v1"_q;
+	if (!QFileInfo::exists(iosThemeMarker)) {
 		QDir().mkpath(cWorkingDir() + u"tdata"_q);
-		if (auto file = QFile(xenonThemeMarker); file.open(QIODevice::WriteOnly)) {
+		if (auto file = QFile(iosThemeMarker); file.open(QIODevice::WriteOnly)) {
 			file.write("1");
 		}
 		const auto bg = Window::Theme::Background();
 		const auto currentPath = bg ? bg->themeObject().pathAbsolute : QString();
 		if (Window::Theme::IsEmbeddedTheme(currentPath)) {
-			settings().setSystemDarkModeEnabled(false);
-			settings().themesAccentColors().clear(
-				Window::Theme::EmbeddedType::Night);
-			settings().themesAccentColors().clear(
-				Window::Theme::EmbeddedType::NightGreen);
-			if (Window::Theme::IsNightMode()) {
-				Window::Theme::ApplyDefaultWithPath(
-					Window::Theme::NightThemePath());
-			} else {
-				Window::Theme::ToggleNightMode(
-					Window::Theme::NightThemePath());
-			}
-			Window::Theme::KeepApplied();
-			if (bg && (Data::IsThemeWallPaper(bg->paper())
-				|| Data::IsDefaultWallPaper(bg->paper())
-				|| Data::IsLegacy1DefaultWallPaper(bg->paper()))) {
-				bg->set(Data::ThemeWallPaper());
-			}
-			Local::writeSettings();
-		}
-	}
-	const auto xenonThemeV6Marker = cWorkingDir() + u"tdata/xenon_theme_v6"_q;
-	if (!QFileInfo::exists(xenonThemeV6Marker)) {
-		QDir().mkpath(cWorkingDir() + u"tdata"_q);
-		if (auto file = QFile(xenonThemeV6Marker); file.open(QIODevice::WriteOnly)) {
-			file.write("1");
-		}
-		const auto bg = Window::Theme::Background();
-		const auto currentPath = bg ? bg->themeObject().pathAbsolute : QString();
-		if (Window::Theme::IsEmbeddedTheme(currentPath)) {
+			settings().themesAccentColors().clear(Window::Theme::EmbeddedType::Default);
+			settings().themesAccentColors().clear(Window::Theme::EmbeddedType::DayBlue);
+			settings().themesAccentColors().clear(Window::Theme::EmbeddedType::Night);
+			settings().themesAccentColors().clear(Window::Theme::EmbeddedType::NightGreen);
 			Window::Theme::ApplyDefaultWithPath(currentPath);
 			Window::Theme::KeepApplied();
 			if (bg && (Data::IsThemeWallPaper(bg->paper())
@@ -641,12 +614,6 @@ void Application::startSettingsAndBackground() {
 				bg->set(Data::ThemeWallPaper());
 			}
 			Local::writeSettings();
-		}
-	}
-	if (!QFileInfo::exists(cWorkingDir() + u"tdata/xenon_accent.json"_q)) {
-		if (const auto saved = settings().themesAccentColors().get(
-				Window::Theme::EmbeddedType::Night)) {
-			Xenongram::Theme::SetAccentColor(*saved, false);
 		}
 	}
 	checkSystemDarkMode();

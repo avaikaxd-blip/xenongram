@@ -375,6 +375,46 @@ void AbstractSection::setNavigationAnchor(not_null<QWidget*> widget) {
 	_keyNavigation->anchorTo(widget);
 }
 
+namespace {
+
+constexpr auto kIosSquircleSize = 29;
+
+[[nodiscard]] std::optional<QColor> IosSquircleColorForIcon(
+		not_null<const style::icon*> icon) {
+	if (icon == &st::menuIconNotifications
+		|| icon == &st::menuIconProfile) {
+		return QColor(0xFF, 0x3B, 0x30); // Apple Red
+	} else if (icon == &st::menuIconLock
+		|| icon == &st::menuIconPermissions) {
+		return QColor(0x8E, 0x8E, 0x93); // Apple Gray
+	} else if (icon == &st::menuIconChatBubble
+		|| icon == &st::menuIconFaq) {
+		return QColor(0x00, 0x7A, 0xFF); // Apple Blue
+	} else if (icon == &st::menuIconShowInFolder) {
+		return QColor(0x32, 0xAD, 0xE6); // Apple Cyan
+	} else if (icon == &st::menuIconManage
+		|| icon == &st::menuIconPowerUsage) {
+		return QColor(0xFF, 0x95, 0x00); // Apple Orange
+	} else if (icon == &st::menuIconUnmute
+		|| icon == &st::menuIconGiftPremium
+		|| icon == &st::menuIconDiscussion) {
+		return QColor(0x34, 0xC7, 0x59); // Apple Green
+	} else if (icon == &st::menuIconTranslate) {
+		return QColor(0xAF, 0x52, 0xDE); // Apple Purple
+	} else if (icon == &st::menuIconSettings) {
+		return QColor(0x58, 0x56, 0xD6); // Apple Indigo
+	} else if (icon == &st::menuIconShop) {
+		return QColor(0xFF, 0x2D, 0x55); // Apple Pink
+	} else if (icon == &st::menuIconEmojiObjects) {
+		return QColor(0xFF, 0xB8, 0x00); // Apple Amber/Yellow
+	} else if (icon == &st::menuIconTon) {
+		return QColor(0x00, 0x98, 0xEA); // TON Blue
+	}
+	return std::nullopt;
+}
+
+} // namespace
+
 Icon::Icon(IconDescriptor descriptor) : _icon(descriptor.icon) {
 	const auto background = [&]() -> const style::color* {
 		if (descriptor.type == IconType::Simple) {
@@ -387,11 +427,18 @@ Icon::Icon(IconDescriptor descriptor) : _icon(descriptor.icon) {
 			? st::settingsIconRadius
 			: (std::min(_icon->width(), _icon->height()) / 2);
 		_background.emplace(radius, *background);
+		_iosSquircle = (descriptor.type == IconType::Rounded);
 	} else if (const auto brush = descriptor.backgroundBrush) {
 		const auto radius = (descriptor.type == IconType::Rounded)
 			? st::settingsIconRadius
 			: (std::min(_icon->width(), _icon->height()) / 2);
 		_backgroundBrush.emplace(radius, std::move(*brush));
+		_iosSquircle = (descriptor.type == IconType::Rounded);
+	} else if (descriptor.type != IconType::Simple) {
+		if (const auto iosColor = IosSquircleColorForIcon(_icon)) {
+			_backgroundBrush.emplace(st::settingsIconRadius, QBrush(*iosColor));
+			_iosSquircle = true;
+		}
 	}
 }
 
@@ -400,6 +447,32 @@ void Icon::paint(QPainter &p, QPoint position) const {
 }
 
 void Icon::paint(QPainter &p, int x, int y) const {
+	if (_iosSquircle) {
+		const auto box = QRect(x, y, kIosSquircleSize, kIosSquircleSize);
+		if (_background) {
+			_background->paint(p, box);
+		} else if (_backgroundBrush) {
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(_backgroundBrush->second);
+			p.drawRoundedRect(
+				QRectF(box),
+				_backgroundBrush->first,
+				_backgroundBrush->first);
+		}
+		const auto iw = _icon->width();
+		const auto ih = _icon->height();
+		if (iw > 0 && ih > 0) {
+			const auto scale = std::min(1.0, 19.0 / std::max(iw, ih));
+			p.save();
+			p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+			p.translate(x + kIosSquircleSize / 2., y + kIosSquircleSize / 2.);
+			p.scale(scale, scale);
+			_icon->paint(p, { -iw / 2, -ih / 2 }, iw, Qt::white);
+			p.restore();
+		}
+		return;
+	}
 	if (_background) {
 		_background->paint(p, { { x, y }, _icon->size() });
 	} else if (_backgroundBrush) {
@@ -415,15 +488,17 @@ void Icon::paint(QPainter &p, int x, int y) const {
 }
 
 int Icon::width() const {
-	return _icon->width();
+	return _iosSquircle ? kIosSquircleSize : _icon->width();
 }
 
 int Icon::height() const {
-	return _icon->height();
+	return _iosSquircle ? kIosSquircleSize : _icon->height();
 }
 
 QSize Icon::size() const {
-	return _icon->size();
+	return _iosSquircle
+		? QSize(kIosSquircleSize, kIosSquircleSize)
+		: _icon->size();
 }
 
 void AddButtonIcon(

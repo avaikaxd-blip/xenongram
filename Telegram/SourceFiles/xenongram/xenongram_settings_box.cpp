@@ -25,7 +25,6 @@ This file is part of Xenongram (based on Telegram Desktop).
 #include "window/window_session_controller.h"
 #include "xenongram/rust_core/xenongram_rust.h"
 #include "xenongram/xenongram_box_chrome.h"
-#include "xenongram/xenongram_color_picker.h"
 #include "xenongram/xenongram_deleted_store.h"
 #include "xenongram/xenongram_emoji_studio.h"
 #include "xenongram/xenongram_paint_box.h"
@@ -383,7 +382,7 @@ public:
 		not_null<Window::SessionController*> controller,
 		int initialTab)
 	: _controller(controller)
-	, _initialTab(std::clamp(initialTab, 0, 3)) {
+	, _initialTab(std::clamp(initialTab, 0, 2)) {
 	}
 
 protected:
@@ -404,7 +403,6 @@ protected:
 		tabs->setObjectName(QStringLiteral("XenonTabs"));
 		tabs->addTab(buildGhostPrivacyTab(tabs), QStringLiteral("Призрак"));
 		tabs->addTab(buildToolsTab(tabs), QStringLiteral("Инструменты"));
-		tabs->addTab(buildDesignTimeTab(tabs), QStringLiteral("Дизайн"));
 		tabs->addTab(buildNetworkTab(tabs), QStringLiteral("Сеть"));
 		tabs->setCurrentIndex(_initialTab);
 		outer->addWidget(tabs, 1);
@@ -558,6 +556,53 @@ private:
 		});
 
 		layout->addWidget(privCard);
+
+		auto *timeCard = new QFrame(inner);
+		timeCard->setObjectName(QStringLiteral("XenonCard"));
+		auto *tl = new QVBoxLayout(timeCard);
+		tl->setContentsMargins(12, 12, 12, 12);
+		tl->setSpacing(8);
+
+		tl->addWidget(MakeSectionHeading(QStringLiteral("ВРЕМЯ СООБЩЕНИЙ"), timeCard));
+
+		auto *modeHost = new QWidget(timeCard);
+		auto *modeFlow = new XenonFlowLayout(modeHost, 6, 6);
+		auto *btnNormal = new QPushButton(QStringLiteral("14:23"), modeHost);
+		auto *btnSec = new QPushButton(QStringLiteral("14:23:09"), modeHost);
+		auto *btnMs = new QPushButton(QStringLiteral("14:23:09.417"), modeHost);
+
+		for (auto *b : { btnNormal, btnSec, btnMs }) {
+			b->setObjectName(QStringLiteral("XenonBtn"));
+			b->setCheckable(true);
+			b->setCursor(Qt::PointingHandCursor);
+			modeFlow->addWidget(b);
+		}
+		auto syncTimeBtns = [btnNormal, btnSec, btnMs](Settings::TimeFormatMode m) {
+			btnNormal->setChecked(m == Settings::TimeFormatMode::Normal);
+			btnSec->setChecked(m == Settings::TimeFormatMode::Seconds);
+			btnMs->setChecked(m == Settings::TimeFormatMode::Milliseconds);
+		};
+		syncTimeBtns(Settings::TimeDisplayMode());
+
+		auto applyTimeMode = [syncTimeBtns, weakCtrl](Settings::TimeFormatMode m) {
+			Settings::SetTimeDisplayMode(m);
+			syncTimeBtns(m);
+			if (const auto ctrl = weakCtrl.get()) {
+				RefreshAllOpenHistoryLayouts(ctrl);
+			}
+		};
+		QObject::connect(btnNormal, &QPushButton::clicked, this, [applyTimeMode] {
+			applyTimeMode(Settings::TimeFormatMode::Normal);
+		});
+		QObject::connect(btnSec, &QPushButton::clicked, this, [applyTimeMode] {
+			applyTimeMode(Settings::TimeFormatMode::Seconds);
+		});
+		QObject::connect(btnMs, &QPushButton::clicked, this, [applyTimeMode] {
+			applyTimeMode(Settings::TimeFormatMode::Milliseconds);
+		});
+		tl->addWidget(modeHost);
+
+		layout->addWidget(timeCard);
 		layout->addStretch(1);
 		return scroll;
 	}
@@ -678,271 +723,6 @@ private:
 				}
 			});
 
-		layout->addStretch(1);
-		return scroll;
-	}
-
-	QWidget *buildDesignTimeTab(QWidget *parent) {
-		QWidget *inner = nullptr;
-		auto *scroll = CreateDarkScrollArea(parent, &inner);
-		auto *layout = new QVBoxLayout(inner);
-		layout->setContentsMargins(10, 10, 10, 10);
-		layout->setSpacing(10);
-
-		const auto weakCtrl = base::make_weak(_controller);
-
-		auto *designCard = new QFrame(inner);
-		designCard->setObjectName(QStringLiteral("XenonCard"));
-		auto *dl = new QVBoxLayout(designCard);
-		dl->setContentsMargins(12, 12, 12, 12);
-		dl->setSpacing(9);
-
-		dl->addWidget(MakeSectionHeading(QStringLiteral("LIQUID GLASS"), designCard));
-
-		auto *colorRow = new QHBoxLayout();
-		colorRow->setSpacing(10);
-		auto *swatch = new QLabel(designCard);
-		swatch->setFixedSize(26, 26);
-		auto *hexLabel = new QLabel(designCard);
-		hexLabel->setStyleSheet(QStringLiteral("font-family: monospace; font-weight: 700;"));
-		auto updateSwatch = [this, swatch, hexLabel](const QColor &c) {
-			swatch->setStyleSheet(QStringLiteral(
-				"background: %1; border-radius: 13px; border: 2px solid rgba(255,255,255,0.45);")
-				.arg(c.name(QColor::HexRgb)));
-			hexLabel->setText(c.name(QColor::HexRgb).toUpper());
-			if (_root) {
-				_root->setStyleSheet(StudioModalStyleSheet());
-			}
-		};
-		updateSwatch(Theme::AccentColor());
-
-		auto *pickBtn = new QPushButton(QStringLiteral("Цвет..."), designCard);
-		pickBtn->setObjectName(QStringLiteral("XenonAccentBtn"));
-		pickBtn->setCursor(Qt::PointingHandCursor);
-		QObject::connect(pickBtn, &QPushButton::clicked, this, [updateSwatch] {
-			PickObsidianColorAsync(
-				Theme::AccentColor(),
-				QStringLiteral("Цвет акцента"),
-				false,
-				[updateSwatch](QColor chosen) {
-					if (chosen.isValid()) {
-						Theme::SetAccentColor(chosen, true);
-						Theme::RepaintAllWindows();
-						updateSwatch(Theme::AccentColor());
-					}
-				});
-		});
-		colorRow->addWidget(swatch);
-		colorRow->addWidget(hexLabel, 1);
-		colorRow->addWidget(pickBtn);
-		dl->addLayout(colorRow);
-
-		auto *chipsHost = new QWidget(designCard);
-		auto *chipsFlow = new XenonFlowLayout(chipsHost, 6, 6);
-		struct AccentPreset { const char *name; QColor color; };
-		const std::array<AccentPreset, 8> presets = {{
-			{ "iOS Синий", QColor(10, 132, 255) },
-			{ "Зелёный", QColor(48, 209, 88) },
-			{ "Индиго", QColor(94, 92, 230) },
-			{ "Фиолет", QColor(191, 90, 242) },
-			{ "Янтарь", QColor(255, 159, 10) },
-			{ "Коралл", QColor(255, 55, 95) },
-			{ "Небо", QColor(100, 210, 255) },
-			{ "Графит", QColor(142, 142, 147) },
-		}};
-		for (const auto &pr : presets) {
-			auto *chip = new QPushButton(QString::fromUtf8(pr.name), chipsHost);
-			chip->setObjectName(QStringLiteral("XenonBtn"));
-			chip->setCursor(Qt::PointingHandCursor);
-			chip->setStyleSheet(QStringLiteral(
-				"QPushButton { border-left: 4px solid %1; padding: 5px 10px; }")
-				.arg(pr.color.name(QColor::HexRgb)));
-			QObject::connect(chip, &QPushButton::clicked, this, [c = pr.color, updateSwatch] {
-				Theme::SetAccentColor(c, true);
-				Theme::RepaintAllWindows();
-				updateSwatch(Theme::AccentColor());
-			});
-			chipsFlow->addWidget(chip);
-		}
-		dl->addWidget(chipsHost);
-
-		auto *adaptiveWrap = new XenonWrapCheck(
-			QStringLiteral("Адаптивный цвет под обои"),
-			designCard);
-		adaptiveWrap->setChecked(xg_cfg_adaptive_chat_tint());
-		QObject::connect(adaptiveWrap->check(), &QCheckBox::toggled, this, [updateSwatch](bool on) {
-			xg_cfg_set_adaptive_chat_tint(on);
-			Theme::SaveThemePreferences();
-			Theme::RepaintAllWindows();
-			updateSwatch(Theme::AccentColor());
-		});
-		dl->addWidget(adaptiveWrap);
-
-		auto makeOpticsSlider = [&](
-				const QString &title,
-				const QString &unit,
-				int minV,
-				int maxV,
-				int curV,
-				std::function<void(int)> onChanged) -> QSlider* {
-			auto *lbl = MakeMutedHint(
-				QStringLiteral("%1: %2%3").arg(title).arg(curV).arg(unit),
-				designCard);
-			dl->addWidget(lbl);
-			auto *sl = new QSlider(Qt::Horizontal, designCard);
-			sl->setObjectName(QStringLiteral("XenonSlider"));
-			sl->setRange(minV, maxV);
-			sl->setValue(curV);
-			QObject::connect(sl, &QSlider::valueChanged, this, [lbl, title, unit, cb = std::move(onChanged)](int val) {
-				lbl->setText(QStringLiteral("%1: %2%3").arg(title).arg(val).arg(unit));
-				cb(val);
-			});
-			dl->addWidget(sl);
-			return sl;
-		};
-
-		auto *trSlider = makeOpticsSlider(
-			QStringLiteral("Прозрачность"),
-			QStringLiteral("%"),
-			15,
-			85,
-			Theme::GlassTransparencyPercent(),
-			[](int val) {
-				Theme::SetGlassTransparencyPercent(val, true);
-			});
-
-		auto *blurSlider = makeOpticsSlider(
-			QStringLiteral("Размытие"),
-			QStringLiteral("%"),
-			25,
-			150,
-			int(xg_cfg_glass_blur()),
-			[](int val) {
-				xg_cfg_set_glass_blur(int32_t(val));
-				Theme::SaveThemePreferences();
-				Theme::RepaintAllWindows();
-			});
-
-		auto *vibSlider = makeOpticsSlider(
-			QStringLiteral("Насыщенность"),
-			QStringLiteral("%"),
-			80,
-			165,
-			int(xg_cfg_glass_vibrancy()),
-			[](int val) {
-				xg_cfg_set_glass_vibrancy(int32_t(val));
-				Theme::SaveThemePreferences();
-				Theme::RepaintAllWindows();
-			});
-
-		auto *refSlider = makeOpticsSlider(
-			QStringLiteral("Преломление краёв"),
-			QStringLiteral(" px"),
-			0,
-			4,
-			int(xg_cfg_glass_refract()),
-			[](int val) {
-				xg_cfg_set_glass_refract(int32_t(val));
-				Theme::SaveThemePreferences();
-				Theme::RepaintAllWindows();
-			});
-
-		auto *glSlider = makeOpticsSlider(
-			QStringLiteral("Свечение"),
-			QStringLiteral("%"),
-			35,
-			160,
-			Theme::GlassGlowPercent(),
-			[](int val) {
-				Theme::SetGlassGlowPercent(val, true);
-			});
-
-		auto *glassBtnHost = new QWidget(designCard);
-		auto *glassFlow = new XenonFlowLayout(glassBtnHost, 6, 6);
-		auto addGlassPreset = [&](const QString &name, int trPct, int blurPct, int vibPct, int refPx, int glPct) {
-			auto *b = new QPushButton(name, glassBtnHost);
-			b->setObjectName(QStringLiteral("XenonBtn"));
-			b->setCursor(Qt::PointingHandCursor);
-			QObject::connect(b, &QPushButton::clicked, this, [=] {
-				trSlider->setValue(trPct);
-				blurSlider->setValue(blurPct);
-				vibSlider->setValue(vibPct);
-				refSlider->setValue(refPx);
-				glSlider->setValue(glPct);
-			});
-			glassFlow->addWidget(b);
-		};
-		addGlassPreset(QStringLiteral("Кристалл"), 76, 110, 125, 1, 90);
-		addGlassPreset(QStringLiteral("Баланс"), 64, 100, 118, 1, 75);
-		addGlassPreset(QStringLiteral("Матовый"), 36, 130, 105, 0, 55);
-
-		auto *resetBtn = new QPushButton(QStringLiteral("Сбросить"), glassBtnHost);
-		resetBtn->setObjectName(QStringLiteral("XenonDangerBtn"));
-		resetBtn->setCursor(Qt::PointingHandCursor);
-		QObject::connect(resetBtn, &QPushButton::clicked, this, [=] {
-			Theme::ResetAccentColor(true);
-			{
-				QSignalBlocker b0(adaptiveWrap->check());
-				adaptiveWrap->setChecked(xg_cfg_adaptive_chat_tint());
-			}
-			trSlider->setValue(Theme::GlassTransparencyPercent());
-			blurSlider->setValue(int(xg_cfg_glass_blur()));
-			vibSlider->setValue(int(xg_cfg_glass_vibrancy()));
-			refSlider->setValue(int(xg_cfg_glass_refract()));
-			glSlider->setValue(Theme::GlassGlowPercent());
-			updateSwatch(Theme::AccentColor());
-		});
-		glassFlow->addWidget(resetBtn);
-		dl->addWidget(glassBtnHost);
-
-		layout->addWidget(designCard);
-
-		auto *timeCard = new QFrame(inner);
-		timeCard->setObjectName(QStringLiteral("XenonCard"));
-		auto *tl = new QVBoxLayout(timeCard);
-		tl->setContentsMargins(12, 12, 12, 12);
-		tl->setSpacing(8);
-
-		tl->addWidget(MakeSectionHeading(QStringLiteral("ВРЕМЯ СООБЩЕНИЙ"), timeCard));
-
-		auto *modeHost = new QWidget(timeCard);
-		auto *modeFlow = new XenonFlowLayout(modeHost, 6, 6);
-		auto *btnNormal = new QPushButton(QStringLiteral("14:23"), modeHost);
-		auto *btnSec = new QPushButton(QStringLiteral("14:23:09"), modeHost);
-		auto *btnMs = new QPushButton(QStringLiteral("14:23:09.417"), modeHost);
-
-		for (auto *b : { btnNormal, btnSec, btnMs }) {
-			b->setObjectName(QStringLiteral("XenonBtn"));
-			b->setCheckable(true);
-			b->setCursor(Qt::PointingHandCursor);
-			modeFlow->addWidget(b);
-		}
-		auto syncTimeBtns = [btnNormal, btnSec, btnMs](Settings::TimeFormatMode m) {
-			btnNormal->setChecked(m == Settings::TimeFormatMode::Normal);
-			btnSec->setChecked(m == Settings::TimeFormatMode::Seconds);
-			btnMs->setChecked(m == Settings::TimeFormatMode::Milliseconds);
-		};
-		syncTimeBtns(Settings::TimeDisplayMode());
-
-		auto applyTimeMode = [syncTimeBtns, weakCtrl](Settings::TimeFormatMode m) {
-			Settings::SetTimeDisplayMode(m);
-			syncTimeBtns(m);
-			if (const auto ctrl = weakCtrl.get()) {
-				RefreshAllOpenHistoryLayouts(ctrl);
-			}
-		};
-		QObject::connect(btnNormal, &QPushButton::clicked, this, [applyTimeMode] {
-			applyTimeMode(Settings::TimeFormatMode::Normal);
-		});
-		QObject::connect(btnSec, &QPushButton::clicked, this, [applyTimeMode] {
-			applyTimeMode(Settings::TimeFormatMode::Seconds);
-		});
-		QObject::connect(btnMs, &QPushButton::clicked, this, [applyTimeMode] {
-			applyTimeMode(Settings::TimeFormatMode::Milliseconds);
-		});
-		tl->addWidget(modeHost);
-
-		layout->addWidget(timeCard);
 		layout->addStretch(1);
 		return scroll;
 	}

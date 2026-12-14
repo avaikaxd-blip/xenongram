@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "base/platform/base_platform_info.h"
 #include "base/call_delayed.h"
+#include "base/invoke_queued.h"
 #include "boxes/keys_legend.h"
 #include "boxes/language_box.h"
 #include "boxes/star_gift_box.h"
@@ -75,6 +76,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/buttons.h"
 #include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/popup_menu.h"
+#include "ui/wrap/padding_wrap.h"
 #include "ui/wrap/slide_wrap.h"
 #include "ui/basic_click_handlers.h"
 #include "ui/painter.h"
@@ -83,11 +85,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "window/window_controller.h"
 #include "window/window_session_controller.h"
-#include "xenongram/xenongram_deleted_store.h"
-#include "xenongram/xenongram_emoji_studio.h"
-#include "xenongram/xenongram_profile_box.h"
 #include "xenongram/xenongram_settings_box.h"
-#include "xenongram/xenongram_theme.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -98,7 +96,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_layers.h"
 #include "styles/style_menu_icons.h"
 #include "styles/style_settings.h"
-#include "styles/style_widgets.h"
 
 namespace Settings {
 namespace {
@@ -148,9 +145,7 @@ Cover::Cover(
 	not_null<UserData*> user)
 : FixedHeightWidget(
 	parent,
-	st::settingsPhotoTop
-		+ st::infoProfileCover.photo.size.height()
-		+ st::settingsPhotoBottom)
+	st::infoProfileCover.photo.size.height() + 92)
 , _controller(controller)
 , _user(user)
 , _badge(
@@ -201,11 +196,6 @@ Cover::Cover(
 
 	initViewers();
 	setupChildGeometry();
-	Xenongram::Theme::InstallGlassCardDecoration(
-		this,
-		20.,
-		[] { return st::boxDividerBg->c; },
-		false);
 
 	_userpic->setVideoAllowed(true);
 	_userpic->switchChangePhotoOverlay(_user->isSelf(), [=](
@@ -242,6 +232,10 @@ Cover::Cover(
 		Ui::DefaultShowFillPeerQrBoxCallback(show, _user);
 	});
 	_qrButton->show();
+	paintRequest() | rpl::on_next([=] {
+		QPainter p(this);
+		p.fillRect(rect(), st::boxDividerBg);
+	}, lifetime());
 	refreshNameGeometry(width());
 	refreshQrButtonGeometry(width());
 }
@@ -253,8 +247,8 @@ void Cover::setupChildGeometry() {
 	widthValue(
 	) | rpl::on_next([=](int newWidth) {
 		_userpic->moveToLeft(
-			st::settingsPhotoLeft,
-			st::settingsPhotoTop,
+			(newWidth - _userpic->width()) / 2,
+			14,
 			newWidth);
 		refreshNameGeometry(newWidth);
 		refreshPhoneGeometry(newWidth);
@@ -312,19 +306,14 @@ void Cover::initViewers() {
 }
 
 void Cover::refreshNameGeometry(int newWidth) {
-	const auto nameLeft = st::settingsNameLeft;
-	const auto nameTop = st::settingsNameTop;
-	const auto qrButtonWidth = (_qrButton && !_qrButton->isHidden())
-		? (_qrButton->width() + st::infoProfileCover.rightSkip)
+	const auto nameTop = 14 + _userpic->height() + 10;
+	const auto badgeW = _badge.widget()
+		? (st::infoVerifiedCheckPosition.x() + _badge.widget()->width())
 		: 0;
-	auto nameWidth = newWidth
-		- nameLeft
-		- st::infoProfileCover.rightSkip
-		- qrButtonWidth;
-	if (const auto width = _badge.widget() ? _badge.widget()->width() : 0) {
-		nameWidth -= st::infoVerifiedCheckPosition.x() + width;
-	}
-	_name->resizeToNaturalWidth(nameWidth);
+	const auto maxNameWidth = std::max(0, newWidth - 48 - badgeW);
+	_name->resizeToNaturalWidth(maxNameWidth);
+	const auto totalW = _name->width() + badgeW;
+	const auto nameLeft = (newWidth - totalW) / 2;
 	_name->moveToLeft(nameLeft, nameTop, newWidth);
 	const auto badgeLeft = nameLeft + _name->width();
 	const auto badgeTop = nameTop;
@@ -343,50 +332,72 @@ void Cover::updatePhoneText() {
 }
 
 void Cover::refreshPhoneGeometry(int newWidth) {
-	const auto phoneLeft = st::settingsPhoneLeft;
-	const auto phoneTop = st::settingsPhoneTop;
-	const auto phoneWidth = newWidth
-		- phoneLeft
-		- st::infoProfileCover.rightSkip;
-	_phone->resizeToWidth(phoneWidth);
-	_phone->moveToLeft(phoneLeft, phoneTop, newWidth);
+	const auto phoneTop = 14 + _userpic->height() + 10 + _name->height() + 3;
+	const auto maxW = std::max(0, newWidth - 36);
+	_phone->resizeToNaturalWidth(maxW);
+	_phone->moveToLeft((newWidth - _phone->width()) / 2, phoneTop, newWidth);
 }
 
 void Cover::refreshUsernameGeometry(int newWidth) {
-	const auto usernameLeft = st::settingsUsernameLeft;
-	const auto usernameTop = st::settingsUsernameTop;
-	const auto usernameRight = st::infoProfileCover.rightSkip;
-	const auto usernameWidth = newWidth - usernameLeft - usernameRight;
-	_username->resizeToWidth(usernameWidth);
-	_username->moveToLeft(usernameLeft, usernameTop, newWidth);
+	const auto usernameTop = 14 + _userpic->height() + 10
+		+ _name->height() + 3 + _phone->height() + 2;
+	const auto maxW = std::max(0, newWidth - 36);
+	_username->resizeToNaturalWidth(maxW);
+	_username->moveToLeft(
+		(newWidth - _username->width()) / 2,
+		usernameTop,
+		newWidth);
 }
 
 void Cover::refreshQrButtonGeometry(int newWidth) {
 	if (!_qrButton) {
 		return;
 	}
-	const auto buttonTop = (height() - _qrButton->height()) / 2;
-	const auto buttonRight = st::infoProfileCover.rightSkip;
-	const auto inset = st::infoProfileLabeledButtonQrInset;
-	_qrButton->moveToRight(buttonRight - inset, buttonTop, newWidth);
+	_qrButton->moveToRight(14, 12, newWidth);
+}
+
+void BuildAccountButtons(SectionBuilder &builder) {
+	const auto session = builder.session();
+	const auto controller = builder.controller();
+
+	if (!session->supportMode()) {
+		if (const auto btn = builder.addButton({
+				.title = tr::lng_settings_my_account(),
+				.icon = { &st::menuIconProfile },
+				.onClick = [=] {
+					controller->showSection(
+						Info::Stories::MakeMyProfile(session->user()));
+				},
+				.keywords = { u"profile"_q, u"edit"_q, u"information"_q },
+			})) {
+			btn->setShowChevron(true);
+		}
+	}
+
+	if (const auto xBtn = builder.addButton({
+			.id = u"main/xenongram"_q,
+			.title = rpl::single(QString::fromUtf8("Настройки Xenongram")),
+			.icon = { &st::menuIconSettings },
+			.onClick = [=] {
+				Xenongram::ShowXenongramSettingsBox(controller);
+			},
+			.keywords = {
+				u"xenongram"_q,
+				u"ghost"_q,
+				u"призрак"_q,
+				u"ping"_q,
+				u"emoji"_q,
+				u"антиудаление"_q,
+			},
+		})) {
+		xBtn->setShowChevron(true);
+	}
 }
 
 void BuildSectionButtons(SectionBuilder &builder) {
 	const auto session = builder.session();
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
-
-	if (!session->supportMode()) {
-		builder.addButton({
-			.title = tr::lng_settings_my_account(),
-			.icon = { &st::menuIconProfile },
-			.onClick = [=] {
-				controller->showSection(
-					Info::Stories::MakeMyProfile(session->user()));
-			},
-			.keywords = { u"profile"_q, u"edit"_q, u"information"_q },
-		});
-	}
 
 	builder.addSectionButton({
 		.title = tr::lng_settings_section_notify(),
@@ -434,13 +445,15 @@ void BuildSectionButtons(SectionBuilder &builder) {
 			preload();
 		}
 
-		builder.addButton({
-			.title = tr::lng_settings_section_filters(),
-			.icon = { &st::menuIconShowInFolder },
-			.onClick = [=] { showOther(FoldersId()); },
-			.keywords = { u"filters"_q, u"tabs"_q },
-			.shown = std::move(shownProducer),
-		});
+		if (const auto btn = builder.addButton({
+				.title = tr::lng_settings_section_filters(),
+				.icon = { &st::menuIconShowInFolder },
+				.onClick = [=] { showOther(FoldersId()); },
+				.keywords = { u"filters"_q, u"tabs"_q },
+				.shown = std::move(shownProducer),
+			})) {
+			btn->setShowChevron(true);
+		}
 	}
 
 	builder.addSectionButton({
@@ -457,39 +470,43 @@ void BuildSectionButtons(SectionBuilder &builder) {
 		.keywords = { u"sessions"_q, u"calls"_q },
 	});
 
-	builder.addButton({
-		.id = u"main/power"_q,
-		.title = tr::lng_settings_power_menu(),
-		.icon = { &st::menuIconPowerUsage },
-		.onClick = [=] {
-			controller->show(Box(PowerSavingBox, PowerSaving::Flags()));
-		},
-		.keywords = { u"battery"_q, u"animations"_q, u"power"_q, u"saving"_q },
-	});
+	if (const auto btn = builder.addButton({
+			.id = u"main/power"_q,
+			.title = tr::lng_settings_power_menu(),
+			.icon = { &st::menuIconPowerUsage },
+			.onClick = [=] {
+				controller->show(Box(PowerSavingBox, PowerSaving::Flags()));
+			},
+			.keywords = { u"battery"_q, u"animations"_q, u"power"_q, u"saving"_q },
+		})) {
+		btn->setShowChevron(true);
+	}
 
-	builder.addButton({
-		.id = u"main/language"_q,
-		.title = tr::lng_settings_language(),
-		.icon = { &st::menuIconTranslate },
-		.label = rpl::single(
-			Lang::GetInstance().id()
-		) | rpl::then(
-			Lang::GetInstance().idChanges()
-		) | rpl::map([] { return Lang::GetInstance().nativeName(); }),
-		.onClick = [=] {
-			static auto Guard = base::binary_guard();
-			Guard = LanguageBox::Show(controller);
-		},
-		.keywords = { u"translate"_q, u"localization"_q, u"language"_q },
-	});
+	if (const auto btn = builder.addButton({
+			.id = u"main/language"_q,
+			.title = tr::lng_settings_language(),
+			.icon = { &st::menuIconTranslate },
+			.label = rpl::single(
+				Lang::GetInstance().id()
+			) | rpl::then(
+				Lang::GetInstance().idChanges()
+			) | rpl::map([] { return Lang::GetInstance().nativeName(); }),
+			.onClick = [=] {
+				static auto Guard = base::binary_guard();
+				Guard = LanguageBox::Show(controller);
+			},
+			.keywords = { u"translate"_q, u"localization"_q, u"language"_q },
+		})) {
+		btn->setShowChevron(true);
+	}
 }
 
-void BuildInterfaceScale(SectionBuilder &builder, bool withDivider = true) {
+void BuildInterfaceScale(SectionBuilder &builder, bool grouped = false) {
 	if (!HasInterfaceScale()) {
 		return;
 	}
 
-	if (withDivider) {
+	if (!grouped) {
 		builder.addDivider();
 		builder.addSkip();
 	}
@@ -507,10 +524,12 @@ void BuildInterfaceScale(SectionBuilder &builder, bool withDivider = true) {
 		};
 	});
 
-	builder.addSkip();
+	if (!grouped) {
+		builder.addSkip();
+	}
 }
 
-void BuildPremiumSection(SectionBuilder &builder, bool withDivider = true) {
+void BuildPremiumSection(SectionBuilder &builder, bool grouped = false) {
 	const auto session = builder.session();
 	const auto controller = builder.controller();
 	const auto showOther = builder.showOther();
@@ -519,7 +538,7 @@ void BuildPremiumSection(SectionBuilder &builder, bool withDivider = true) {
 		return;
 	}
 
-	if (withDivider) {
+	if (!grouped) {
 		builder.addDivider();
 		builder.addSkip();
 	}
@@ -553,42 +572,50 @@ void BuildPremiumSection(SectionBuilder &builder, bool withDivider = true) {
 	});
 
 	session->credits().tonLoad();
-	builder.addButton({
-		.id = u"main/currency"_q,
-		.title = tr::lng_settings_currency(),
-		.icon = { &st::menuIconTon },
-		.label = session->credits().tonBalanceValue(
-		) | rpl::map([](CreditsAmount c) {
-			return c ? Lang::FormatCreditsAmountToShort(c).string : u""_q;
-		}),
-		.onClick = [=] {
-			controller->setPremiumRef("settings");
-			showOther(CurrencyId());
-		},
-		.keywords = { u"ton"_q, u"crypto"_q, u"wallet"_q },
-		.shown = session->credits().tonBalanceValue(
-		) | rpl::map([](CreditsAmount c) { return !c.empty(); }),
-	});
-
-	builder.addButton({
-		.id = u"main/business"_q,
-		.title = tr::lng_business_title(),
-		.icon = { .icon = &st::menuIconShop },
-		.onClick = [=] { showOther(BusinessId()); },
-		.keywords = { u"work"_q, u"company"_q },
-	});
-
-	if (session->premiumCanBuy()) {
-		builder.addButton({
-			.id = u"main/send-gift"_q,
-			.title = tr::lng_settings_gift_premium(),
-			.icon = { .icon = &st::menuIconGiftPremium },
-			.onClick = [=] { Ui::ChooseStarGiftRecipient(controller); },
-			.keywords = { u"present"_q, u"send"_q },
-		});
+	if (const auto btn = builder.addButton({
+			.id = u"main/currency"_q,
+			.title = tr::lng_settings_currency(),
+			.icon = { &st::menuIconTon },
+			.label = session->credits().tonBalanceValue(
+			) | rpl::map([](CreditsAmount c) {
+				return c ? Lang::FormatCreditsAmountToShort(c).string : u""_q;
+			}),
+			.onClick = [=] {
+				controller->setPremiumRef("settings");
+				showOther(CurrencyId());
+			},
+			.keywords = { u"ton"_q, u"crypto"_q, u"wallet"_q },
+			.shown = session->credits().tonBalanceValue(
+			) | rpl::map([](CreditsAmount c) { return !c.empty(); }),
+		})) {
+		btn->setShowChevron(true);
 	}
 
-	builder.addSkip();
+	if (const auto btn = builder.addButton({
+			.id = u"main/business"_q,
+			.title = tr::lng_business_title(),
+			.icon = { .icon = &st::menuIconShop },
+			.onClick = [=] { showOther(BusinessId()); },
+			.keywords = { u"work"_q, u"company"_q },
+		})) {
+		btn->setShowChevron(true);
+	}
+
+	if (session->premiumCanBuy()) {
+		if (const auto btn = builder.addButton({
+				.id = u"main/send-gift"_q,
+				.title = tr::lng_settings_gift_premium(),
+				.icon = { .icon = &st::menuIconGiftPremium },
+				.onClick = [=] { Ui::ChooseStarGiftRecipient(controller); },
+				.keywords = { u"present"_q, u"send"_q },
+			})) {
+			btn->setShowChevron(true);
+		}
+	}
+
+	if (!grouped) {
+		builder.addSkip();
+	}
 }
 
 class CircleRippleIconButton final : public Ui::IconButton {
@@ -601,8 +628,8 @@ protected:
 	}
 };
 
-void BuildHelpSection(SectionBuilder &builder, bool withDivider = true) {
-	if (withDivider) {
+void BuildHelpSection(SectionBuilder &builder, bool grouped = false) {
+	if (!grouped) {
 		builder.addDivider();
 		builder.addSkip();
 	}
@@ -642,23 +669,29 @@ void BuildHelpSection(SectionBuilder &builder, bool withDivider = true) {
 		});
 	}
 
-	builder.addButton({
-		.id = u"main/features"_q,
-		.title = tr::lng_settings_features(),
-		.icon = { &st::menuIconEmojiObjects },
-		.onClick = [=] { OpenFeatures(controller); },
-		.keywords = { u"tips"_q, u"tutorial"_q },
-	});
+	if (const auto btn = builder.addButton({
+			.id = u"main/features"_q,
+			.title = tr::lng_settings_features(),
+			.icon = { &st::menuIconEmojiObjects },
+			.onClick = [=] { OpenFeatures(controller); },
+			.keywords = { u"tips"_q, u"tutorial"_q },
+		})) {
+		btn->setShowChevron(true);
+	}
 
-	builder.addButton({
-		.id = u"main/ask-question"_q,
-		.title = tr::lng_settings_ask_question(),
-		.icon = { &st::menuIconDiscussion },
-		.onClick = [=] { OpenAskQuestionConfirm(controller); },
-		.keywords = { u"contact"_q, u"feedback"_q },
-	});
+	if (const auto btn = builder.addButton({
+			.id = u"main/ask-question"_q,
+			.title = tr::lng_settings_ask_question(),
+			.icon = { &st::menuIconDiscussion },
+			.onClick = [=] { OpenAskQuestionConfirm(controller); },
+			.keywords = { u"contact"_q, u"feedback"_q },
+		})) {
+		btn->setShowChevron(true);
+	}
 
-	builder.addSkip();
+	if (!grouped) {
+		builder.addSkip();
+	}
 }
 
 void BuildValidationSuggestions(SectionBuilder &builder) {
@@ -724,17 +757,9 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 			&st::menuIconEdit);
 	}
 	addAction(
-		QStringLiteral("Настройки Xenongram"),
-		[weak = base::make_weak(controller())] {
-			base::call_delayed(
-				st::defaultPopupMenu.showDuration,
-				[weak] {
-					if (const auto strong = weak.get()) {
-						Xenongram::ShowXenongramSettingsBox(strong);
-					}
-				});
-		},
-		&st::menuIconManage);
+		QString::fromUtf8("Настройки Xenongram"),
+		[=] { Xenongram::ShowXenongramSettingsBox(controller()); },
+		&st::menuIconSettings);
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),
@@ -754,16 +779,17 @@ void Main::keyPressEvent(QKeyEvent *e) {
 
 void Main::setupContent() {
 	const auto content = Ui::CreateChild<Ui::VerticalLayout>(this);
-	content->paintRequest(
-	) | rpl::on_next([content](QRect clip) {
-		QPainter(content).fillRect(clip, st::boxDividerBg);
+	content->paintRequest() | rpl::on_next([=] {
+		QPainter p(content);
+		p.fillRect(content->rect(), st::boxDividerBg);
 	}, content->lifetime());
 
 	const auto window = controller();
 	const auto session = &window->session();
-	const auto cover = content->add(
-		object_ptr<Cover>(content, window, session->user()),
-		style::margins(14, 12, 14, 6));
+	const auto cover = content->add(object_ptr<Cover>(
+		content,
+		window,
+		session->user()));
 	_userpic = cover->userpic();
 
 	const SectionBuildMethod buildMethod = [](
@@ -776,78 +802,125 @@ void Main::setupContent() {
 		const auto isPaused = Window::PausedIn(
 			controller,
 			Window::GifPauseReason::Layer);
-		const auto addGlassCard = [&](
-				bool crimsonRim,
-				const QMargins &margin,
-				Fn<void(SectionBuilder&)> fill) {
-			auto card = object_ptr<Ui::VerticalLayout>(container);
-			auto cardBuilder = SectionBuilder(WidgetContext{
-				.container = card.data(),
+
+		const auto makeIosCard = [&](not_null<Ui::VerticalLayout*> parent)
+				-> not_null<Ui::VerticalLayout*> {
+			const auto outer = parent->add(
+				object_ptr<Ui::PaddingWrap<Ui::VerticalLayout>>(
+					parent,
+					object_ptr<Ui::VerticalLayout>(parent),
+					style::margins(16, 6, 16, 6)));
+			const auto card = outer->entity();
+			card->paintRequest() | rpl::on_next([=] {
+				if (card->height() <= 0) {
+					return;
+				}
+				QPainter p(card);
+				PainterHighQualityEnabler hq(p);
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBg);
+				p.drawRoundedRect(QRectF(card->rect()), 14., 14.);
+			}, card->lifetime());
+
+			const auto restyleCard = [=] {
+				std::vector<QWidget*> visibleRows;
+				for (int i = 0; i < card->count(); ++i) {
+					const auto w = card->widgetAt(i).get();
+					if (!w) {
+						continue;
+					}
+					if (const auto btn = dynamic_cast<Ui::SettingsButton*>(w)) {
+						btn->setProperty("xgIosCardChild", true);
+					}
+					for (auto *child : w->findChildren<QWidget*>()) {
+						if (const auto btn = dynamic_cast<Ui::SettingsButton*>(child)) {
+							btn->setProperty("xgIosCardChild", true);
+						}
+					}
+					if (w->isVisibleTo(card) && w->height() > 0) {
+						visibleRows.push_back(w);
+					}
+				}
+				for (size_t i = 0; i < visibleRows.size(); ++i) {
+					const auto isFirst = (i == 0);
+					const auto isLast = (i + 1 == visibleRows.size());
+					const auto pos = (isFirst && isLast)
+						? 3
+						: isFirst
+						? 1
+						: isLast
+						? 2
+						: 0;
+					const auto hasSep = !isLast;
+					const auto applyProps = [&](Ui::SettingsButton *btn) {
+						btn->setProperty("xgIosCardPos", pos);
+						btn->setProperty("xgIosInsetSep", hasSep);
+						btn->update();
+					};
+					const auto w = visibleRows[i];
+					if (const auto btn = dynamic_cast<Ui::SettingsButton*>(w)) {
+						applyProps(btn);
+					} else {
+						for (auto *child : w->findChildren<QWidget*>()) {
+							if (const auto btn = dynamic_cast<Ui::SettingsButton*>(child)) {
+								applyProps(btn);
+							}
+						}
+					}
+				}
+			};
+			card->heightValue() | rpl::on_next([=] {
+				restyleCard();
+				card->update();
+			}, card->lifetime());
+			InvokeQueued(card, [=] {
+				restyleCard();
+				card->update();
+			});
+			return card;
+		};
+
+		const auto makeBuilder = [&](not_null<Ui::VerticalLayout*> target) {
+			return SectionBuilder(WidgetContext{
+				.container = target,
 				.controller = controller,
 				.showOther = showOther,
 				.isPaused = isPaused,
 				.highlights = highlights,
 			});
-			fill(cardBuilder);
-			if (card->count() > 0) {
-				Xenongram::Theme::InstallGlassCardDecoration(
-					card.data(),
-					16.,
-					[] { return st::boxDividerBg->c; },
-					crimsonRim);
-				container->add(std::move(card), margin);
-			}
 		};
 
-		addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
-			b.addButton({
-				.id = u"main/xenon-settings"_q,
-				.title = rpl::single(QStringLiteral("Настройки Xenongram")),
-				.icon = { &st::menuIconManage },
-				.onClick = [weak = base::make_weak(controller)] {
-					if (const auto strong = weak.get()) {
-						Xenongram::ShowXenongramSettingsBox(strong);
-					}
-				},
-				.keywords = {
-					u"xenon"_q,
-					u"xenongram"_q,
-					u"ghost"_q,
-					u"призрак"_q,
-					u"оффлайн"_q,
-					u"emoji"_q,
-					u"эмодзи"_q,
-					u"удалённые"_q,
-					u"фейк"_q,
-					u"пинг"_q,
-					u"дизайн"_q,
-					u"цвет"_q,
-					u"секунды"_q,
-					u"миллисекунды"_q,
-				},
-			});
-		});
-
-		addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
-			BuildValidationSuggestions(b);
+		// Validation suggestions (if present)
+		{
+			auto rootBuilder = makeBuilder(container);
+			BuildValidationSuggestions(rootBuilder);
+		}
+		// Card 1: Account & Xenongram Hub
+		{
+			auto b = makeBuilder(makeIosCard(container));
+			BuildAccountButtons(b);
+		}
+		// Card 2: Core iPhone Settings
+		{
+			auto b = makeBuilder(makeIosCard(container));
 			BuildSectionButtons(b);
-		});
-
+		}
+		// Card 3: Interface Scale
 		if (HasInterfaceScale()) {
-			addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
-				BuildInterfaceScale(b, false);
-			});
+			auto b = makeBuilder(makeIosCard(container));
+			BuildInterfaceScale(b, true);
 		}
-
+		// Card 4: Premium, Stars, Business, Gift
 		if (controller->session().premiumPossible()) {
-			addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
-				BuildPremiumSection(b, false);
-			});
+			auto b = makeBuilder(makeIosCard(container));
+			BuildPremiumSection(b, true);
 		}
-
-		addGlassCard(false, style::margins(14, 6, 14, 14), [&](SectionBuilder &b) {
-			BuildHelpSection(b, false);
-		});
+		// Card 5: Help & FAQ
+		{
+			auto b = makeBuilder(makeIosCard(container));
+			BuildHelpSection(b, true);
+		}
+		Ui::AddSkip(container, 16);
 
 		std::move(showFinished) | rpl::on_next([=] {
 			for (const auto &[id, entry] : *highlights) {
@@ -914,6 +987,7 @@ const auto kMeta = BuildHelper({
 	});
 
 	BuildValidationSuggestions(builder);
+	BuildAccountButtons(builder);
 	BuildSectionButtons(builder);
 
 	builder.addSkip();
@@ -1062,6 +1136,8 @@ void SetupValidatePhoneNumberSuggestion(
 	}, wrap->lifetime());
 	Ui::AddSkip(content);
 	Ui::AddSkip(content);
+	Ui::AddDivider(content);
+	Ui::AddSkip(content);
 }
 
 void SetupValidatePasswordSuggestion(
@@ -1130,6 +1206,8 @@ void SetupValidatePasswordSuggestion(
 		no->moveToRight(0, 0, width);
 	}, wrap->lifetime());
 	Ui::AddSkip(content);
+	Ui::AddSkip(content);
+	Ui::AddDivider(content);
 	Ui::AddSkip(content);
 }
 

@@ -30,7 +30,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/power_saving.h"
 #include "ui/ui_utility.h"
 #include "xenongram/xenongram_deleted_store.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_info.h"
@@ -325,10 +324,6 @@ void ServiceMessagePainter::PaintBubble(
 		const Ui::CornersPixmaps &corners,
 		QRect rect) {
 	Ui::FillRoundRect(p, rect, bg, corners);
-	Xenongram::Theme::PaintGlassServicePillRim(
-		p,
-		rect,
-		Ui::HistoryServiceMsgRadius());
 }
 
 void ServiceMessagePainter::PaintComplexBubble(

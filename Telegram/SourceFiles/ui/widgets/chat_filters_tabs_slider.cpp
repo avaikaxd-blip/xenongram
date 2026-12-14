@@ -7,8 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "ui/widgets/chat_filters_tabs_slider.h"
 
-#include "xenongram/xenongram_theme.h"
-
 #include "ui/effects/ripple_animation.h"
 #include "ui/widgets/side_bar_button.h"
 
@@ -247,26 +245,6 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 
 	auto index = 0;
 	auto raisedIndex = -1;
-	const auto preShift = (activeIndex >= 0
-		&& activeIndex < int(_sections.size()))
-		? _sections[activeIndex].horizontalShift
-		: 0;
-	if (range.width > 0) {
-		const auto pillLeft = std::clamp(
-			range.left - 8 + preShift,
-			2,
-			std::max(2, width() - 18));
-		const auto pillWidth = std::clamp(
-			range.width + 16,
-			16,
-			std::max(16, width() - 2 - pillLeft));
-		const auto pillRect = myrtlrect(
-			pillLeft,
-			4,
-			pillWidth,
-			std::max(16, height() - 8));
-		Xenongram::Theme::PaintLiquidGlassTabPill(p, pillRect, 1.);
-	}
 	auto activeHorizontalShift = 0;
 	const auto drawSection = [&](Section &section) {
 		// const auto activeWidth = _st.barSnapToLabel
@@ -320,22 +298,22 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 				== ChatsFiltersTabsMode::IconsOnly)
 				? 0
 				: section.label.maxWidth();
-			const auto activeFg = Xenongram::Theme::IsDarkPalette()
-				? QColor(255, 255, 255)
-				: QColor(17, 17, 20);
-			const auto labelColor = anim::color(_st.labelFg->c, activeFg, active);
-			p.setPen(labelColor);
+			p.setPen(anim::pen(_st.labelFg, _st.labelFgActive, active));
 			if (icon) {
 				const auto size = icon->size();
 				const auto top = _st.labelTop
 					+ (fontHeight - size.height()) / 2;
 				const auto pos = QPoint(labelLeft, top);
+				const auto color = anim::color(
+					_st.labelFg,
+					_st.labelFgActive,
+					active);
 				const auto &entry = _sectionIcons[index];
 				const auto &paintEmoji = entry.paintEmoji;
 				const auto rect = myrtlrect(QRect(pos, size));
 				if (!paintEmoji
-					|| !paintEmoji(p, rect, labelColor)) {
-					icon->paint(p, pos, width(), labelColor);
+					|| !paintEmoji(p, rect, color)) {
+					icon->paint(p, pos, width(), color);
 				}
 			}
 			if (labelWidth > 0) {
@@ -380,7 +358,28 @@ void ChatsFiltersTabs::paintEvent(QPaintEvent *e) {
 		index = raisedIndex;
 		drawSection(*_sections[raisedIndex].section);
 	}
-	Q_UNUSED(activeHorizontalShift);
+	if (_st.barSnapToLabel) {
+		const auto drawRect = [&](QRect rect, bool active) {
+			const auto &bar = active ? _barActive : _bar;
+			if (bar) {
+				bar->paint(p, rect);
+			} else {
+				p.fillRect(rect, active ? _st.barFgActive : _st.barFg);
+			}
+		};
+		const auto add = _st.barStroke / 2;
+		const auto from = std::max(range.left - add, 0);
+		const auto till = std::min(range.left + range.width + add, width());
+		if (from < till) {
+			drawRect(
+				myrtlrect(
+					from,
+					_st.barTop,
+					till - from,
+					_st.barStroke).translated(activeHorizontalShift, 0),
+				true);
+		}
+	}
 }
 
 void ChatsFiltersTabs::mousePressEvent(QMouseEvent *e) {

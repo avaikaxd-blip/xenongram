@@ -218,7 +218,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
-#include "xenongram/xenongram_theme.h"
 #include "window/window_slide_animation.h"
 
 #include "styles/style_boxes.h"
@@ -231,40 +230,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtGui/QWindow>
 #include <QtCore/QMimeData>
-#include <QtCore/QPointer>
 
 namespace {
-
-constexpr auto kGlassIslandSideInset = 12;
-constexpr auto kGlassIslandBottomGap = 8;
-
-[[nodiscard]] QRect ComputeAutocompleteBoundings(
-		const QRect &scrollGeom,
-		int topOverlayInset,
-		int bottomOverlayInset,
-		bool fullBleed) {
-	const auto insetX = (scrollGeom.width() > 2 * kGlassIslandSideInset + 24)
-		? kGlassIslandSideInset
-		: 0;
-	const auto topGap = fullBleed ? (topOverlayInset + 8) : 6;
-	const auto bottomGap = fullBleed ? (bottomOverlayInset + 8) : 6;
-	const auto safeTop = scrollGeom.y() + topGap;
-	const auto safeBottom = std::max(
-		safeTop,
-		scrollGeom.y() + scrollGeom.height() - bottomGap);
-	return QRect(
-		scrollGeom.x() + insetX,
-		safeTop,
-		std::max(0, scrollGeom.width() - 2 * insetX),
-		safeBottom - safeTop);
-}
-
-base::flat_map<const HistoryWidget*, QPointer<Ui::RpWidget>> &ComposeGlassBars() {
-	static base::flat_map<const HistoryWidget*, QPointer<Ui::RpWidget>> map;
-	return map;
-}
-
-bool gDrawingGlassComposeContent = false;
 
 constexpr auto kMessagesPerPageFirst = 30;
 constexpr auto kMessagesPerPage = 50;
@@ -421,56 +388,6 @@ HistoryWidget::HistoryWidget(
 , _topShadow(this) {
 	setAcceptDrops(true);
 	setVisualTabOrder(true);
-	_topShadow->hide();
-
-	const auto glassBar = Ui::CreateChild<Ui::RpWidget>(this);
-	glassBar->setAttribute(Qt::WA_TransparentForMouseEvents);
-	glassBar->hide();
-	ComposeGlassBars()[this] = glassBar;
-	lifetime().add([this] {
-		ComposeGlassBars().erase(this);
-	});
-	glassBar->paintRequest(
-	) | rpl::on_next([this, glassBar](QRect clip) {
-		if (_inGrab || !_list) {
-			return;
-		}
-		Painter p(glassBar);
-		p.setInactive(
-			this->controller()->isGifPausedAtLeastFor(
-				Window::GifPauseReason::Any));
-		const auto hasHeader = (_editMsgId
-			|| _replyTo
-			|| readyToForward()
-			|| _kbReplyTo
-			|| _previewDrawPreview
-			|| _suggestOptions);
-		Xenongram::Theme::LiquidGlassStyle glassStyle;
-		glassStyle.radius = hasHeader
-			? 18.
-			: std::min(22., glassBar->height() * 0.5);
-		glassStyle.baseAlpha = 116;
-		glassStyle.floatingShadow = true;
-		Xenongram::Theme::PaintLiquidGlassSurface(
-			p,
-			QRectF(glassBar->rect()),
-			glassBar,
-			glassStyle,
-			_list.data(),
-			_scroll.data());
-		if (hasHeader) {
-			p.fillRect(
-				12,
-				st::historyReplyHeight,
-				std::max(0, glassBar->width() - 24),
-				1,
-				QColor(255, 255, 255, 16));
-		}
-		p.translate(-glassBar->pos());
-		gDrawingGlassComposeContent = true;
-		drawField(p, clip.translated(glassBar->pos()));
-		gDrawingGlassComposeContent = false;
-	}, glassBar->lifetime());
 
 	// The controls inside these are created in an order of their own - the
 	// top bar's selection buttons start with the one placed last, the bars
@@ -796,16 +713,6 @@ HistoryWidget::HistoryWidget(
 		refreshAttachBotsMenu();
 	}, lifetime());
 
-	session().frozenValue(
-	) | rpl::skip(1) | rpl::on_next([=] {
-		if (_peer) {
-			updateCanSendMessage();
-			updateSendRestriction();
-			updateControlsVisibility();
-			updateControlsGeometry();
-		}
-	}, lifetime());
-
 	_botKeyboardShow->addClickHandler([=] { toggleKeyboard(); });
 	_botKeyboardHide->addClickHandler([=] { toggleKeyboard(); });
 	_botCommandStart->addClickHandler([=] { startBotCommand(); });
@@ -1123,16 +1030,14 @@ HistoryWidget::HistoryWidget(
 	}) | rpl::map([](const Data::PeerUpdate &update) {
 		return update.flags;
 	}) | rpl::on_next([=](Data::PeerUpdate::Flags flags) {
-		if (flags & (PeerUpdateFlag::Rights | PeerUpdateFlag::FullInfo)) {
-			const auto canSendChanged = updateCanSendMessage();
-			updateSendRestriction();
+		if (flags & PeerUpdateFlag::Rights) {
 			updateFieldPlaceholder();
 			updateSendButtonType();
 			_preview->checkNow(false);
 
 			const auto was = (_sendAs != nullptr);
 			refreshSendAsToggle();
-			if (canSendChanged || was != (_sendAs != nullptr)) {
+			if (was != (_sendAs != nullptr)) {
 				updateControlsVisibility();
 				updateControlsGeometry();
 				orderWidgets();
@@ -2155,19 +2060,10 @@ int HistoryWidget::itemTopForHighlight(
 		: -1;
 
 	const auto visibleAreaHeight = _scroll->height();
-	const auto topInset = std::max(
-		0,
-		_list->property("xgTopOverlayInset").toInt());
-	const auto bottomInset = std::max(
-		0,
-		_list->property("xgBottomOverlayInset").toInt());
-	const auto usableHeight = std::max(
-		1,
-		visibleAreaHeight - topInset - bottomInset);
 	const auto viewHeight = view->height();
-	const auto heightLeft = (usableHeight - viewHeight);
+	const auto heightLeft = (visibleAreaHeight - viewHeight);
 	if (heightLeft >= 0) {
-		return std::max(itemTop - topInset - (heightLeft / 2), 0);
+		return std::max(itemTop - (heightLeft / 2), 0);
 	}
 	const auto highlight = itemHighlight(item);
 	if (const auto range = HistoryView::FindHighlightYRange(
@@ -2273,14 +2169,6 @@ void HistoryWidget::initFieldAutocomplete() {
 				context);
 		},
 	});
-	if (_autocomplete) {
-		const auto fullBleed = !_inGrab && !_subsectionTabs;
-		_autocomplete->setBoundings(ComputeAutocompleteBoundings(
-			_scroll->geometry(),
-			_scroll->property("xgTopOverlayInset").toInt(),
-			_scroll->property("xgBottomOverlayInset").toInt(),
-			fullBleed));
-	}
 	const auto allow = [=](const auto&) {
 		return _peer->isSelf();
 	};
@@ -2406,11 +2294,6 @@ void HistoryWidget::applyInlineBotQuery(UserData *bot, const QString &query) {
 }
 
 void HistoryWidget::orderWidgets() {
-	if (const auto it = ComposeGlassBars().find(this);
-			it != ComposeGlassBars().end() && it->second) {
-		it->second->lower();
-	}
-	_scroll->lower();
 	_voiceRecordBar->raise();
 	_send->raise();
 	_aiButton->raise();
@@ -2418,12 +2301,7 @@ void HistoryWidget::orderWidgets() {
 	_expand->raise();
 	_richDraftPreview->raise();
 	_discardRichDraft->raise();
-	_attachToggle->raise();
-	_tabbedSelectorToggle->raise();
-	_fieldBarCancel->raise();
-	_field->raise();
 	_topBars->raise();
-	_topBar->raise();
 	if (_businessBotStatus) {
 		_businessBotStatus->bar().raise();
 	}
@@ -3812,40 +3690,6 @@ void HistoryWidget::showHistory(
 
 		_list = _scroll->setOwnedWidget(
 			object_ptr<HistoryInner>(this, _scroll, controller(), _history));
-		setProperty(
-			"xgBackdropInner",
-			QVariant::fromValue<QObject*>(_list.data()));
-		setProperty(
-			"xgBackdropViewport",
-			QVariant::fromValue<QObject*>(_scroll.data()));
-		_topBar->setProperty(
-			"xgBackdropInner",
-			QVariant::fromValue<QObject*>(_list.data()));
-		_topBar->setProperty(
-			"xgBackdropViewport",
-			QVariant::fromValue<QObject*>(_scroll.data()));
-		_topBars->setProperty(
-			"xgBackdropInner",
-			QVariant::fromValue<QObject*>(_list.data()));
-		_topBars->setProperty(
-			"xgBackdropViewport",
-			QVariant::fromValue<QObject*>(_scroll.data()));
-		_scroll->setProperty(
-			"xgBackdropInner",
-			QVariant::fromValue<QObject*>(_list.data()));
-		_scroll->setProperty(
-			"xgBackdropViewport",
-			QVariant::fromValue<QObject*>(_scroll.data()));
-		Xenongram::Theme::InstallBackdropDirtyTracker(_list, _topBar);
-		if (const auto it = ComposeGlassBars().find(this);
-				it != ComposeGlassBars().end() && it->second) {
-			Xenongram::Theme::InstallBackdropDirtyTracker(_list, it->second);
-		}
-		if (_autocomplete) {
-			Xenongram::Theme::InstallBackdropDirtyTracker(
-				_list,
-				_autocomplete.get());
-		}
 		_pullToNext->reset(anim::type::instant);
 		_list->sendIntroSticker(
 		) | rpl::on_next([=](not_null<DocumentData*> sticker) {
@@ -4576,7 +4420,7 @@ void HistoryWidget::updateControlsVisibility() {
 	};
 
 	if (!_showAnimation) {
-		_topShadow->hide();
+		_topShadow->setVisible(_peer != nullptr);
 		_topBar->setVisible(_peer != nullptr);
 	}
 	_cornerButtons.updateJumpDownVisibility();
@@ -5315,16 +5159,10 @@ bool HistoryWidget::markingMessagesRead() const {
 }
 
 bool HistoryWidget::markingContentsRead() const {
-	if (Xenongram::Theme::InBackdropCapture()) {
-		return false;
-	}
 	return historyShown() && controller()->widget()->markingAsRead();
 }
 
 bool HistoryWidget::countingReads() const {
-	if (Xenongram::Theme::InBackdropCapture()) {
-		return false;
-	}
 	return historyShown() && controller()->widget()->countingReads();
 }
 
@@ -6673,14 +6511,18 @@ void HistoryWidget::showAnimated(
 		_requestsBar->finishAnimating();
 	}
 	const auto fromBottom = (direction == Window::SlideDirection::FromBottom);
-	_topShadow->hide();
+	_topShadow->setVisible(fromBottom
+		? params.withTopBarShadow
+		: !params.withTopBarShadow);
 	_preserveScrollTop = false;
 	_stickerToast = nullptr;
 
 	auto newContentCache = Ui::GrabWidget(this);
 
 	hideChildWidgets();
-	_topShadow->hide();
+	if (params.withTopBarShadow && !fromBottom) {
+		_topShadow->show();
+	}
 
 	if (_history && !fromBottom) {
 		_topBar->show();
@@ -6838,7 +6680,7 @@ void HistoryWidget::finishAnimating() {
 		return;
 	}
 	_showAnimation = nullptr;
-	_topShadow->hide();
+	_topShadow->setVisible(_peer != nullptr);
 	_topBar->setVisible(_peer != nullptr);
 	_cornerButtons.finishAnimations();
 }
@@ -7969,9 +7811,8 @@ void HistoryWidget::moveFieldControls() {
 // (_attachDocument|_attachPhoto) _field (_ttlInfo) (_scheduled) (_giftToUser) (_silent|_cmdStart|_kbShow) (_toggleSuggestPost) (_kbHide|_tabbedSelectorToggle) _send
 // (_botStart|_unblock|_joinChannel|_muteUnmute|_reportMessages)
 
-	const auto islandBottom = bottom - kGlassIslandBottomGap;
-	auto buttonsBottom = islandBottom - _attachToggle->height();
-	auto left = st::historySendRight + kGlassIslandSideInset;
+	auto buttonsBottom = bottom - _attachToggle->height();
+	auto left = st::historySendRight;
 	if (_botMenu) {
 		const auto skip = st::historyBotMenuSkip;
 		_botMenu->moveToLeft(left + skip, buttonsBottom + skip);
@@ -7986,17 +7827,17 @@ void HistoryWidget::moveFieldControls() {
 		_sendAs->moveToLeft(left, buttonsBottom);
 		left += _sendAs->width();
 	}
-	const auto fieldTop = islandBottom - fieldHeight() - st::historySendPadding;
+	const auto fieldTop = bottom - fieldHeight() - st::historySendPadding;
 	_field->moveToLeft(left, fieldTop);
 	_richDraftPreview->moveToLeft(left, fieldTop);
 	if (_fieldDisabled) {
 		_fieldDisabled->moveToLeft(
 			left,
-			islandBottom - fieldHeight() - st::historySendPadding);
+			bottom - fieldHeight() - st::historySendPadding);
 	}
-	auto right = st::historySendRight + kGlassIslandSideInset;
+	auto right = st::historySendRight;
 	_send->moveToRight(right, buttonsBottom); right += _send->width();
-	_voiceRecordBar->moveToLeft(0, islandBottom - _voiceRecordBar->height());
+	_voiceRecordBar->moveToLeft(0, bottom - _voiceRecordBar->height());
 	_tabbedSelectorToggle->moveToRight(right, buttonsBottom);
 	_botKeyboardHide->moveToRight(right, buttonsBottom);
 	right += _botKeyboardHide->width();
@@ -8029,23 +7870,11 @@ void HistoryWidget::moveFieldControls() {
 	updateExpandButtonGeometry();
 	updateDiscardRichDraftGeometry();
 
-	auto composeBackY = _field->y() - st::historySendPadding;
-	auto composeBackH = fieldHeight() + 2 * st::historySendPadding;
-	if (_editMsgId
-		|| _replyTo
-		|| readyToForward()
-		|| _kbReplyTo
-		|| _previewDrawPreview
-		|| _suggestOptions) {
-		composeBackY -= st::historyReplyHeight;
-		composeBackH += st::historyReplyHeight;
-	}
-
 	_fieldBarCancel->moveToRight(
-		kGlassIslandSideInset,
+		0,
 		_field->y() - st::historySendPadding - _fieldBarCancel->height());
 	if (_inlineResults) {
-		_inlineResults->moveBottom(composeBackY - 6);
+		_inlineResults->moveBottom(_field->y() - st::historySendPadding);
 	}
 	if (_tabbedPanel) {
 		_tabbedPanel->moveBottomRight(buttonsBottom, width());
@@ -8054,48 +7883,6 @@ void HistoryWidget::moveFieldControls() {
 		_attachBotsMenu->moveToLeft(
 			0,
 			buttonsBottom - _attachBotsMenu->height());
-	}
-
-	if (const auto it = ComposeGlassBars().find(this);
-			it != ComposeGlassBars().end() && it->second) {
-		auto *glassBar = it->second.data();
-		const auto showIsland = _list
-			&& !isSearching()
-			&& (fieldOrDisabledShown()
-				|| isRecording()
-				|| replyTo()
-				|| readyToForward()
-				|| _kbShown
-				|| _suggestOptions);
-		if (showIsland && width() > 2 * kGlassIslandSideInset + 20) {
-			glassBar->setGeometry(myrtlrect(
-				kGlassIslandSideInset,
-				composeBackY,
-				width() - 2 * kGlassIslandSideInset,
-				composeBackH));
-			glassBar->show();
-		} else {
-			glassBar->hide();
-		}
-	}
-	if (_autocomplete || _supportAutocomplete) {
-		const auto fullBleed = !_inGrab && !_subsectionTabs;
-		const auto scrollGeom = _scroll->geometry();
-		const auto topInset = _scroll->property("xgTopOverlayInset").toInt();
-		const auto bottomInset = std::max(
-			_scroll->property("xgBottomOverlayInset").toInt(),
-			fullBleed ? std::max(0, scrollGeom.y() + scrollGeom.height() - composeBackY) : 0);
-		const auto acBoundings = ComputeAutocompleteBoundings(
-			scrollGeom,
-			topInset,
-			bottomInset,
-			fullBleed);
-		if (_autocomplete) {
-			_autocomplete->setBoundings(acBoundings);
-		}
-		if (_supportAutocomplete) {
-			_supportAutocomplete->setBoundings(acBoundings);
-		}
 	}
 
 	const auto fullWidthButtonRect = myrtlrect(
@@ -8118,7 +7905,6 @@ void HistoryWidget::updateFieldSize() {
 	auto fieldWidth = width()
 		- _attachToggle->width()
 		- st::historySendRight
-		- 2 * kGlassIslandSideInset
 		- _send->width()
 		- _tabbedSelectorToggle->width();
 	if (_botMenu) {
@@ -8150,9 +7936,7 @@ void HistoryWidget::updateFieldSize() {
 	}
 
 	if (_fieldDisabled) {
-		_fieldDisabled->resize(
-			std::max(0, width() - 2 * kGlassIslandSideInset),
-			st::historySendSize.height());
+		_fieldDisabled->resize(width(), st::historySendSize.height());
 	}
 	if (_field->width() != fieldWidth) {
 		_field->resize(fieldWidth, _field->height());
@@ -8673,7 +8457,9 @@ QPixmap HistoryWidget::grabForShowAnimation(
 	auto result = Ui::GrabWidget(this);
 	_inGrab = false;
 	updateControlsGeometry();
-	_topShadow->hide();
+	if (params.withTopBarShadow) {
+		_topShadow->show();
+	}
 	return result;
 }
 
@@ -8782,27 +8568,15 @@ void HistoryWidget::updateControlsGeometry() {
 	_topBars->resize(
 		innerWidth,
 		scrollAreaTop - _topBars->y() + st::lineWidth);
-	const auto fullBleedControls = !_inGrab && !_subsectionTabs;
-	const auto targetScrollTop = fullBleedControls
-		? 0
-		: scrollAreaTop;
-	if (_scroll->y() != targetScrollTop || _scroll->x() != tabsLeftSkip) {
-		_scroll->moveToLeft(tabsLeftSkip, targetScrollTop);
-	}
-	if (_autocomplete || _supportAutocomplete) {
-		const auto acBoundings = ComputeAutocompleteBoundings(
-			_scroll->geometry(),
-			fullBleedControls ? scrollAreaTop : 0,
-			_scroll->property("xgBottomOverlayInset").toInt(),
-			fullBleedControls);
+	if (_scroll->y() != scrollAreaTop || _scroll->x() != tabsLeftSkip) {
+		_scroll->moveToLeft(tabsLeftSkip, scrollAreaTop);
 		if (_autocomplete) {
-			_autocomplete->setBoundings(acBoundings);
+			_autocomplete->setBoundings(_scroll->geometry());
 		}
 		if (_supportAutocomplete) {
-			_supportAutocomplete->setBoundings(acBoundings);
+			_supportAutocomplete->setBoundings(_scroll->geometry());
 		}
 	}
-	_scroll->lower();
 
 	updateHistoryGeometry(
 		false,
@@ -8818,7 +8592,19 @@ void HistoryWidget::updateControlsGeometry() {
 		_membersDropdown->setMaxHeight(countMembersDropdownHeightMax());
 	}
 
-	_topShadow->hide();
+	const auto isOneColumn = controller()->adaptive().isOneColumn();
+	const auto isThreeColumn = controller()->adaptive().isThreeColumn();
+	const auto topShadowLeft = (isOneColumn || _inGrab)
+		? 0
+		: st::lineWidth;
+	const auto topShadowRight = (isThreeColumn && !_inGrab && _peer)
+		? st::lineWidth
+		: 0;
+	_topShadow->setGeometryToLeft(
+		topShadowLeft,
+		_topBar->bottomNoMargins(),
+		width - topShadowLeft - topShadowRight,
+		st::lineWidth);
 }
 
 void HistoryWidget::itemRemoved(not_null<const HistoryItem*> item) {
@@ -9045,18 +8831,36 @@ void HistoryWidget::updateHistoryGeometry(
 	const auto newScrollWidth = width()
 		- (_subsectionTabs ? _subsectionTabs->leftSkip() : 0);
 	const auto subsectionTabsTop = _topBar->bottomNoMargins();
-	const auto topBarsTotal = (_translateBar ? _translateBar->height() : 0)
-		+ (_sponsoredMessageBar ? _sponsoredMessageBar->height() : 0)
-		+ (visiblePinnedBar() ? visiblePinnedBar()->height() : 0)
-		+ (_groupCallBar ? _groupCallBar->height() : 0)
-		+ (_requestsBar ? _requestsBar->height() : 0)
-		+ (_paysStatus ? _paysStatus->bar().height() : 0)
-		+ (_contactStatus ? _contactStatus->bar().height() : 0)
-		+ (_businessBotStatus ? _businessBotStatus->bar().height() : 0);
-
-	auto bottomOverlay = 0;
+	auto newScrollHeight = height()
+		- subsectionTabsTop
+		- (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
+		- (_subsectionTabs ? _subsectionTabs->bottomSkip() : 0);
+	if (_translateBar) {
+		newScrollHeight -= _translateBar->height();
+	}
+	if (_sponsoredMessageBar) {
+		newScrollHeight -= _sponsoredMessageBar->height();
+	}
+	if (const auto pinnedBar = visiblePinnedBar()) {
+		newScrollHeight -= pinnedBar->height();
+	}
+	if (_groupCallBar) {
+		newScrollHeight -= _groupCallBar->height();
+	}
+	if (_requestsBar) {
+		newScrollHeight -= _requestsBar->height();
+	}
+	if (_paysStatus) {
+		newScrollHeight -= _paysStatus->bar().height();
+	}
+	if (_contactStatus) {
+		newScrollHeight -= _contactStatus->bar().height();
+	}
+	if (_businessBotStatus) {
+		newScrollHeight -= _businessBotStatus->bar().height();
+	}
 	if (isChoosingTheme()) {
-		bottomOverlay = _chooseTheme->height();
+		newScrollHeight -= _chooseTheme->height();
 	} else if (!editingMessage()
 		&& (isSearching()
 			|| isBlocked()
@@ -9064,58 +8868,24 @@ void HistoryWidget::updateHistoryGeometry(
 			|| isJoinChannel()
 			|| isMuteUnmute()
 			|| isReportMessages())) {
-		bottomOverlay = _unblock->height();
+		newScrollHeight -= _unblock->height();
 	} else {
-		if (isRecording()) {
-			bottomOverlay += std::max(
-				_voiceRecordBar->height(),
-				fieldHeight() + 2 * st::historySendPadding)
-				+ kGlassIslandBottomGap;
-		} else if (editingMessage() || _canSendMessages) {
-			bottomOverlay += fieldHeight()
-				+ 2 * st::historySendPadding
-				+ kGlassIslandBottomGap;
+		if (editingMessage() || _canSendMessages) {
+			newScrollHeight -= (fieldHeight() + 2 * st::historySendPadding);
 		} else if (_sendRestriction) {
-			bottomOverlay += _sendRestriction->height();
+			newScrollHeight -= _sendRestriction->height();
 		}
 		if (_editMsgId
 			|| replyTo()
 			|| readyToForward()
-			|| _kbReplyTo
 			|| _previewDrawPreview
 			|| _suggestOptions) {
-			bottomOverlay += st::historyReplyHeight;
+			newScrollHeight -= st::historyReplyHeight;
+		}
+		if (_kbShown) {
+			newScrollHeight -= _kbScroll->height();
 		}
 	}
-	const auto kbReserve = _kbShown ? _kbScroll->height() : 0;
-	const auto fullBleed = !_inGrab && !_subsectionTabs;
-	const auto topOverlayInset = fullBleed
-		? (subsectionTabsTop + topBarsTotal)
-		: 0;
-	const auto bottomOverlayInset = fullBleed ? bottomOverlay : 0;
-	auto newScrollHeight = fullBleed
-		? (height() - kbReserve)
-		: (height()
-			- subsectionTabsTop
-			- (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
-			- (_subsectionTabs ? _subsectionTabs->bottomSkip() : 0)
-			- topBarsTotal
-			- bottomOverlay
-			- kbReserve);
-
-	const auto prevScrollTopInset = _scroll->property(
-		"xgTopOverlayInset").toInt();
-	const auto prevScrollBottomInset = _scroll->property(
-		"xgBottomOverlayInset").toInt();
-	if (_list) {
-		_list->setProperty("xgTopOverlayInset", topOverlayInset);
-		_list->setProperty("xgBottomOverlayInset", bottomOverlayInset);
-	}
-	setProperty("xgBottomOverlayInset", bottomOverlayInset);
-	_scroll->setProperty("xgTopOverlayInset", topOverlayInset);
-	_scroll->setProperty("xgBottomOverlayInset", bottomOverlayInset);
-	_scroll->setBarTopInset(topOverlayInset);
-	_scroll->setBarBottomInset(bottomOverlayInset);
 	if (newScrollHeight <= 0) {
 		return;
 	}
@@ -9132,20 +8902,12 @@ void HistoryWidget::updateHistoryGeometry(
 			visibleAreaUpdated();
 		}
 	}
-	if (needResize
-		|| initial
-		|| (prevScrollTopInset != topOverlayInset)
-		|| (prevScrollBottomInset != bottomOverlayInset)) {
-		const auto acBoundings = ComputeAutocompleteBoundings(
-			_scroll->geometry(),
-			topOverlayInset,
-			bottomOverlayInset,
-			fullBleed);
+	if (needResize || initial) {
 		if (_autocomplete) {
-			_autocomplete->setBoundings(acBoundings);
+			_autocomplete->setBoundings(_scroll->geometry());
 		}
 		if (_supportAutocomplete) {
-			_supportAutocomplete->setBoundings(acBoundings);
+			_supportAutocomplete->setBoundings(_scroll->geometry());
 		}
 		_cornerButtons.updatePositions();
 		controller()->floatPlayerAreaUpdated();
@@ -9713,10 +9475,7 @@ std::optional<bool> HistoryWidget::cornerButtonsDownShown() {
 			return false;
 		}
 		const auto top = _list->itemTop(unread);
-		const auto bottomInset = std::max(
-			0,
-			_scroll->property("xgBottomOverlayInset").toInt());
-		return (top >= _scroll->scrollTop() + _scroll->height() - bottomInset);
+		return (top >= _scroll->scrollTop() + _scroll->height());
 	};
 	if (haveUnreadBelowBottom(_history)
 		|| haveUnreadBelowBottom(_migrated)) {
@@ -11873,17 +11632,8 @@ void HistoryWidget::updateField() {
 		return;
 	}
 	_repaintFieldScheduled = true;
-	const auto bottomInset = std::max(
-		0,
-		_scroll->property("xgBottomOverlayInset").toInt());
-	const auto fieldAreaTop = std::max(
-		0,
-		_scroll->y() + _scroll->height() - bottomInset);
+	const auto fieldAreaTop = _scroll->y() + _scroll->height();
 	rtlupdate(0, fieldAreaTop, width(), height() - fieldAreaTop);
-	if (const auto it = ComposeGlassBars().find(this);
-			it != ComposeGlassBars().end() && it->second && it->second->isVisible()) {
-		it->second->update();
-	}
 }
 
 void HistoryWidget::drawField(Painter &p, const QRect &rect) {
@@ -11904,14 +11654,30 @@ void HistoryWidget::drawField(Painter &p, const QRect &rect) {
 	}
 	p.setInactive(
 		controller()->isGifPausedAtLeastFor(Window::GifPauseReason::Any));
-	if (!gDrawingGlassComposeContent) {
-		Xenongram::Theme::PaintFrostedBar(
-			p,
-			this,
-			myrtlrect(0, backy, width(), backh),
-			true,
-			false,
-			212);
+	p.fillRect(myrtlrect(0, backy, width(), backh), st::historyReplyBg);
+	p.fillRect(QRectF(0., backy, width(), 0.5), st::shadowFg);
+	if (_field && _field->isVisible() && _field->width() > 20) {
+		const auto capsuleLeft = float64(_field->x() - 2);
+		const auto emojiShown = _tabbedSelectorToggle
+			&& _tabbedSelectorToggle->isVisible();
+		const auto capsuleRight = emojiShown
+			? float64(_tabbedSelectorToggle->x() + _tabbedSelectorToggle->width() - 2)
+			: float64(_field->x() + _field->width() + 2);
+		const auto capsuleTop = float64(_field->y() - 1);
+		const auto capsuleBottom = float64(_field->y() + _field->height() + 1);
+		if (capsuleRight > capsuleLeft + 24.) {
+			const auto isDark = (st::historyReplyBg->c.lightness() < 128);
+			const QRectF capsule(
+				capsuleLeft,
+				capsuleTop,
+				capsuleRight - capsuleLeft,
+				std::max(34., capsuleBottom - capsuleTop));
+			const auto r = std::min(18., capsule.height() / 2.);
+			PainterHighQualityEnabler hq(p);
+			p.setBrush(isDark ? QColor(28, 28, 30) : QColor(255, 255, 255));
+			p.setPen(QPen(st::shadowFg->c, 1.0));
+			p.drawRoundedRect(capsule.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+		}
 	}
 
 	const auto media = (!_previewDrawPreview && drawMsgText)
@@ -12197,18 +11963,13 @@ void HistoryWidget::paintEvent(QPaintEvent *e) {
 	Painter p(this);
 	const auto clip = e->rect();
 	if (_list) {
-		const auto glassIt = ComposeGlassBars().find(this);
-		const auto glassVisible = (glassIt != ComposeGlassBars().end())
-			&& glassIt->second
-			&& glassIt->second->isVisible();
 		const auto restrictionHidden = fieldOrDisabledShown()
 			|| isRecording();
-		if (!glassVisible
-			&& (restrictionHidden
-				|| replyTo()
-				|| readyToForward()
-				|| _kbShown
-				|| _suggestOptions)) {
+		if (restrictionHidden
+			|| replyTo()
+			|| readyToForward()
+			|| _kbShown
+			|| _suggestOptions) {
 			if (!isSearching()) {
 				drawField(p, clip);
 			}

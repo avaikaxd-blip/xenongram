@@ -11,7 +11,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/chat/torn_edge.h"
 #include "ui/image/image_prepare.h"
 #include "ui/cached_round_corners.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_chat_style.h"
@@ -35,8 +34,6 @@ using Corner = BubbleCornerRounding;
 	return args.st->msgOutBg()->c.alphaF() * wasOpacity;
 }
 
-void PaintBubbleBase(QPainter &p, const SimpleBubble &args);
-
 void PaintBubblePiece(
 		QPainter &p,
 		const SimpleBubble &args,
@@ -56,7 +53,7 @@ void PaintBubblePiece(
 			= Corner::None;
 		simple.shadowed = false;
 	}
-	PaintBubbleBase(p, simple);
+	PaintBubble(p, simple);
 }
 
 void PaintBubblePiece(
@@ -300,14 +297,6 @@ void PaintSolidBubble(QPainter &p, const SimpleBubble &args) {
 	});
 }
 
-void PaintBubbleBase(QPainter &p, const SimpleBubble &args) {
-	if (UsePatternBubble(args)) {
-		PaintPatternBubble(p, args);
-	} else {
-		PaintSolidBubble(p, args);
-	}
-}
-
 } // namespace
 
 std::unique_ptr<BubblePattern> PrepareBubblePattern(
@@ -358,15 +347,11 @@ void FinishBubblePatternOnMain(not_null<BubblePattern*> pattern) {
 }
 
 void PaintBubble(QPainter &p, const SimpleBubble &args) {
-	PaintBubbleBase(p, args);
-	Xenongram::Theme::PaintGlassBubbleRim(
-		p,
-		args.geometry,
-		args.rounding,
-		BubbleRadiusSmall(),
-		BubbleRadiusLarge(),
-		args.outbg,
-		args.selected);
+	if (UsePatternBubble(args)) {
+		PaintPatternBubble(p, args);
+	} else {
+		PaintSolidBubble(p, args);
+	}
 }
 
 void PaintBubble(QPainter &p, const ComplexBubble &args) {
@@ -408,14 +393,6 @@ void PaintBubble(QPainter &p, const ComplexBubble &args) {
 			false,
 			true);
 	}
-	Xenongram::Theme::PaintGlassBubbleRim(
-		p,
-		args.simple.geometry,
-		args.simple.rounding,
-		BubbleRadiusSmall(),
-		BubbleRadiusLarge(),
-		args.simple.outbg,
-		args.simple.selected);
 }
 
 void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
@@ -477,26 +454,12 @@ void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
 		const auto gapTop = gap.top;
 		const auto gapBottom = gap.top + gap.height;
 		if (gapTop > from) {
-			const auto pieceRect = QRect(left, from, width, gapTop - from);
 			PaintBubblePiece(
 				p,
 				args.simple,
-				pieceRect,
+				QRect(left, from, width, gapTop - from),
 				(from <= top),
 				false);
-			auto pieceRounding = args.simple.rounding;
-			if (from > top) {
-				pieceRounding.topLeft = pieceRounding.topRight = Corner::None;
-			}
-			pieceRounding.bottomLeft = pieceRounding.bottomRight = Corner::None;
-			Xenongram::Theme::PaintGlassBubbleRim(
-				p,
-				pieceRect,
-				pieceRounding,
-				BubbleRadiusSmall(),
-				BubbleRadiusLarge(),
-				args.simple.outbg,
-				args.simple.selected);
 			paintStrip(
 				torn->maskBottom,
 				torn->patternCacheBottom,
@@ -515,23 +478,12 @@ void PaintBubble(QPainter &p, const BubbleWithGaps &args) {
 		from = gapBottom;
 	}
 	if (from < bottom) {
-		const auto pieceRect = QRect(left, from, width, bottom - from);
 		PaintBubblePiece(
 			p,
 			args.simple,
-			pieceRect,
+			QRect(left, from, width, bottom - from),
 			false,
 			true);
-		auto pieceRounding = args.simple.rounding;
-		pieceRounding.topLeft = pieceRounding.topRight = Corner::None;
-		Xenongram::Theme::PaintGlassBubbleRim(
-			p,
-			pieceRect,
-			pieceRounding,
-			BubbleRadiusSmall(),
-			BubbleRadiusLarge(),
-			args.simple.outbg,
-			args.simple.selected);
 	}
 }
 

@@ -97,14 +97,6 @@ const auto kColorizeIgnoredKeys = base::flat_set<QLatin1String>{ {
 	qstr("premiumButtonBg3"),
 	qstr("premiumIconBg1"),
 	qstr("premiumIconBg2"),
-	qstr("dialogsVerifiedIconBg"),
-	qstr("dialogsVerifiedIconBgOver"),
-	qstr("dialogsVerifiedIconBgActive"),
-	qstr("dialogsVerifiedIconFg"),
-	qstr("dialogsVerifiedIconFgOver"),
-	qstr("dialogsVerifiedIconFgActive"),
-	qstr("profileVerifiedCheckBg"),
-	qstr("profileVerifiedCheckFg"),
 } };
 
 // Mirrors kMustBeContrast of the codegen style generator, in its order.
@@ -220,11 +212,7 @@ style::colorizer::Color cColor(std::string_view hex) {
 	auto saturation = 0;
 	auto value = 0;
 	raw.getHsv(&hue, &saturation, &value);
-	if (hue < 0 || colorizer.was.hue < 0) {
-		return false;
-	}
-	const auto rawDiff = std::abs(hue - colorizer.was.hue);
-	return std::min(rawDiff, 360 - rawDiff) < colorizer.hueThreshold;
+	return std::abs(hue - colorizer.was.hue) < colorizer.hueThreshold;
 }
 
 } // namespace
@@ -250,26 +238,18 @@ style::colorizer ColorizerFrom(
 		result.lightnessMax = 160;
 		break;
 	case EmbeddedType::Night:
-		result.hueThreshold = 20;
 		result.keepContrast = base::flat_map<QLatin1String, Pair>{ {
-			{ qstr("activeButtonFg"), Pair{ cColor("0a84ff"), cColor("000000") } }, // activeButtonBg
-			{ qstr("overviewCheckFgActive"), Pair{ cColor("0a84ff"), cColor("000000") } }, // overviewCheckBgActive
-			{ qstr("historyFileInIconFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } }, // msgFileInBg, msgInBg
-			{ qstr("historyFileInIconFgSelected"), Pair{ cColor("409cff"), cColor("1b3b66") } }, // msgFileInBgSelected, msgInBgSelected
-			{ qstr("historyFileInRadialFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } }, // msgFileInBg, msgInBg
-			{ qstr("historyFileInRadialFgSelected"), Pair{ cColor("409cff"), cColor("1b3b66") } }, // msgFileInBgSelected, msgInBgSelected
-			{ qstr("historyFileOutIconFg"), Pair{ cColor("0a84ff"), cColor("1a4985") } }, // msgFileOutBg, msgOutBg
-			{ qstr("historyFileOutIconFgSelected"), Pair{ cColor("409cff"), cColor("225da8") } }, // msgFileOutBgSelected, msgOutBgSelected
-			{ qstr("historyFileOutRadialFg"), Pair{ cColor("0a84ff"), cColor("1a4985") } }, // msgFileOutBg, msgOutBg
-			{ qstr("historyFileOutRadialFgSelected"), Pair{ cColor("409cff"), cColor("225da8") } }, // msgFileOutBgSelected, msgOutBgSelected
+			{ qstr("activeButtonFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
+			{ qstr("profileVerifiedCheckFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
+			{ qstr("overviewCheckFgActive"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
 		} };
 		result.lightnessMin = 64;
 		break;
 	case EmbeddedType::NightGreen:
-		result.hueThreshold = 20;
 		result.keepContrast = base::flat_map<QLatin1String, Pair>{ {
-			{ qstr("activeButtonFg"), Pair{ cColor("0a84ff"), cColor("000000") } }, // activeButtonBg, windowBg
-			{ qstr("overviewCheckFgActive"), Pair{ cColor("0a84ff"), cColor("000000") } }, // overviewCheckBgActive
+			{ qstr("activeButtonFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
+			{ qstr("profileVerifiedCheckFg"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
+			{ qstr("overviewCheckFgActive"), Pair{ cColor("0a84ff"), cColor("1c1c1e") } },
 		} };
 		result.lightnessMin = 64;
 		break;
@@ -359,32 +339,32 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 	return {
 		EmbeddedScheme{
 			EmbeddedType::Default,
-			qColor("9bd494"),
-			qColor("eaffdc"),
+			qColor("dce8f5"),
+			qColor("007aff"),
 			qColor("ffffff"),
-			qColor("eaffdc"),
+			qColor("007aff"),
 			qColor("ffffff"),
 			name(tr::lng_settings_theme_classic),
 			QString(),
-			qColor("40a7e3")
+			qColor("007aff")
 		},
 		EmbeddedScheme{
 			EmbeddedType::DayBlue,
-			qColor("7ec4ea"),
-			qColor("d7f0ff"),
+			qColor("dce8f5"),
+			qColor("007aff"),
 			qColor("ffffff"),
-			qColor("d7f0ff"),
+			qColor("007aff"),
 			qColor("ffffff"),
 			name(tr::lng_settings_theme_day),
 			":/gui/day-blue.tdesktop-theme",
-			qColor("40a7e3")
+			qColor("007aff")
 		},
 		EmbeddedScheme{
 			EmbeddedType::Night,
 			qColor("000000"),
 			qColor("0a84ff"),
 			qColor("262629"),
-			qColor("2c2c2e"),
+			qColor("262629"),
 			qColor("0a84ff"),
 			name(tr::lng_settings_theme_tinted),
 			":/gui/night.tdesktop-theme",
@@ -394,8 +374,8 @@ std::vector<EmbeddedScheme> EmbeddedThemes() {
 			EmbeddedType::NightGreen,
 			qColor("000000"),
 			qColor("0a84ff"),
-			qColor("1c1c1e"),
-			qColor("2c2c2e"),
+			qColor("262629"),
+			qColor("262629"),
 			qColor("0a84ff"),
 			name(tr::lng_settings_theme_night),
 			":/gui/night-green.tdesktop-theme",
@@ -411,47 +391,47 @@ std::vector<QColor> DefaultAccentColors(EmbeddedType type) {
 	switch (type) {
 	case EmbeddedType::DayBlue:
 		return {
-			qColor("007aff"),
-			qColor("34c759"),
-			qColor("5856d6"),
-			qColor("af52de"),
-			qColor("ff9500"),
-			qColor("ff2d55"),
-			qColor("5ac8fa"),
-			qColor("8e8e93"),
+			qColor("45bce7"),
+			qColor("52b440"),
+			qColor("d46c99"),
+			qColor("df8a49"),
+			qColor("9978c8"),
+			qColor("c55245"),
+			qColor("687b98"),
+			qColor("dea922"),
 		};
 	case EmbeddedType::Default:
 		return {
-			qColor("007aff"),
-			qColor("34c759"),
-			qColor("5856d6"),
-			qColor("af52de"),
-			qColor("ff9500"),
-			qColor("ff2d55"),
-			qColor("5ac8fa"),
-			qColor("8e8e93"),
+			qColor("45bce7"),
+			qColor("52b440"),
+			qColor("d46c99"),
+			qColor("df8a49"),
+			qColor("9978c8"),
+			qColor("c55245"),
+			qColor("687b98"),
+			qColor("dea922"),
 		};
 	case EmbeddedType::Night:
 		return {
-			qColor("0a84ff"),
-			qColor("30d158"),
-			qColor("5e5ce6"),
-			qColor("bf5af2"),
-			qColor("ff9f0a"),
-			qColor("ff375f"),
-			qColor("64d2ff"),
-			qColor("98989d"),
+			qColor("58bfe8"),
+			qColor("466f42"),
+			qColor("aa6084"),
+			qColor("a46d3c"),
+			qColor("917bbd"),
+			qColor("ab5149"),
+			qColor("697b97"),
+			qColor("9b834b"),
 		};
 	case EmbeddedType::NightGreen:
 		return {
-			qColor("0a84ff"),
-			qColor("30d158"),
-			qColor("5e5ce6"),
-			qColor("bf5af2"),
-			qColor("ff9f0a"),
-			qColor("ff375f"),
-			qColor("64d2ff"),
-			qColor("98989d"),
+			qColor("60a8e7"),
+			qColor("4e9c57"),
+			qColor("ca7896"),
+			qColor("cc925c"),
+			qColor("a58ed2"),
+			qColor("d27570"),
+			qColor("7b8799"),
+			qColor("cbac67"),
 		};
 	}
 	Unexpected("Type in Window::Theme::AccentColors.");

@@ -9,7 +9,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "core/application.h"
 #include "core/core_settings.h"
-#include "crl/crl_time.h"
 #include "data/data_document.h"
 #include "data/data_peer.h"
 #include "data/data_session.h"
@@ -26,7 +25,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "platform/platform_specific.h"
 #include "storage/storage_account.h"
 #include "ui/effects/ripple_animation.h"
-#include "ui/painter.h"
 #include "ui/text/format_song_document_name.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_action.h"
@@ -38,13 +36,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
 #include "window/window_session_controller.h"
-#include "xenongram/rust_core/xenongram_rust.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_media_player.h"
-
-#include <QtCore/QTimer>
-#include <QtGui/QLinearGradient>
 
 namespace Media {
 namespace Player {
@@ -97,32 +90,9 @@ Widget::Widget(
 	}, _speedToggle->lifetime());
 	_speedToggle->finishAnimating();
 
-	setAttribute(Qt::WA_OpaquePaintEvent, false);
-	setProperty("xgAllowWallpaperFallback", true);
+	setAttribute(Qt::WA_OpaquePaintEvent);
 	setMouseTracking(true);
 	resize(width(), st::mediaPlayerHeight + st::lineWidth);
-	_shadow->hide();
-
-	// Dynamic Island 2.0 Rust harmonic equalizer ticker (~15fps ONLY while playing & visible).
-	auto *eqTimer = new QTimer(this);
-	eqTimer->setObjectName(QStringLiteral("xgEqTimer"));
-	eqTimer->setInterval(66);
-	QObject::connect(eqTimer, &QTimer::timeout, this, [this, eqTimer] {
-		if (!isVisible() || xg_anim_is_window_minimized() || !property("xgEqPlaying").toBool()) {
-			eqTimer->stop();
-			return;
-		}
-		const int eqX = std::max(0, getNameLeft() - 22);
-		update(QRect(eqX - 2, 0, 24, height()));
-	});
-	events(
-	) | rpl::on_next([=](not_null<QEvent*> e) {
-		if (e->type() == QEvent::Hide) {
-			eqTimer->stop();
-		} else if (e->type() == QEvent::Show && property("xgEqPlaying").toBool()) {
-			eqTimer->start();
-		}
-	}, lifetime());
 
 	setupRightControls();
 
@@ -311,8 +281,21 @@ void Widget::hideDropdowns(not_null<Ui::RpWidget*> except) {
 }
 
 void Widget::setupRightControls() {
-	// Transparent over the Dynamic Island Liquid Glass 2.0 capsule (zero opaque strip).
-	rightControls()->setAttribute(Qt::WA_OpaquePaintEvent, false);
+	const auto raw = rightControls();
+	raw->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		auto p = QPainter(raw);
+		const auto &icon = st::mediaPlayerControlsFade;
+		const auto fade = QRect(0, 0, icon.width(), raw->height());
+		if (fade.intersects(clip)) {
+			icon.fill(p, fade);
+		}
+		const auto fill = clip.intersected(
+			{ icon.width(), 0, raw->width() - icon.width(), raw->height() });
+		if (!fill.isEmpty()) {
+			p.fillRect(fill, st::mediaPlayerBg);
+		}
+	}, raw->lifetime());
 	_rightControls->show(anim::type::instant);
 }
 
@@ -357,8 +340,7 @@ void Widget::setShadowGeometryToLeft(int x, int y, int w, int h) {
 }
 
 void Widget::showShadowAndDropdowns() {
-	setProperty("xgBarHidden", false);
-	_shadow->hide();
+	_shadow->show();
 	_playbackSlider->setVisible(_type == AudioMsgId::Type::Song);
 	if (_volumeHidden) {
 		_volumeHidden = false;
@@ -384,7 +366,6 @@ void Widget::updateDropdownsGeometry() {
 }
 
 void Widget::hideShadowAndDropdowns() {
-	setProperty("xgBarHidden", true);
 	_shadow->hide();
 	_playbackSlider->hide();
 	if (!_volume->isHidden()) {
@@ -450,11 +431,10 @@ void Widget::updateControlsGeometry() {
 
 	updatePlayPrevNextPositions();
 
-	const int sliderInset = (width() > 96) ? 20 : 8;
 	_playbackSlider->setGeometry(
-		sliderInset,
-		height() - st::mediaPlayerPlayback.fullWidth - 2,
-		std::max(0, width() - sliderInset * 2),
+		0,
+		height() - st::mediaPlayerPlayback.fullWidth,
+		width(),
 		st::mediaPlayerPlayback.fullWidth);
 
 	updateDropdownsGeometry();
@@ -476,53 +456,11 @@ void Widget::updateControlsWrapVisibility() {
 }
 
 void Widget::paintEvent(QPaintEvent *e) {
-	Q_UNUSED(e);
 	auto p = QPainter(this);
-	const auto pillRect = QRectF(
-		8.,
-		2.,
-		std::max(0., qreal(width()) - 16.),
-		std::max(0., qreal(st::mediaPlayerHeight) - 4.));
-	if (pillRect.width() < 24. || pillRect.height() < 12.) {
-		return;
-	}
-	Xenongram::Theme::LiquidGlassStyle gs;
-	gs.radius = pillRect.height() * 0.5;
-	gs.floatingShadow = true;
-	gs.drawCaustic = true;
-	gs.drawCrimsonEdge = false;
-	gs.baseAlpha = 124;
-	gs.hover = _over ? 0.35 : 0.0;
-	Xenongram::Theme::PaintLiquidGlassSurface(p, pillRect, this, gs);
-
-	// Dynamic Island Rust harmonic equalizer bars right beside the Play/Pause control.
-	const int eqX = getNameLeft() - 20;
-	if (eqX > 16 && eqX + 18 < width() - getNameRight()) {
-		uint8_t bars[4] = {};
-		const bool playing = property("xgEqPlaying").toBool();
-		xg_dynamic_island_eq_bars(
-			uint64_t(std::max<crl::time>(0, crl::now())),
-			playing,
-			4,
-			bars);
-		const auto pal = Xenongram::Theme::CurrentAccentPalette();
-		const qreal maxBarH = 13.0;
-		const qreal barW = 2.6;
-		const qreal gap = 1.6;
-		const qreal cy = pillRect.center().y();
-		auto hq = PainterHighQualityEnabler(p);
-		auto grad = QLinearGradient(
-			QPointF(eqX, cy - maxBarH * 0.5),
-			QPointF(eqX, cy + maxBarH * 0.5));
-		grad.setColorAt(0.0, pal.bright);
-		grad.setColorAt(1.0, pal.primary);
-		p.setPen(Qt::NoPen);
-		p.setBrush(grad);
-		for (int i = 0; i < 4; ++i) {
-			const qreal h = std::max(3.0, (bars[i] / 255.0) * maxBarH);
-			const qreal bx = eqX + i * (barW + gap);
-			p.drawRoundedRect(QRectF(bx, cy - h * 0.5, barW, h), 1.3, 1.3);
-		}
+	auto fill = e->rect().intersected(
+		QRect(0, 0, width(), st::mediaPlayerHeight + st::lineWidth));
+	if (!fill.isEmpty()) {
+		p.fillRect(fill, st::mediaPlayerBg);
 	}
 }
 
@@ -642,7 +580,7 @@ int Widget::getNameLeft() const {
 	if (_previousTrack) {
 		result += _previousTrack->width() + st::mediaPlayerPlaySkip + _nextTrack->width() + st::mediaPlayerPlaySkip;
 	}
-	result += st::mediaPlayerPadding + 22;
+	result += st::mediaPlayerPadding;
 	return result;
 }
 
@@ -668,15 +606,9 @@ int Widget::getTimeRight() const {
 
 void Widget::updateLabelsGeometry() {
 	const auto left = getNameLeft();
-	const auto controlsReserve = st::mediaPlayerCloseRight
-		+ _close->width()
-		+ getTimeRight()
-		+ _timeLabel->width()
-		+ st::mediaPlayerPadding;
-	const auto rightReserve = (width() > 340)
-		? std::max(getNameRight(), controlsReserve)
-		: getNameRight();
-	const auto widthForName = std::max(0, width() - left - rightReserve);
+	const auto widthForName = width()
+		- left
+		- getNameRight();
 	_nameLabel->resizeToNaturalWidth(widthForName);
 	_nameLabel->moveToLeft(left, st::mediaPlayerNameTop - st::mediaPlayerName.style.font->ascent);
 
@@ -729,7 +661,7 @@ void Widget::updateControlsVisibility() {
 	_repeatToggle->setVisible(_type == AudioMsgId::Type::Song);
 	_orderToggle->setVisible(_type == AudioMsgId::Type::Song);
 	_speedToggle->setVisible(hasPlaybackSpeedControl());
-	if (!property("xgBarHidden").toBool()) {
+	if (!_shadow->isHidden()) {
 		_playbackSlider->setVisible(_type == AudioMsgId::Type::Song);
 	}
 	updateControlsGeometry();
@@ -778,22 +710,6 @@ void Widget::handleSongUpdate(const TrackState &state) {
 	_playPause->setAccessibleName(showPause
 		? tr::lng_shortcuts_media_pause(tr::now)
 		: tr::lng_shortcuts_media_play(tr::now));
-
-	const bool eqPlaying = ShowPauseIcon(state.state) && !state.id.audio()->loading();
-	const bool wasEqPlaying = property("xgEqPlaying").toBool();
-	setProperty("xgEqPlaying", eqPlaying);
-	if (auto *eqTimer = findChild<QTimer*>(QStringLiteral("xgEqTimer"))) {
-		if (eqPlaying && isVisible() && !xg_anim_is_window_minimized()) {
-			if (!eqTimer->isActive()) {
-				eqTimer->start();
-			}
-		} else if (eqTimer->isActive()) {
-			eqTimer->stop();
-		}
-	}
-	if (wasEqPlaying != eqPlaying) {
-		update();
-	}
 
 	updateTimeText(state);
 }

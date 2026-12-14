@@ -110,7 +110,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_separate_id.h"
 #include "ui/widgets/tooltip.h"
 #include "xenongram/rust_core/xenongram_rust.h"
-#include "xenongram/xenongram_theme.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_boxes.h"
@@ -1910,17 +1909,17 @@ BlockPart DetailsFiller::makeInfo() {
 				void paintEvent(QPaintEvent *) override {
 					QPainter p(this);
 					p.setRenderHint(QPainter::Antialiasing, true);
-					const auto pal = Xenongram::Theme::CurrentAccentPalette();
+					const auto acc = st::windowActiveTextFg->c;
 					const bool hovered = isOver() || isDown();
 					if (hovered) {
 						p.setPen(Qt::NoPen);
-						QColor bg = pal.primary;
+						QColor bg = acc;
 						bg.setAlpha(isDown() ? 58 : 34);
 						p.setBrush(bg);
 						p.drawRoundedRect(QRectF(rect()).adjusted(1.5, 1.5, -1.5, -1.5), 8.0, 8.0);
 					}
 					const QColor stroke = hovered
-						? pal.bright
+						? acc
 						: st::windowSubTextFg->c;
 					const QRectF box(
 						(width() - 16.0) * 0.5,

@@ -137,7 +137,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_columns.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_calls.h"
 #include "styles/style_chat.h"
@@ -400,31 +399,7 @@ void FieldHeader::init() {
 	) | rpl::on_next([=] {
 		Painter p(this);
 		p.setInactive(_show->paused(Window::GifPauseReason::Any));
-		if (parentWidget()) {
-			auto *wrapParent = parentWidget()->parentWidget();
-			auto *srcInner = wrapParent
-				? qobject_cast<QWidget*>(
-					wrapParent->property("xgBackdropInner").value<QObject*>())
-				: nullptr;
-			auto *srcViewport = wrapParent
-				? qobject_cast<QWidget*>(
-					wrapParent->property("xgBackdropViewport").value<QObject*>())
-				: nullptr;
-			if (srcInner) {
-				Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, this);
-			}
-			Xenongram::Theme::LiquidGlassStyle st;
-			st.radius = 18.;
-			st.baseAlpha = 114;
-			st.floatingShadow = false;
-			Xenongram::Theme::PaintLiquidGlassSurface(
-				p,
-				QRectF(rect()).adjusted(12., 2., -12., 0.),
-				this,
-				st,
-				srcInner,
-				srcViewport);
-		}
+		p.fillRect(rect(), st::historyComposeAreaBg);
 
 		const auto position = st::historyReplyIconPosition;
 		if (_suggestOptions) {
@@ -5903,32 +5878,13 @@ void ComposeControls::updateAttachBotsMenu() {
 }
 
 void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
-	auto *parentHost = _wrap->parentWidget();
-	auto *srcInner = parentHost
-		? qobject_cast<QWidget*>(
-			parentHost->property("xgBackdropInner").value<QObject*>())
-		: nullptr;
-	auto *srcViewport = parentHost
-		? qobject_cast<QWidget*>(
-			parentHost->property("xgBackdropViewport").value<QObject*>())
-		: nullptr;
-	if (srcInner) {
-		Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, _wrap.get());
-	}
 	if (_backgroundRect) {
+		auto hq = PainterHighQualityEnabler(p);
+		p.setBrush(_st.bg);
+		p.setPen(Qt::NoPen);
 		const auto r = _st.radius;
 		if (_commentsShown && !_commentsShown->isHidden()) {
-			Xenongram::Theme::LiquidGlassStyle cStyle;
-			cStyle.radius = r;
-			cStyle.baseAlpha = 116;
-			cStyle.floatingShadow = true;
-			Xenongram::Theme::PaintLiquidGlassSurface(
-				p,
-				QRectF(_commentsShown->geometry()),
-				_wrap.get(),
-				cStyle,
-				srcInner,
-				srcViewport);
+			p.drawRoundedRect(_commentsShown->geometry(), r, r);
 			full.setLeft(full.left()
 				+ _commentsShown->width()
 				+ _st.commentsSkip);
@@ -5938,29 +5894,37 @@ void ComposeControls::paintBackground(QPainter &p, QRect full, QRect clip) {
 				- _starsReaction->width()
 				- _st.starsSkip);
 		}
-		Xenongram::Theme::LiquidGlassStyle mainStyle;
-		mainStyle.radius = r;
-		mainStyle.baseAlpha = 116;
-		mainStyle.floatingShadow = true;
-		Xenongram::Theme::PaintLiquidGlassSurface(
-			p,
-			QRectF(full),
-			_wrap.get(),
-			mainStyle,
-			srcInner,
-			srcViewport);
+		p.drawRoundedRect(full, _st.radius, _st.radius);
 	} else {
-		Xenongram::Theme::LiquidGlassStyle barStyle;
-		barStyle.radius = 22.;
-		barStyle.baseAlpha = 116;
-		barStyle.floatingShadow = true;
-		Xenongram::Theme::PaintLiquidGlassSurface(
-			p,
-			QRectF(full).adjusted(12., 4., -12., -6.),
-			_wrap.get(),
-			barStyle,
-			srcInner,
-			srcViewport);
+		p.fillRect(clip, _st.bg);
+		p.fillRect(QRectF(0., 0., full.width(), 0.5), st::shadowFg);
+		if (_wrap
+			&& (p.device() == _wrap.get())
+			&& _field->isVisible()
+			&& _field->width() > 20) {
+			const auto capsuleLeft = float64(_field->x() - 2);
+			const auto emojiShown = _tabbedSelectorToggle->isVisible()
+				&& (_tabbedSelectorToggle->parentWidget() == _wrap.get());
+			const auto capsuleRight = emojiShown
+				? float64(_tabbedSelectorToggle->x() + _tabbedSelectorToggle->width() - 2)
+				: float64(_field->x() + _field->width() + 2);
+			const auto capsuleTop = float64(std::max(4, _field->y() - 1));
+			const auto capsuleBottom = float64(
+				std::min(full.height() - 4, _field->y() + _field->height() + 1));
+			if (capsuleRight > capsuleLeft + 24.) {
+				const auto isDark = (_st.bg->c.lightness() < 128);
+				const QRectF capsule(
+					capsuleLeft,
+					capsuleTop,
+					capsuleRight - capsuleLeft,
+					std::max(34., capsuleBottom - capsuleTop));
+				const auto r = std::min(18., capsule.height() / 2.);
+				auto hq = PainterHighQualityEnabler(p);
+				p.setBrush(isDark ? QColor(28, 28, 30) : QColor(255, 255, 255));
+				p.setPen(QPen(st::shadowFg->c, 1.0));
+				p.drawRoundedRect(capsule.adjusted(0.5, 0.5, -0.5, -0.5), r, r);
+			}
+		}
 	}
 }
 

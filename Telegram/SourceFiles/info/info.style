@@ -137,15 +137,15 @@ infoTopBarBackIcon: icon {{ "info/info_back", boxTitleCloseFg }};
 infoTopBarBackIconOver: icon {{ "info/info_back", boxTitleCloseFgOver }};
 infoTopBarHeight: 54px;
 infoTopBarBack: IconButton(defaultIconButton) {
-	width: 42px;
+	width: 60px;
 	height: infoTopBarHeight;
 
 	icon: infoTopBarBackIcon;
 	iconOver: infoTopBarBackIconOver;
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(11px, -1px);
 
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	rippleAreaPosition: point(6px, 6px);
+	rippleAreaSize: 42px;
 	ripple: defaultRippleAnimationBgOver;
 }
 infoTopBarTitle: FlatLabel(defaultFlatLabel) {
@@ -156,63 +156,52 @@ infoTopBarTitle: FlatLabel(defaultFlatLabel) {
 	}
 }
 infoTopBarMediaCancel: IconButton(infoTopBarBack) {
-	width: 42px;
+	width: infoTopBarHeight;
 	icon: icon {{ "info/info_close", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_close", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
 }
 infoTopBarClose: IconButton(infoTopBarMediaCancel) {
-	width: 42px;
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	width: 48px;
+	iconPosition: point(5px, -1px);
+	rippleAreaPosition: point(0px, 6px);
 }
 infoTopBarSearch: IconButton(infoTopBarBack) {
-	width: 42px;
+	width: 56px;
 	icon: icon {{ "top_bar_search", boxTitleCloseFg }};
 	iconOver: icon {{ "top_bar_search", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
 }
 infoTopBarMenu: IconButton(infoTopBarBack) {
-	width: 42px;
+	width: 48px;
 	icon: icon {{ "title_menu_dots", boxTitleCloseFg }};
 	iconOver: icon {{ "title_menu_dots", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	iconPosition: point(18px, -1px);
+	rippleAreaPosition: point(1px, 6px);
 }
 infoTopBarMenuActive: icon {{ "title_menu_dots", windowActiveTextFg, point(0px, 0px) }};
 infoTopBarCall: IconButton(infoTopBarMenu) {
 	width: 42px;
 	icon: icon {{ "top_bar_call", boxTitleCloseFg }};
 	iconOver: icon {{ "top_bar_call", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	iconPosition: point(5px, -1px);
+	rippleAreaPosition: point(0px, 6px);
 }
 infoTopBarQr: IconButton(infoTopBarMenu) {
-	width: 42px;
+	width: 48px;
 	icon: icon {{ "menu/qr_code", boxTitleCloseFg }};
 	iconOver: icon {{ "menu/qr_code", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	iconPosition: point(8px, -1px);
+	rippleAreaPosition: point(0px, 6px);
 }
 infoTopBarKeysLegend: IconButton(infoTopBarQr) {
 	icon: icon {{ "menu/faq", boxTitleCloseFg }};
 	iconOver: icon {{ "menu/faq", boxTitleCloseFgOver }};
 }
 infoTopBarForward: IconButton(infoTopBarBack) {
-	width: 42px;
+	width: 46px;
 	icon: icon {{ "info/info_media_forward", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_media_forward", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(4px, 10px);
-	rippleAreaSize: 34px;
+	iconPosition: point(10px, -1px);
+	rippleAreaPosition: point(1px, 6px);
 }
 infoTopBarDelete: IconButton(infoTopBarForward) {
 	icon: icon {{ "info/info_media_delete", boxTitleCloseFg }};
@@ -274,57 +263,57 @@ infoLayerTopBarHeight: 56px;
 infoLayerTopBarBackIcon: icon {{ "info/info_back", boxTitleCloseFg }};
 infoLayerTopBarBackIconOver: icon {{ "info/info_back", boxTitleCloseFgOver }};
 infoLayerTopBarBack: IconButton(infoTopBarBack) {
-	width: 44px;
+	width: 60px;
 	height: infoLayerTopBarHeight;
 
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(10px, -1px);
 	icon: infoLayerTopBarBackIcon;
 	iconOver: infoLayerTopBarBackIconOver;
-	rippleAreaSize: 34px;
-	rippleAreaPosition: point(5px, 11px);
+	rippleAreaSize: 40px;
+	rippleAreaPosition: point(6px, 8px);
 }
 infoLayerTopBarMediaCancel: IconButton(infoLayerTopBarBack) {
-	width: 44px;
+	width: 48px;
 	icon: icon {{ "info/info_close", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_close", boxTitleCloseFgOver }};
 }
 infoLayerTopBarClose: IconButton(infoLayerTopBarMediaCancel) {
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(5px, 11px);
+	iconPosition: point(4px, -1px);
+	rippleAreaPosition: point(0px, 8px);
 }
 infoLayerTopBarMenu: IconButton(infoLayerTopBarClose) {
-	width: 44px;
+	width: 40px;
 	icon: icon {{ "title_menu_dots", boxTitleCloseFg }};
 	iconOver: icon {{ "title_menu_dots", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(16px, -1px);
 }
 infoLayerTopBarCall: IconButton(infoLayerTopBarMenu) {
 	icon: icon {{ "top_bar_call", boxTitleCloseFg }};
 	iconOver: icon {{ "top_bar_call", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(3px, -1px);
 }
 infoLayerTopBarQr: IconButton(infoLayerTopBarClose) {
-	width: 44px;
+	width: 40px;
 	icon: icon {{ "menu/qr_code", boxTitleCloseFg }};
 	iconOver: icon {{ "menu/qr_code", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(8px, -1px);
 }
 infoLayerTopBarKeysLegend: IconButton(infoLayerTopBarQr) {
 	icon: icon {{ "menu/faq", boxTitleCloseFg }};
 	iconOver: icon {{ "menu/faq", boxTitleCloseFgOver }};
 }
 infoLayerTopBarSearch: IconButton(infoLayerTopBarClose) {
-	width: 44px;
+	width: 48px;
 	icon: icon {{ "top_bar_search", boxTitleCloseFg }};
 	iconOver: icon {{ "top_bar_search", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(7px, -1px);
 }
 infoLayerTopBarForward: IconButton(infoLayerTopBarBack) {
-	width: 44px;
+	width: 45px;
 	icon: icon {{ "info/info_media_forward", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_media_forward", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(5px, 11px);
+	iconPosition: point(11px, -1px);
+	rippleAreaPosition: point(3px, 8px);
 }
 infoLayerTopBarDelete: IconButton(infoLayerTopBarForward) {
 	icon: icon {{ "info/info_media_delete", boxTitleCloseFg }};
@@ -378,10 +367,10 @@ infoProfileBirthdayDigitSize: 64px;
 
 infoProfileTopBarActionButtonBgOpacity: 0.16;
 infoProfileTopBarBackdropRippleOpacity: 0.125;
-infoProfileTopBarActionButtonSize: 48px;
-infoProfileTopBarActionButtonIconSize: 22px;
+infoProfileTopBarActionButtonSize: 52px;
+infoProfileTopBarActionButtonIconSize: 23px;
 infoProfileTopBarActionButtonLottieSize: infoProfileTopBarActionButtonIconSize - 0px;
-infoProfileTopBarActionButtonIconTop: 5px;
+infoProfileTopBarActionButtonIconTop: 6px;
 infoProfileTopBarActionButtonTextTop: infoProfileTopBarActionButtonIconSize + infoProfileTopBarActionButtonIconTop + 1px;
 infoProfileTopBarActionButtonTextSkip: 4px;
 infoProfileTopBarActionButtonDragBorder: 2px;
@@ -906,9 +895,7 @@ editPeerPreHistoryLabelMargins: margins(34px, 0px, 34px, 0px);
 editPeerUsernameFieldMargins: margins(22px, 0px, 22px, 0px);
 
 historyTopBarBack: IconButton(infoTopBarBack) {
-	width: 38px;
-	rippleAreaPosition: point(3px, 11px);
-	rippleAreaSize: 32px;
+	width: 52px;
 }
 topBarHeight: 54px;
 topBarMenuPosition: point(-6px, 45px);
@@ -920,34 +907,34 @@ topBarClearButton: RoundButton(defaultLightButton) {
 	width: -18px;
 }
 topBarSearch: IconButton {
-	width: 36px;
+	width: 40px;
 	height: topBarHeight;
 
 	icon: icon {{ "top_bar_search", menuIconFg }};
 	iconOver: icon {{ "top_bar_search", menuIconFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(4px, 11px);
 
-	rippleAreaPosition: point(2px, 11px);
-	rippleAreaSize: 32px;
+	rippleAreaPosition: point(0px, 7px);
+	rippleAreaSize: 40px;
 	ripple: defaultRippleAnimationBgOver;
 }
 topBarCloseChoose: IconButton(topBarSearch) {
-	width: 42px;
+	width: 56px;
 	icon: icon {{ "info/info_close", boxTitleCloseFg }};
 	iconOver: icon {{ "info/info_close", boxTitleCloseFgOver }};
-	iconPosition: point(-1px, -1px);
-	rippleAreaPosition: point(5px, 11px);
+	iconPosition: point(10px, -1px);
+	rippleAreaPosition: point(7px, 7px);
 }
 topBarSkip: -5px;
 topBarCallSkip: -1px;
 topBarMenuToggle: IconButton(topBarSearch) {
-	width: 36px;
+	width: 44px;
 
 	icon: menuToggleIcon;
 	iconOver: menuToggleIconOver;
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(16px, 17px);
 
-	rippleAreaPosition: point(2px, 11px);
+	rippleAreaPosition: point(0px, 7px);
 }
 topBarCall: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_call", menuIconFg }};
@@ -956,7 +943,7 @@ topBarCall: IconButton(topBarSearch) {
 topBarGroupCall: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_group_call", menuIconFg }};
 	iconOver: icon {{ "top_bar_group_call", menuIconFgOver }};
-	iconPosition: point(-1px, -1px);
+	iconPosition: point(4px, 12px);
 }
 topBarInfo: IconButton(topBarSearch) {
 	icon: icon {{ "top_bar_profile", menuIconFg }};
@@ -966,9 +953,9 @@ topBarInfoActive: icon {{ "top_bar_profile", windowActiveTextFg }};
 topBarActionSkip: 10px;
 topBarActionButtonLargeRadius: 8px;
 
-topBarInfoButtonSize: size(52px, topBarHeight);
-topBarInfoButtonInnerSize: 42px;
-topBarInfoButtonInnerPosition: point(2px, -1px);
+topBarInfoButtonSize: size(44px, topBarHeight);
+topBarInfoButtonInnerSize: 36px;
+topBarInfoButtonInnerPosition: point(4px, 9px);
 topBarInfoButton: UserpicButton(defaultUserpicButton) {
 	size: topBarInfoButtonSize;
 	photoSize: topBarInfoButtonInnerSize;

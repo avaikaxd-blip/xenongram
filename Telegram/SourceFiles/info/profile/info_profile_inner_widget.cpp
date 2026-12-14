@@ -53,10 +53,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
-#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_info.h"
-#include "styles/style_widgets.h"
 
 namespace Info {
 namespace Profile {
@@ -171,24 +169,11 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		}
 	}
 
-	const auto skip = 4;
-	Ui::AddSkip(result.data(), 10);
-	result->paintRequest(
-	) | rpl::on_next([raw = result.data()](QRect clip) {
-		QPainter(raw).fillRect(clip, st::boxDividerBg);
-	}, result->lifetime());
+	const auto skip = st::infoProfileSkip;
+	Ui::AddSkip(result.data(), skip);
 	auto blocks = Ui::VerticalBlocks(result.data(), {
 		.skip = skip,
 		.duration = st::infoSlideDuration,
-		.blockMargin = style::margins(14, 0, 14, 0),
-		.paintDividerLines = false,
-		.decorateBlock = [](not_null<Ui::RpWidget*> block) {
-			Xenongram::Theme::InstallGlassCardDecoration(
-				block,
-				16.,
-				[] { return st::boxDividerBg->c; },
-				false);
-		},
 	});
 	if (_topic && _topic->creating()) {
 		Ui::AddSkip(result.data(), skip);
@@ -339,10 +324,7 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			});
 		}, raw->lifetime());
 		blocks.addSeparator();
-		blocks.add(Ui::VerticalBlocks::Part{
-			.widget = std::move(tabsHost),
-			.fullWidth = true,
-		});
+		blocks.add(std::move(tabsHost));
 	};
 	if (_topic || _sublist || _savedMessages) {
 		if (tabs) {

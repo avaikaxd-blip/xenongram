@@ -7,8 +7,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/tabs/info_profile_tabs_strip.h"
 
-#include "xenongram/xenongram_theme.h"
-
 #include "ui/effects/animation_value.h"
 #include "ui/effects/animation_value_f.h"
 #include "ui/effects/ripple_animation.h"
@@ -479,45 +477,34 @@ void TabsStrip::paintEvent(QPaintEvent *e) {
 	}
 	auto p = QPainter(this);
 	const auto island = islandRect();
-	const auto radius = std::min(16., island.height() / 2.);
+	const auto radius = island.height() / 2.;
+	_shadow.paint(p, island, int(radius));
 
-	Xenongram::Theme::LiquidGlassStyle pillStyle;
-	pillStyle.radius = radius;
-	pillStyle.floatingShadow = true;
-	pillStyle.drawCaustic = true;
-	pillStyle.drawCrimsonEdge = false;
-	pillStyle.baseAlpha = 114;
-	Xenongram::Theme::PaintLiquidGlassSurface(
-		p,
-		QRectF(island),
-		this,
-		pillStyle);
+	auto hq = PainterHighQualityEnabler(p);
+	p.setBrush(_st.bg);
+	p.setPen(Qt::NoPen);
+	p.drawRoundedRect(island, radius, radius);
 
 	validateContent(island);
 
-	auto hq = PainterHighQualityEnabler(p);
 	auto clip = QPainterPath();
 	clip.addRoundedRect(QRectF(island), radius, radius);
 	p.setClipPath(clip);
 	p.drawImage(island.topLeft(), _content);
 	p.setClipping(false);
+
+	PaintIslandOutline(p, QRectF(island), radius, _st.bg);
 }
 
 void TabsStrip::validateContent(QRect island) {
 	const auto ratio = style::DevicePixelRatio();
 	const auto size = island.size() * ratio;
-	const auto isDark = Xenongram::Theme::IsDarkPalette();
-	const auto pal = Xenongram::Theme::CurrentAccentPalette();
-	const auto activeFg = isDark ? QColor(255, 255, 255) : QColor(17, 17, 20);
-	const auto accentKey = static_cast<uint>(pal.primary.rgba()) ^ (isDark ? 0x55AA55AAu : 0u);
-	const auto lastAccent = property("xgLastAccent").toUInt();
-	if (_contentValid && _content.size() == size && lastAccent == accentKey) {
+	if (_contentValid && _content.size() == size) {
 		return;
 	} else if (_content.size() != size) {
 		_content = QImage(size, QImage::Format_ARGB32_Premultiplied);
 		_content.setDevicePixelRatio(ratio);
 	}
-	setProperty("xgLastAccent", accentKey);
 	_contentValid = true;
 	_content.fill(Qt::transparent);
 
@@ -531,10 +518,10 @@ void TabsStrip::validateContent(QRect island) {
 		const auto highlight = currentHighlightRect().translated(
 			origin.x(),
 			origin.y());
-		Xenongram::Theme::PaintLiquidGlassTabPill(
-			p,
-			QRectF(highlight),
-			1.);
+		const auto highlightRadius = highlight.height() / 2.;
+		p.setBrush(_st.bgActive);
+		p.setPen(Qt::NoPen);
+		p.drawRoundedRect(highlight, highlightRadius, highlightRadius);
 	}
 	for (auto i = 0, c = int(_buttons.size()); i != c; ++i) {
 		auto &button = _buttons[i];
@@ -564,10 +551,10 @@ void TabsStrip::validateContent(QRect island) {
 			continue;
 		} else if (i == _active) {
 			p.setPen(animating
-				? QPen(anim::color(_st.fg->c, activeFg, progress))
-				: QPen(activeFg));
+				? QPen(anim::color(_st.fg, _st.fgActive, progress))
+				: QPen(_st.fgActive->c));
 		} else if (animating && i == _wasActive) {
-			p.setPen(anim::color(activeFg, _st.fg->c, progress));
+			p.setPen(anim::color(_st.fgActive, _st.fg, progress));
 		} else {
 			p.setPen(_st.fg->c);
 		}
@@ -583,27 +570,23 @@ void TabsStrip::validateContent(QRect island) {
 	}
 
 	if (_scrollMax > 0) {
+		const auto &icon = st::defaultEmojiSuggestions;
+		const auto &c = _st.bg->c;
+		constexpr auto kF = 0.5;
 		const auto height = island.height();
-		const auto w = island.width();
-		constexpr auto kFadeW = 24;
-		const auto opacityRight = std::clamp(qreal(_scrollMax - _scroll) / kFadeW, 0., 1.);
-		const auto opacityLeft = std::clamp(qreal(_scroll) / kFadeW, 0., 1.);
-		p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-		if (opacityRight > 0.) {
-			const auto rightRect = QRect(w - kFadeW, 0, kFadeW, height);
-			QLinearGradient g(rightRect.left(), 0, rightRect.right(), 0);
-			g.setColorAt(0.0, QColor(255, 255, 255, 255));
-			g.setColorAt(1.0, QColor(255, 255, 255, int(255 * (1.0 - opacityRight))));
-			p.fillRect(rightRect, g);
-		}
-		if (opacityLeft > 0.) {
-			const auto leftRect = QRect(0, 0, kFadeW, height);
-			QLinearGradient g(leftRect.left(), 0, leftRect.right(), 0);
-			g.setColorAt(0.0, QColor(255, 255, 255, int(255 * (1.0 - opacityLeft))));
-			g.setColorAt(1.0, QColor(255, 255, 255, 255));
-			p.fillRect(leftRect, g);
-		}
-		p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+		const auto rightWidth = icon.fadeRight.width();
+		const auto opacityRight = (_scrollMax - _scroll)
+			/ (rightWidth * kF);
+		p.setOpacity(std::clamp(opacityRight, 0., 1.));
+		icon.fadeRight.fill(
+			p,
+			QRect(island.width() - rightWidth, 0, rightWidth, height),
+			c);
+
+		const auto leftWidth = icon.fadeLeft.width();
+		const auto opacityLeft = _scroll / (leftWidth * kF);
+		p.setOpacity(std::clamp(opacityLeft, 0., 1.));
+		icon.fadeLeft.fill(p, QRect(0, 0, leftWidth, height), c);
 	}
 }
 

@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "menu/menu_send.h"
+#include "settings/sections/settings_main.h"
 #include "ui/controls/swipe_handler.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/scroll_area.h"
@@ -91,7 +92,11 @@ ContentWidget::ContentWidget(
 		if (value != Wrap::Layer) {
 			applyAdditionalScroll(0);
 		}
-		_bg = (_controller->section().type() == Section::Type::Profile)
+		const auto isIosGrouped =
+			(_controller->section().type() == Section::Type::Profile)
+			|| (_controller->section().type() == Section::Type::Settings
+				&& _controller->section().settingsType() == Settings::MainId());
+		_bg = isIosGrouped
 			? st::boxDividerBg
 			: (value == Wrap::Layer)
 			? st::boxBg
