@@ -1501,10 +1501,8 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		visibleContentTop,
 		_visibleAreaBottom - bottomInset);
 
-	if (!capture) {
-		_translateTracker->startBunch();
-	}
-	const auto metricsStale = !capture && base::take(_readMetricsStale);
+	_translateTracker->startBunch();
+	const auto metricsStale = base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(visibleContentTop, visibleContentBottom);
 	}
@@ -1512,11 +1510,8 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = !capture && _widget->markingContentsRead();
+	const auto markingAsViewed = _widget->markingContentsRead();
 	const auto guard = gsl::finally([&] {
-		if (capture) {
-			return;
-		}
 		if (_pinnedItem) {
 			_translateTracker->add(_pinnedItem);
 		}
@@ -1548,9 +1543,6 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			not_null<Element*> view,
 			int top,
 			int height) {
-		if (capture) {
-			return;
-		}
 		_translateTracker->add(view);
 		const auto item = view->data();
 		if (metricsStale && height > 0) {

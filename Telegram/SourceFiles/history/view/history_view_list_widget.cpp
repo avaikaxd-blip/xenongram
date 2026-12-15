@@ -3554,12 +3554,9 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
 	const auto markingAsViewed = markingMessagesRead();
-	const auto markingContentRead = !capture && markingContentsRead();
+	const auto markingContentRead = markingContentsRead();
 	const auto interactionsWindow = controllerOrNull();
 	const auto guard = gsl::finally([&] {
-		if (capture) {
-			return;
-		}
 		if (_translateTracker) {
 			_delegate->listAddTranslatedItems(_translateTracker.get());
 			_translateTracker->finishBunch();
@@ -3686,15 +3683,9 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
 			view->draw(p, context);
-			if (!capture && view == keptToPaint) {
+			if (view == keptToPaint) {
 				markKeptPainted();
 			}
-		}
-		if (capture) {
-			top += height;
-			context.translate(0, -height);
-			p.translate(0, height);
-			continue;
 		}
 		if (_translateTracker) {
 			_translateTracker->add(view);
