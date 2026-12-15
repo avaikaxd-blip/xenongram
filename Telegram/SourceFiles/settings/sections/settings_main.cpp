@@ -88,6 +88,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/xenongram_profile_box.h"
 #include "xenongram/xenongram_settings_box.h"
 #include "xenongram/xenongram_theme.h"
+#include "xenongram/xenongram_youtube_window.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -735,6 +736,18 @@ void Main::fillTopBarMenu(const Ui::Menu::MenuCallback &addAction) {
 				});
 		},
 		&st::menuIconManage);
+	addAction(
+		QStringLiteral("YouTube"),
+		[weak = base::make_weak(controller())] {
+			base::call_delayed(
+				st::defaultPopupMenu.showDuration,
+				[weak] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowYouTubeWindow(strong);
+					}
+				});
+		},
+		&st::menuIconVideoChat);
 	const auto window = &controller()->window();
 	const auto logout = addAction({
 		.text = tr::lng_settings_logout(tr::now),
@@ -826,6 +839,26 @@ void Main::setupContent() {
 					u"миллисекунды"_q,
 				},
 			});
+			if (const auto ytButton = b.addButton({
+				.id = u"main/xenon-youtube"_q,
+				.title = rpl::single(QStringLiteral("YouTube")),
+				.st = &st::settingsButton,
+				.onClick = [weak = base::make_weak(controller)] {
+					if (const auto strong = weak.get()) {
+						Xenongram::ShowYouTubeWindow(strong);
+					}
+				},
+				.keywords = {
+					u"youtube"_q,
+					u"ютуб"_q,
+					u"видео"_q,
+					u"video"_q,
+					u"google"_q,
+					u"гугл"_q,
+				},
+			})) {
+				Xenongram::AttachYouTubeLogoIcon(ytButton, st::settingsButton);
+			}
 		});
 
 		addGlassCard(false, style::margins(14, 6, 14, 6), [&](SectionBuilder &b) {
@@ -910,6 +943,21 @@ const auto kMeta = BuildHelper({
 			.keywords = { u"photo"_q, u"avatar"_q, u"picture"_q, u"profile"_q },
 			.icon = { &st::menuIconProfile },
 			.deeplink = u"tg://settings/profile-photo"_q,
+		};
+	});
+	builder.add(nullptr, [] {
+		return SearchEntry{
+			.id = u"main/xenon-youtube"_q,
+			.title = QStringLiteral("YouTube"),
+			.keywords = {
+				u"youtube"_q,
+				u"ютуб"_q,
+				u"видео"_q,
+				u"video"_q,
+				u"google"_q,
+				u"гугл"_q,
+			},
+			.icon = { &st::menuIconVideoChat },
 		};
 	});
 

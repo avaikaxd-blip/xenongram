@@ -2900,6 +2900,8 @@ PRIVATE
     xenongram/xenongram_theme.cpp
     xenongram/xenongram_theme.h
     xenongram/xenongram_types.h
+    xenongram/xenongram_youtube_window.cpp
+    xenongram/xenongram_youtube_window.h
     apiwrap.cpp
     apiwrap.h
     config.h
@@ -3498,6 +3500,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         "${src_loc}/xenongram/xenongram_settings_box.cpp"
         "${src_loc}/xenongram/xenongram_styles.cpp"
         "${src_loc}/xenongram/xenongram_theme.cpp"
+        "${src_loc}/xenongram/xenongram_youtube_window.cpp"
         PROPERTIES COMPILE_OPTIONS "-O3;-funroll-loops;-fno-semantic-interposition;-fomit-frame-pointer"
     )
 endif()

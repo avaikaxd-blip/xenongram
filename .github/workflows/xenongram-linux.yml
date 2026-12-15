@@ -95,6 +95,7 @@ jobs:
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_theme.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_profile_store.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_profile_box.cpp.o \
+                Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/xenongram/xenongram_youtube_window.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/apiwrap.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/api/api_sending.cpp.o \
                 Telegram/CMakeFiles/Telegram.dir/Release/SourceFiles/api/api_updates.cpp.o \
