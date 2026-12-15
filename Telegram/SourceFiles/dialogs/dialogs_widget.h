@@ -249,7 +249,6 @@ private:
 	void showCalendar();
 	void showSearchFrom();
 	void showMainMenu();
-	void setupIosChrome();
 	void clearSearchCache(bool clearPosts);
 	void setSearchQuery(const QString &query, int cursorPosition = -1);
 	void updateTopBarSuggestions();
@@ -477,11 +476,6 @@ private:
 	bool _childListPostponed = false;
 	std::unique_ptr<Ui::RpWidget> _hideChildListCanvas;
 	std::unique_ptr<Ui::RpWidget> _chatsFilterSlideCanvas;
-
-	base::unique_qptr<Ui::RpWidget> _iosTabBar;
-	base::unique_qptr<Ui::AbstractButton> _iosComposeBtn;
-	base::unique_qptr<Ui::RpWidget> _iosSearchIcon;
-	int _iosActiveTab = 1; // 0 = Contacts, 1 = Chats, 2 = Settings
 
 };
 

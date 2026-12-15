@@ -141,6 +141,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_controller.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_menu_icons.h"
@@ -1445,12 +1446,15 @@ void HistoryInner::startEffectOnRead(not_null<HistoryItem*> item) {
 }
 
 void HistoryInner::paintEvent(QPaintEvent *e) {
-	const auto overlapped = _controller->contentOverlapped(this, e);
+	const auto capture = Xenongram::Theme::InBackdropCapture();
+	const auto overlapped = !capture && _controller->contentOverlapped(this, e);
 	const auto pendingResized = hasPendingResizedItems();
-	refreshReadMetricsScreen();
+	if (!capture) {
+		refreshReadMetricsScreen();
+	}
 	if (overlapped || pendingResized) {
 		return;
-	} else if (_recountedAfterPendingResizedItems) {
+	} else if (!capture && _recountedAfterPendingResizedItems) {
 		_recountedAfterPendingResizedItems = false;
 		mouseActionUpdate();
 	}
@@ -1501,8 +1505,10 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 		visibleContentTop,
 		_visibleAreaBottom - bottomInset);
 
-	_translateTracker->startBunch();
-	const auto metricsStale = base::take(_readMetricsStale);
+	if (!capture) {
+		_translateTracker->startBunch();
+	}
+	const auto metricsStale = !capture && base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(visibleContentTop, visibleContentBottom);
 	}
@@ -1510,8 +1516,11 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = _widget->markingContentsRead();
+	const auto markingAsViewed = !capture && _widget->markingContentsRead();
 	const auto guard = gsl::finally([&] {
+		if (capture) {
+			return;
+		}
 		if (_pinnedItem) {
 			_translateTracker->add(_pinnedItem);
 		}
@@ -1543,6 +1552,9 @@ void HistoryInner::paintEvent(QPaintEvent *e) {
 			not_null<Element*> view,
 			int top,
 			int height) {
+		if (capture) {
+			return;
+		}
 		_translateTracker->add(view);
 		const auto item = view->data();
 		if (metricsStale && height > 0) {

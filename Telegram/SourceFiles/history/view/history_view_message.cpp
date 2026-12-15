@@ -72,6 +72,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "xenongram/xenongram_fake_store.h"
 #include "xenongram/xenongram_profile_store.h"
 #include "xenongram/xenongram_quote_renderer.h"
+#include "xenongram/xenongram_theme.h"
 
 #include <QtGui/QPainterPath>
 #include <cmath>

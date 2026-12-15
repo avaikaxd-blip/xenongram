@@ -13,6 +13,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "media/player/media_player_dropdown.h"
 #include "media/view/media_view_playback_progress.h"
 #include "ui/effects/fade_animation.h"
+#include "ui/painter.h"
 #include "ui/text/format_values.h"
 #include "ui/widgets/menu/menu_item_base.h"
 #include "ui/widgets/buttons.h"
@@ -22,6 +23,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/cached_round_corners.h"
 
 #include "styles/style_media_view.h"
+#include "xenongram/xenongram_theme.h"
+
+#include <QtGui/QLinearGradient>
+#include <QtGui/QPainterPath>
 
 namespace Media {
 namespace View {
@@ -539,7 +544,41 @@ void PlaybackControls::paintEvent(QPaintEvent *e) {
 		_volumeController->setFadeOpacity(1.);
 		_childrenHidden = false;
 	}
-	Ui::FillRoundRect(p, rect(), st::mediaviewSaveMsgBg, Ui::MediaviewSaveCorners);
+	// Media viewer icons/labels are always light-on-dark, so always render dark smoked Liquid Glass HUD.
+	const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+	const auto rad = std::min({
+		qreal(st::mediaviewControllerRadius),
+		rf.width() * 0.5,
+		rf.height() * 0.5,
+	});
+	p.save();
+	PainterHighQualityEnabler hq(p);
+	QPainterPath path;
+	path.addRoundedRect(rf, rad, rad);
+
+	auto fill = QLinearGradient(rf.topLeft(), rf.bottomLeft());
+	fill.setColorAt(0.0, QColor(36, 36, 40, 212));
+	fill.setColorAt(1.0, QColor(22, 22, 26, 230));
+	p.setPen(Qt::NoPen);
+	p.setBrush(fill);
+	p.drawPath(path);
+
+	auto sheen = QLinearGradient(
+		rf.topLeft(),
+		QPointF(rf.left(), rf.top() + rf.height() * 0.44));
+	sheen.setColorAt(0.0, QColor(255, 255, 255, 32));
+	sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+	p.setBrush(sheen);
+	p.drawPath(path);
+
+	auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+	rim.setColorAt(0.0, QColor(255, 255, 255, 108));
+	rim.setColorAt(0.45, QColor(255, 255, 255, 26));
+	rim.setColorAt(1.0, QColor(255, 255, 255, 48));
+	p.setBrush(Qt::NoBrush);
+	p.setPen(QPen(QBrush(rim), 1.0));
+	p.drawPath(path);
+	p.restore();
 }
 
 void PlaybackControls::mousePressEvent(QMouseEvent *e) {

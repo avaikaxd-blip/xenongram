@@ -25,10 +25,14 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/shadow.h"
 #include "ui/wrap/fade_wrap.h"
 #include "ui/wrap/padding_wrap.h"
+#include "ui/painter.h"
 #include "ui/search_field_controller.h"
 
 #include "styles/style_dialogs.h"
 #include "styles/style_info.h"
+#include "xenongram/xenongram_theme.h"
+
+#include <QtGui/QPainterPath>
 
 namespace Info {
 
@@ -508,11 +512,46 @@ void TopBar::paintEvent(QPaintEvent *e) {
 
 	if (!_roundRect) {
 		p.fillRect(e->rect(), _st.bg);
+		Xenongram::Theme::PaintFrostedBar(
+			p,
+			this,
+			rect(),
+			false,
+			true,
+			168);
 	} else {
 		_roundRect->paintSomeRounded(
 			p,
 			rect(),
 			RectPart::TopLeft | RectPart::TopRight);
+		if (width() >= 16 && height() >= 16) {
+			const auto isDark = Xenongram::Theme::IsDarkPalette();
+			const auto rf = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto rad = std::min({ qreal(_st.radius), rf.width() * 0.5, rf.height() * 0.5 });
+			auto topPath = QPainterPath();
+			topPath.moveTo(rf.left(), rf.bottom());
+			topPath.lineTo(rf.left(), rf.top() + rad);
+			topPath.arcTo(QRectF(rf.left(), rf.top(), rad * 2., rad * 2.), 180., -90.);
+			topPath.lineTo(rf.right() - rad, rf.top());
+			topPath.arcTo(QRectF(rf.right() - rad * 2., rf.top(), rad * 2., rad * 2.), 90., -90.);
+			topPath.lineTo(rf.right(), rf.bottom());
+			topPath.closeSubpath();
+
+			auto hq = PainterHighQualityEnabler(p);
+			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + std::min(28., rf.height() * 0.5)));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 24 : 64));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			p.setPen(Qt::NoPen);
+			p.setBrush(sheen);
+			p.drawPath(topPath);
+
+			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 64 : 148));
+			rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 16));
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QBrush(rim), 1.0));
+			p.drawPath(topPath);
+		}
 	}
 }
 

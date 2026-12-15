@@ -45,7 +45,7 @@ infoTopBarBlackSearch: IconButton(infoTopBarSearch) {
 infoTopBarBlackGroup: IconButton(infoTopBarSearch) {
 	icon: icon {{ "menu/admin", windowBoldFg }};
 	iconOver: icon {{ "menu/admin", windowBoldFg }};
-	iconPosition: point(15px, -1px);
+	iconPosition: point(-1px, -1px);
 	ripple: universalRippleAnimation;
 }
 infoProfileTopBarTitleTop: 113px;

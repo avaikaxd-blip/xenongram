@@ -9,6 +9,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include "ui/effects/ripple_animation.h"
 #include "ui/unread_badge_paint.h"
+#include "xenongram/xenongram_theme.h"
+
+#include <QtGui/QPainterPath>
 
 #include "styles/style_chat_helpers.h"
 
@@ -35,17 +38,50 @@ QPoint JumpDownButton::prepareRippleStartPosition() const {
 }
 
 void JumpDownButton::paintEvent(QPaintEvent *e) {
+	Q_UNUSED(e);
 	auto p = QPainter(this);
 
 	const auto over = isOver();
 	const auto down = isDown();
-	((over || down)
-		? _st.iconBelowOver
-		: _st.iconBelow).paint(p, _st.iconPosition, width());
+	const auto orbRect = QRectF(
+		_st.rippleAreaPosition,
+		QSizeF(_st.rippleAreaSize, _st.rippleAreaSize));
+	QWidget *backdropHost = parentWidget();
+	if (backdropHost && !backdropHost->property("xgBackdropInner").isValid()) {
+		backdropHost = backdropHost->parentWidget();
+	}
+	auto *srcInner = backdropHost
+		? qobject_cast<QWidget*>(
+			backdropHost->property("xgBackdropInner").value<QObject*>())
+		: nullptr;
+	auto *srcViewport = backdropHost
+		? qobject_cast<QWidget*>(
+			backdropHost->property("xgBackdropViewport").value<QObject*>())
+		: nullptr;
+	if (srcInner) {
+		Xenongram::Theme::InstallBackdropDirtyTracker(srcInner, this);
+	}
+	Xenongram::Theme::PaintLiquidGlassOrb(
+		p,
+		orbRect,
+		this,
+		false,
+		(over || down) ? 1.0 : 0.38,
+		true,
+		srcInner,
+		srcViewport);
+	p.save();
+	auto clip = QPainterPath();
+	clip.addEllipse(orbRect);
+	p.setClipPath(clip, Qt::IntersectClip);
 	paintRipple(p, _st.rippleAreaPosition.x(), _st.rippleAreaPosition.y());
-	((over || down)
-		? _st.iconAboveOver
-		: _st.iconAbove).paint(p, _st.iconPosition, width());
+	p.restore();
+	const auto &icon = (over || down) ? _st.iconAboveOver : _st.iconAbove;
+	if (_st.iconPosition.x() < 0 || _st.iconPosition.y() < 0) {
+		icon.paintInCenter(p, orbRect.toRect());
+	} else {
+		icon.paint(p, _st.iconPosition, width());
+	}
 	if (_unreadCount > 0) {
 		auto unreadString = QString::number(_unreadCount);
 

@@ -48,13 +48,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/unread_badge.h"
 #include "ui/unread_badge_paint.h"
 #include "ui/unread_counter_format.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_dialogs.h"
 #include "styles/style_dialogs_layout.h"
 #include "styles/style_widgets.h"
 #include "styles/style_window.h"
-
-#include <QtGui/QPainterPath>
 
 namespace Dialogs::Ui {
 
@@ -503,35 +502,29 @@ void PaintRow(
 	if (swipeTranslation) {
 		p.translate(swipeMirrored ? swipeTranslation : -swipeTranslation, 0);
 	}
-	p.fillRect(geometry, context.currentBg);
 	if (context.active || context.selected) {
-		const auto insetX = context.narrow ? 4. : 8.;
-		const auto radius = context.narrow ? 10. : 12.;
-		const auto capsule = QRectF(geometry).adjusted(
-			insetX,
-			2.,
-			-insetX,
-			-2.);
-		QPainterPath path;
-		path.addRoundedRect(capsule, radius, radius);
-		{
-			PainterHighQualityEnabler hq(p);
-			p.setPen(Qt::NoPen);
-			p.setBrush(bg);
-			p.drawPath(path);
-		}
-		if (!(flags & Flag::TopicJumpRipple)) {
-			p.save();
-			p.setClipPath(path, Qt::IntersectClip);
-			auto ripple = context.active
-				? st::dialogsRippleBgActive
-				: st::dialogsRippleBg;
-			row->paintRipple(p, 0, 0, context.width, &ripple->c);
-			p.restore();
-		}
-	} else if (!(flags & Flag::TopicJumpRipple)) {
-		auto ripple = st::dialogsRippleBg;
+		Xenongram::Theme::PaintGlassDialogRow(
+			p,
+			geometry,
+			context.active,
+			context.selected,
+			context.currentBg);
+	} else {
+		p.fillRect(geometry, bg);
+	}
+	if (!(flags & Flag::TopicJumpRipple)) {
+		auto ripple = context.active
+			? st::dialogsRippleBgActive
+			: st::dialogsRippleBg;
+		p.save();
+		auto clipPath = QPainterPath();
+		clipPath.addRoundedRect(
+			QRectF(geometry).adjusted(6., 2., -6., -2.),
+			14.,
+			14.);
+		p.setClipPath(clipPath, Qt::IntersectClip);
 		row->paintRipple(p, 0, 0, context.width, &ripple->c);
+		p.restore();
 	}
 
 	if (flags & Flag::SavedMessages) {
@@ -1101,18 +1094,6 @@ void PaintRow(
 			p.drawImage(left, context.st->tagTop, *tag);
 			left += st::dialogRowFilterTagSkip
 				+ (tag->width() / style::DevicePixelRatio());
-		}
-	}
-	if (!context.narrow && !context.active && !context.selected) {
-		const auto sepLeft = float64(context.st->nameLeft);
-		if (context.width > sepLeft) {
-			p.fillRect(
-				QRectF(
-					sepLeft,
-					geometry.y() + geometry.height() - 0.5,
-					context.width - sepLeft,
-					0.5),
-				st::shadowFg);
 		}
 	}
 	if (swipeTranslation) {

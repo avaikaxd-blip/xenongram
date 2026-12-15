@@ -709,6 +709,19 @@ void InlineList::paintSingleBg(
 		const auto radius = fill.height() / 2.;
 		p.setBrush(color);
 		p.drawRoundedRect(fill, radius, radius);
+		if (fill.width() >= 10 && fill.height() >= 10) {
+			p.save();
+			auto hq = PainterHighQualityEnabler(p);
+			const auto rf = QRectF(fill).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto isDark = (st::windowBg->c.lightness() < 128);
+			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 68 : 132));
+			rim.setColorAt(1.0, QColor(255, 255, 255, isDark ? 16 : 32));
+			p.setBrush(Qt::NoBrush);
+			p.setPen(QPen(QBrush(rim), 0.9));
+			p.drawRoundedRect(rf, std::max(0.0, radius - 0.5), std::max(0.0, radius - 0.5));
+			p.restore();
+		}
 		return;
 	}
 	validateTagBg(color);

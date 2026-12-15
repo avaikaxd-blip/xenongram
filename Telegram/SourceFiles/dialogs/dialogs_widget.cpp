@@ -7,7 +7,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
 
+#include "xenongram/xenongram_theme.h"
+
 #include "api/api_authorizations.h"
+
+#include <QtGui/QLinearGradient>
 #include "api/api_chat_filters.h"
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -17,7 +21,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "boxes/peers/community_pending_requests_box.h"
 #include "boxes/peers/edit_peer_requests_box.h"
 #include "boxes/choose_filter_box.h"
-#include "boxes/contacts_box.h"
 #include "chat_helpers/message_field.h"
 #include "core/application.h"
 #include "core/click_handler_types.h"
@@ -109,7 +112,6 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_window.h"
 
 #include <QtCore/QMimeData>
-#include <QtGui/QPainterPath>
 #include <QtGui/QTextBlock>
 #include <QtWidgets/QScrollBar>
 #include <QtWidgets/QTextEdit>
@@ -216,273 +218,6 @@ QImage CommunityAddChatNarrowButton::prepareRippleMask() const {
 	return Ui::RippleAnimation::RoundRectMask(size(), height() / 2);
 }
 
-class IosComposeButton final : public Ui::AbstractButton {
-public:
-	explicit IosComposeButton(QWidget *parent)
-	: Ui::AbstractButton(parent) {
-		resize(36, 36);
-		setCursor(style::cur_pointer);
-	}
-
-protected:
-	void paintEvent(QPaintEvent *e) override {
-		QPainter p(this);
-		PainterHighQualityEnabler hq(p);
-		if (isOver() || isDown()) {
-			const auto isDark = (st::dialogsBg->c.lightness() < 128);
-			p.setPen(Qt::NoPen);
-			p.setBrush(isDark
-				? QColor(255, 255, 255, isDown() ? 32 : 18)
-				: QColor(0, 0, 0, isDown() ? 22 : 12));
-			p.drawEllipse(QRectF(2., 2., width() - 4., height() - 4.));
-		}
-		auto color = st::windowActiveTextFg->c;
-		if (isDown()) {
-			color.setAlphaF(0.65);
-		}
-		QPen pen(color, 1.75, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-		p.setPen(pen);
-		p.setBrush(Qt::NoBrush);
-
-		// Authentic Apple SF Symbol: square.and.pencil centered in 36x36
-		const auto cx = width() / 2.;
-		const auto cy = height() / 2.;
-		const auto left = cx - 8.5;
-		const auto top = cy - 7.5;
-		const auto boxW = 15.;
-		const auto boxH = 15.;
-		QPainterPath box;
-		box.moveTo(left + boxW - 5.2, top);
-		box.lineTo(left + 3.2, top);
-		box.quadTo(left, top, left, top + 3.2);
-		box.lineTo(left, top + boxH - 3.2);
-		box.quadTo(left, top + boxH, left + 3.2, top + boxH);
-		box.lineTo(left + boxW - 3.2, top + boxH);
-		box.quadTo(left + boxW, top + boxH, left + boxW, top + boxH - 3.2);
-		box.lineTo(left + boxW, top + 5.6);
-		p.drawPath(box);
-
-		// Pencil diagonal shaft + tip
-		const QPointF tip(left + 6.2, top + 8.8);
-		const QPointF tail(left + boxW + 1.8, top - 1.8);
-		p.drawLine(tip, tail);
-		p.setBrush(color);
-		p.setPen(Qt::NoPen);
-		p.drawEllipse(tip, 1.0, 1.0);
-	}
-};
-
-class IosBottomTabBar final : public Ui::RpWidget {
-public:
-	IosBottomTabBar(
-		QWidget *parent,
-		Fn<int()> activeTab,
-		Fn<std::pair<int, bool>()> unreadState,
-		Fn<void(int)> onSelect)
-	: Ui::RpWidget(parent)
-	, _activeTab(std::move(activeTab))
-	, _unreadState(std::move(unreadState))
-	, _onSelect(std::move(onSelect)) {
-		setMouseTracking(true);
-		setCursor(style::cur_pointer);
-	}
-
-protected:
-	void paintEvent(QPaintEvent *e) override {
-		QPainter p(this);
-		PainterHighQualityEnabler hq(p);
-		const auto w = width();
-		const auto h = height();
-		if (w <= 0 || h <= 0) {
-			return;
-		}
-		const auto isDark = (st::dialogsBg->c.lightness() < 128);
-		auto barBg = st::topBarBg->c;
-		barBg.setAlpha(246);
-		p.fillRect(rect(), barBg);
-		p.fillRect(QRectF(0., 0., w, 0.5), st::shadowFg);
-
-		const auto activeIdx = _activeTab ? _activeTab() : 1;
-		const auto [unreadCount, unreadMuted] = _unreadState
-			? _unreadState()
-			: std::pair<int, bool>{ 0, false };
-
-		const QString labels[3] = {
-			tr::lng_menu_contacts(tr::now),
-			tr::lng_recent_chats(tr::now),
-			tr::lng_menu_settings(tr::now),
-		};
-
-		const auto colW = w / 3.;
-		auto labelFont = st::semiboldFont->f;
-		labelFont.setPixelSize(10);
-		p.setFont(labelFont);
-
-		for (int i = 0; i < 3; ++i) {
-			const auto x0 = i * colW;
-			const auto cx = x0 + colW / 2.;
-			const auto isActive = (i == activeIdx);
-			const auto isHover = (i == _hoverTab);
-
-			if (isActive || isHover) {
-				const auto pillW = std::min(colW - 14., 82.);
-				const QRectF pill(
-					cx - pillW / 2.,
-					5.,
-					pillW,
-					h - 10.);
-				p.setPen(Qt::NoPen);
-				if (isActive) {
-					p.setBrush(isDark
-						? QColor(255, 255, 255, 24)
-						: QColor(0, 0, 0, 14));
-				} else {
-					p.setBrush(isDark
-						? QColor(255, 255, 255, 12)
-						: QColor(0, 0, 0, 8));
-				}
-				p.drawRoundedRect(pill, 14., 14.);
-			}
-
-			const auto fg = isActive
-				? st::windowActiveTextFg->c
-				: st::windowSubTextFg->c;
-			const auto iconCy = 22.5;
-
-			if (i == 0) {
-				// Contacts: Apple SF Symbol person.crop.circle
-				p.setPen(QPen(fg, isActive ? 1.8 : 1.6));
-				p.setBrush(Qt::NoBrush);
-				p.drawEllipse(QPointF(cx, iconCy), 10.2, 10.2);
-				p.setBrush(fg);
-				p.setPen(Qt::NoPen);
-				p.drawEllipse(QPointF(cx, iconCy - 2.6), 3.3, 3.3);
-				QPainterPath shoulders;
-				shoulders.moveTo(cx - 6.3, iconCy + 7.2);
-				shoulders.quadTo(cx, iconCy + 1.8, cx + 6.3, iconCy + 7.2);
-				shoulders.quadTo(cx, iconCy + 10.0, cx - 6.3, iconCy + 7.2);
-				p.drawPath(shoulders);
-			} else if (i == 1) {
-				// Chats: Apple SF Symbol bubble.left.and.bubble.right.fill
-				if (isActive) {
-					p.setPen(Qt::NoPen);
-					p.setBrush(fg);
-					QPainterPath b1;
-					b1.addRoundedRect(QRectF(cx - 11., iconCy - 8.5, 15.5, 11.5), 5.5, 5.5);
-					b1.moveTo(cx - 9., iconCy + 2.5);
-					b1.lineTo(cx - 12.2, iconCy + 5.8);
-					b1.lineTo(cx - 5.2, iconCy + 3.0);
-					p.drawPath(b1);
-
-					auto secondFg = fg;
-					secondFg.setAlphaF(0.72);
-					p.setBrush(secondFg);
-					QPainterPath b2;
-					b2.addRoundedRect(QRectF(cx - 2.5, iconCy - 2.0, 13.5, 10.2), 4.8, 4.8);
-					b2.moveTo(cx + 8.5, iconCy + 7.6);
-					b2.lineTo(cx + 11.8, iconCy + 10.2);
-					b2.lineTo(cx + 5.5, iconCy + 8.0);
-					p.drawPath(b2);
-				} else {
-					p.setPen(QPen(fg, 1.65, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-					p.setBrush(Qt::NoBrush);
-					p.drawRoundedRect(QRectF(cx - 10.5, iconCy - 8.0, 15.0, 11.0), 5.2, 5.2);
-					p.drawRoundedRect(QRectF(cx - 2.5, iconCy - 1.5, 13.0, 9.8), 4.6, 4.6);
-				}
-
-				// Unread pill badge (authentic iOS red / muted gray)
-				if (unreadCount > 0) {
-					const auto badgeText = (unreadCount > 999)
-						? QStringLiteral("999+")
-						: QString::number(unreadCount);
-					auto bFont = st::semiboldFont->f;
-					bFont.setPixelSize(10);
-					bFont.setBold(true);
-					QFontMetrics fm(bFont);
-					const auto bw = std::max(17., fm.horizontalAdvance(badgeText) + 9.);
-					const auto bh = 16.;
-					const QRectF bRect(cx + 5.5, iconCy - 12.5, bw, bh);
-					p.setPen(Qt::NoPen);
-					const auto badgeColor = unreadMuted
-						? QColor(142, 142, 147)
-						: (isDark ? QColor(255, 69, 58) : QColor(255, 59, 48));
-					p.setBrush(badgeColor);
-					p.drawRoundedRect(bRect, bh / 2., bh / 2.);
-					p.setFont(bFont);
-					p.setPen(Qt::white);
-					p.drawText(bRect, Qt::AlignCenter, badgeText);
-					p.setFont(labelFont);
-				}
-			} else {
-				// Settings: Apple SF Symbol gearshape
-				p.save();
-				p.translate(cx, iconCy);
-				p.setPen(QPen(fg, isActive ? 1.85 : 1.65, Qt::SolidLine, Qt::RoundCap));
-				p.setBrush(Qt::NoBrush);
-				p.drawEllipse(QPointF(0., 0.), 6.2, 6.2);
-				for (int t = 0; t < 8; ++t) {
-					p.drawLine(QPointF(0., -7.2), QPointF(0., -9.6));
-					p.rotate(45.);
-				}
-				p.drawEllipse(QPointF(0., 0.), 2.6, 2.6);
-				p.restore();
-			}
-
-			// Tab label
-			p.setPen(fg);
-			p.drawText(
-				QRectF(x0 + 2., h - 17., colW - 4., 13.),
-				Qt::AlignHCenter | Qt::AlignVCenter,
-				labels[i]);
-		}
-	}
-
-	void mouseMoveEvent(QMouseEvent *e) override {
-		const auto idx = tabAt(e->pos().x());
-		if (_hoverTab != idx) {
-			_hoverTab = idx;
-			update();
-		}
-	}
-
-	void leaveEventHook(QEvent *e) override {
-		if (_hoverTab != -1) {
-			_hoverTab = -1;
-			update();
-		}
-	}
-
-	void mousePressEvent(QMouseEvent *e) override {
-		if (e->button() == Qt::LeftButton) {
-			_pressedTab = tabAt(e->pos().x());
-		}
-	}
-
-	void mouseReleaseEvent(QMouseEvent *e) override {
-		if (e->button() == Qt::LeftButton) {
-			const auto idx = tabAt(e->pos().x());
-			const auto pressed = base::take(_pressedTab);
-			if (idx >= 0 && idx == pressed && _onSelect) {
-				_onSelect(idx);
-			}
-		}
-	}
-
-private:
-	[[nodiscard]] int tabAt(int x) const {
-		if (width() <= 0 || x < 0 || x >= width()) {
-			return -1;
-		}
-		return std::clamp((x * 3) / width(), 0, 2);
-	}
-
-	Fn<int()> _activeTab;
-	Fn<std::pair<int, bool>()> _unreadState;
-	Fn<void(int)> _onSelect;
-	int _hoverTab = -1;
-	int _pressedTab = -1;
-};
-
 } // namespace
 
 const char kOptionForumHideChatsList[] = "forum-hide-chats-list";
@@ -549,6 +284,101 @@ Widget::Widget(
 			_childListPeerId.value(),
 			_childListShown.value(),
 			makeChildListShown)));
+	_inner->setProperty("xgNoWallpaper", true);
+	_search->setProperty("xgGlassHost", true);
+	_searchControls->raise();
+	if (_stories) {
+		_stories->raise();
+	}
+	Xenongram::Theme::InstallBackdropDirtyTracker(_inner, _searchControls);
+	if (_mainMenu.toggle) {
+		_mainMenu.toggle->events(
+		) | rpl::on_next([=](not_null<QEvent*> e) {
+			const auto t = e->type();
+			if (t == QEvent::Enter || t == QEvent::Leave) {
+				_searchControls->update();
+			}
+		}, _mainMenu.toggle->lifetime());
+	}
+	_searchControls->paintRequest(
+	) | rpl::on_next([=](QRect clip) {
+		Q_UNUSED(clip);
+		if (Xenongram::Theme::InBackdropCapture()
+			|| _searchControls->width() <= 0
+			|| _searchControls->height() <= 0) {
+			return;
+		}
+		QPainter p(_searchControls.data());
+		p.setRenderHint(QPainter::Antialiasing, true);
+
+		const auto baseBg = st::dialogsBg->c;
+		const auto hasFoldersBelow = _chatFilters && !_chatFilters->isHidden();
+		auto topFade = QLinearGradient(
+			0.,
+			0.,
+			0.,
+			qreal(_searchControls->height()));
+		topFade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 196));
+		topFade.setColorAt(0.68, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), hasFoldersBelow ? 112 : 120));
+		topFade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), hasFoldersBelow ? 68 : 0));
+		p.fillRect(_searchControls->rect(), topFade);
+
+		if (!_subsectionTopBar || _subsectionTopBar->isHidden()) {
+			if (_mainMenu.toggle && _mainMenu.toggle->isVisible()) {
+				const auto c = QRectF(_mainMenu.toggle->geometry()).center();
+				const auto orbRect = QRectF(
+					c.x() - 16.,
+					c.y() - 16.,
+					32.,
+					32.);
+				Xenongram::Theme::PaintLiquidGlassOrb(
+					p,
+					orbRect,
+					_searchControls.data(),
+					false,
+					_mainMenu.toggle->isOver() ? 0.92 : 0.16,
+					true,
+					_inner,
+					_scroll->viewport());
+			}
+			const auto pillRect = QRectF(_search->geometry());
+			if (pillRect.width() >= 24. && pillRect.height() >= 18.) {
+				Xenongram::Theme::LiquidGlassStyle glassStyle;
+				glassStyle.radius = pillRect.height() * 0.5;
+				glassStyle.baseAlpha = 104;
+				glassStyle.hover = _searchHasFocus ? 0.65 : 0.0;
+				glassStyle.floatingShadow = true;
+				glassStyle.drawCrimsonEdge = false;
+				Xenongram::Theme::PaintLiquidGlassSurface(
+					p,
+					pillRect,
+					_searchControls.data(),
+					glassStyle,
+					_inner,
+					_scroll->viewport());
+			}
+		} else {
+			const auto barRect = QRectF(_searchControls->rect()).adjusted(
+				6.,
+				4.,
+				-6.,
+				-4.);
+			if (barRect.width() >= 24. && barRect.height() >= 18.) {
+				Xenongram::Theme::LiquidGlassStyle glassStyle;
+				glassStyle.radius = std::min(18., barRect.height() * 0.5);
+				glassStyle.baseAlpha = 116;
+				glassStyle.floatingShadow = true;
+				Xenongram::Theme::PaintLiquidGlassSurface(
+					p,
+					barRect,
+					_searchControls.data(),
+					glassStyle,
+					_inner,
+					_scroll->viewport());
+			}
+		}
+	}, _searchControls->lifetime());
+
 	controller->activeChatsFilter(
 	) | rpl::on_next([=](FilterId id) {
 		switchToChatsFilter(id);
@@ -810,7 +640,6 @@ Widget::Widget(
 		std::move(fillPasscodeMenu));
 
 	setupMainMenuToggle();
-	setupIosChrome();
 	setupShortcuts();
 	if (_stories) {
 		setupStories();
@@ -1424,11 +1253,13 @@ void Widget::setupTopBarSuggestions() {
 }
 
 void Widget::updateFrozenAccountBar() {
+	auto changed = false;
 	if (_layout == Layout::Child
 		|| _openedForum
 		|| _openedFolder
 		|| _openedCommunity
 		|| !session().frozen()) {
+		changed = (_frozenAccountBar != nullptr);
 		_frozenAccountBar = nullptr;
 	} else if (!_frozenAccountBar) {
 		_frozenAccountBar = FrozenWriteRestriction(
@@ -1436,6 +1267,11 @@ void Widget::updateFrozenAccountBar() {
 			controller()->uiShow(),
 			FrozenWriteRestrictionType::DialogsList);
 		_frozenAccountBar->show();
+		changed = true;
+	}
+	if (changed) {
+		updateControlsGeometry();
+		update();
 	}
 }
 
@@ -1835,114 +1671,6 @@ void Widget::setupMainMenuToggle() {
 	}, _mainMenu.toggle->lifetime());
 }
 
-void Widget::setupIosChrome() {
-	_searchControls->paintRequest(
-	) | rpl::on_next([=](QRect clip) {
-		QPainter p(_searchControls);
-		p.fillRect(clip, st::topBarBg);
-		const auto h = _searchControls->height();
-		const auto w = _searchControls->width();
-		if (!_subsectionTopBar
-			&& _layout != Layout::Child
-			&& h > st::topBarHeight + 10) {
-			auto titleFont = st::semiboldFont->f;
-			titleFont.setPixelSize(16);
-			titleFont.setBold(true);
-			p.setFont(titleFont);
-			p.setPen(st::windowBoldFg);
-			p.drawText(
-				QRect(48, 0, std::max(0, w - 96), 44),
-				Qt::AlignCenter,
-				tr::lng_recent_chats(tr::now));
-		}
-		p.fillRect(QRectF(0., h - 0.5, w, 0.5), st::shadowFg);
-	}, _searchControls->lifetime());
-
-	_iosSearchIcon = base::make_unique_q<Ui::RpWidget>(_searchControls);
-	_iosSearchIcon->setAttribute(Qt::WA_TransparentForMouseEvents);
-	_iosSearchIcon->paintRequest(
-	) | rpl::on_next([=] {
-		QPainter p(_iosSearchIcon.get());
-		PainterHighQualityEnabler hq(p);
-		const auto cx = _iosSearchIcon->width() / 2. - 1.5;
-		const auto cy = _iosSearchIcon->height() / 2. - 1.0;
-		QPen pen(st::placeholderFg->c, 1.55, Qt::SolidLine, Qt::RoundCap);
-		p.setPen(pen);
-		p.setBrush(Qt::NoBrush);
-		p.drawEllipse(QPointF(cx, cy), 4.6, 4.6);
-		p.drawLine(QPointF(cx + 3.4, cy + 3.4), QPointF(cx + 6.8, cy + 6.8));
-	}, _iosSearchIcon->lifetime());
-	_iosSearchIcon->raise();
-
-	if (_layout != Layout::Child) {
-		_iosComposeBtn = base::make_unique_q<IosComposeButton>(_searchControls);
-		_iosComposeBtn->setAccessibleName(tr::lng_menu_contacts(tr::now));
-		_iosComposeBtn->setClickedCallback([=] {
-			controller()->show(PrepareContactsBox(controller()));
-		});
-
-		_iosTabBar = base::make_unique_q<IosBottomTabBar>(
-			this,
-			[=] { return _iosActiveTab; },
-			[=] {
-				return std::pair<int, bool>{
-					session().data().unreadBadge(),
-					session().data().unreadBadgeMuted(),
-				};
-			},
-			[=](int tab) {
-				_iosActiveTab = tab;
-				if (_iosTabBar) {
-					_iosTabBar->update();
-				}
-				if (tab == 0) {
-					controller()->show(PrepareContactsBox(controller()));
-				} else if (tab == 1) {
-					controller()->window().hideSettingsAndLayer();
-					if (_openedFolder) {
-						controller()->closeFolder();
-					}
-					if (_openedForum) {
-						controller()->closeForum();
-					}
-					if (_searchHasFocus || !_searchQuery.isEmpty()) {
-						cancelSearch({ .forceFullCancel = true });
-					}
-					jumpToTop(false);
-				} else if (tab == 2) {
-					controller()->showSettings();
-				}
-			});
-		_iosTabBar->raise();
-
-		rpl::merge(
-			session().data().unreadBadgeChanges(),
-			style::PaletteChanged()
-		) | rpl::on_next([=] {
-			if (_iosTabBar) {
-				_iosTabBar->update();
-			}
-			_searchControls->update();
-			if (_iosSearchIcon) {
-				_iosSearchIcon->update();
-			}
-			if (_iosComposeBtn) {
-				_iosComposeBtn->update();
-			}
-		}, lifetime());
-
-		controller()->activeChatChanges(
-		) | rpl::on_next([=] {
-			if (_iosActiveTab != 1) {
-				_iosActiveTab = 1;
-				if (_iosTabBar) {
-					_iosTabBar->update();
-				}
-			}
-		}, lifetime());
-	}
-}
-
 void Widget::setupStories() {
 	_stories->verticalScrollEvents(
 	) | rpl::on_next([=](not_null<QWheelEvent*> e) {
@@ -2262,24 +1990,6 @@ void Widget::updateControlsVisibility(bool fast) {
 	}
 	_searchControls->setVisible(
 		!_openedFolder && !_openedForum && !_openedCommunity);
-	if (_iosTabBar) {
-		const auto ratiow = anim::interpolate(
-			width(),
-			_narrowWidth,
-			_childListShown.current());
-		const auto smallw = st::columnMinimalWidthLeft - _narrowWidth;
-		const auto narrowRatio = (ratiow < smallw)
-			? ((smallw - ratiow) / float64(smallw - _narrowWidth))
-			: 0.;
-		const auto showTabBar = !_showAnimation
-			&& (narrowRatio < 0.5)
-			&& !_childList
-			&& (width() >= 180);
-		_iosTabBar->setVisible(showTabBar);
-		if (showTabBar) {
-			_iosTabBar->raise();
-		}
-	}
 	if (_moreChatsBar) {
 		_moreChatsBar->show();
 	}
@@ -2325,16 +2035,11 @@ void Widget::updateControlsVisibility(bool fast) {
 }
 
 void Widget::updateTopBarActionsPosition() {
-	const auto iosFullHeader = !_subsectionTopBar
-		&& (_layout != Layout::Child)
-		&& (_searchControls->height() > st::topBarHeight + 10);
 	const auto stories
 		= (_stories && !_stories->empty() && !_stories->isHidden())
 		? _stories->collapsedGeometryCurrent()
 		: Stories::List::CollapsedGeometry();
-	const auto searchRight = iosFullHeader
-		? (_searchControls->width() - (_iosComposeBtn ? 46 : 12))
-		: (_search->x() + _search->width());
+	const auto searchRight = _search->x() + _search->width();
 	const auto lockRight = stories.geometry.isEmpty()
 		? searchRight
 		: anim::interpolate(
@@ -2342,18 +2047,14 @@ void Widget::updateTopBarActionsPosition() {
 			searchRight,
 			stories.expanded);
 	const auto lockLeft = lockRight - _lockUnlock->width();
-	_lockUnlock->move(
-		lockLeft,
-		iosFullHeader ? 4 : st::dialogsFilterPadding.y());
+	_lockUnlock->move(lockLeft, st::dialogsFilterPadding.y());
 
 	const auto storyRight = session().domain().local().hasLocalPasscode()
 		? lockLeft
 		: searchRight;
 	_addStory->move(
 		storyRight - st::dialogsAddStoryRight - _addStory->width(),
-		iosFullHeader
-			? (4 + (36 - _addStory->height()) / 2)
-			: (_search->y() + (_search->height() - _addStory->height()) / 2));
+		_search->y() + (_search->height() - _addStory->height()) / 2);
 }
 
 void Widget::updateHasFocus(not_null<QWidget*> focused) {
@@ -2418,10 +2119,45 @@ void Widget::toggleFiltersMenu(bool enabled) {
 			&& !_openedForum
 			&& !_searchState.community
 			&& !searchInPeer());
-		raw->stackUnder(_scroll);
+		raw->raise();
+		if (_stories) {
+			_stories->raise();
+		}
 		raw->resizeToWidth(width());
 		const auto shadow = Ui::CreateChild<Ui::PlainShadow>(raw);
-		shadow->show();
+		shadow->hide();
+		Xenongram::Theme::InstallBackdropDirtyTracker(_inner, raw);
+		raw->paintRequest(
+		) | rpl::on_next([=](QRect clip) {
+			Q_UNUSED(clip);
+			if (Xenongram::Theme::InBackdropCapture()
+				|| raw->width() < 32
+				|| raw->height() < 16) {
+				return;
+			}
+			QPainter p(raw);
+			p.setRenderHint(QPainter::Antialiasing, true);
+
+			const auto baseBg = st::dialogsBg->c;
+			auto fade = QLinearGradient(0., 0., 0., qreal(raw->height()));
+			fade.setColorAt(0.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 68));
+			fade.setColorAt(1.0, QColor(baseBg.red(), baseBg.green(), baseBg.blue(), 0));
+			p.fillRect(raw->rect(), fade);
+
+			Xenongram::Theme::LiquidGlassStyle trayStyle;
+			trayStyle.radius = (raw->height() - 4.) * 0.5;
+			trayStyle.baseAlpha = 108;
+			trayStyle.floatingShadow = true;
+			trayStyle.drawCaustic = true;
+			trayStyle.drawCrimsonEdge = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(
+				p,
+				QRectF(raw->rect()).adjusted(8., 2., -8., -2.),
+				raw,
+				trayStyle,
+				_inner,
+				_scroll->viewport());
+		}, raw->lifetime());
 		inner->sizeValue() | rpl::on_next([=, this](const QSize &s) {
 			raw->resize(s);
 			shadow->setGeometry(
@@ -3264,6 +3000,9 @@ void Widget::updateStoriesVisibility(anim::type animated) {
 		storiesExplicitCollapse();
 	}
 	_stories->setToggledHidden(hiddenInstant, hiddenAnimated);
+	if (!hidden) {
+		_stories->raise();
+	}
 	if (changed) {
 		using Type = Ui::ElasticScroll::OverscrollType;
 		if (hidden) {
@@ -3349,9 +3088,6 @@ void Widget::startSlideAnimation(
 		_stories->setToggledHidden(true, false);
 	}
 	_searchControls->hide();
-	if (_iosTabBar) {
-		_iosTabBar->hide();
-	}
 	if (_subsectionTopBar) {
 		_subsectionTopBar->hide();
 	}
@@ -5095,11 +4831,7 @@ void Widget::updateControlsGeometry() {
 	const auto filterWidth = std::max(ratiow, smallw)
 		- filterLeft
 		- filterRight;
-	const auto iosFullHeader = !_subsectionTopBar && (_layout != Layout::Child);
-	constexpr auto kIosHeaderHeight = 88;
-	const auto filterAreaHeight = iosFullHeader
-		? anim::interpolate(kIosHeaderHeight, st::topBarHeight, narrowRatio)
-		: st::topBarHeight;
+	const auto filterAreaHeight = st::topBarHeight;
 	_searchControls->setGeometry(0, filterAreaTop, ratiow, filterAreaHeight);
 	if (_subsectionTopBar) {
 		_subsectionTopBar->setGeometryWithNarrowRatio(
@@ -5108,59 +4840,23 @@ void Widget::updateControlsGeometry() {
 			narrowRatio);
 	}
 
-	auto filterTop = iosFullHeader
-		? anim::interpolate(
-			46,
-			(st::topBarHeight - _search->height()) / 2,
-			narrowRatio)
-		: (filterAreaHeight - _search->height()) / 2;
-	auto activeFilterLeft = iosFullHeader
-		? anim::interpolate(12, _narrowWidth, narrowRatio)
-		: anim::interpolate(filterLeft, _narrowWidth, narrowRatio);
-	auto activeFilterWidth = iosFullHeader
-		? std::max(40, std::max(ratiow, smallw) - 24)
-		: filterWidth;
+	auto filterTop = (filterAreaHeight - _search->height()) / 2;
+	filterLeft = anim::interpolate(filterLeft, _narrowWidth, narrowRatio);
 	_search->setGeometryToLeft(
-		activeFilterLeft,
+		filterLeft,
 		filterTop,
-		activeFilterWidth,
+		filterWidth,
 		_search->height());
 
-	if (_iosSearchIcon) {
-		const auto showIcon = (narrowRatio < 0.5) && _search->isVisible();
-		_iosSearchIcon->setVisible(showIcon);
-		if (showIcon) {
-			_iosSearchIcon->setGeometry(
-				_search->x() + 10,
-				_search->y(),
-				20,
-				_search->height());
-			_iosSearchIcon->raise();
-		}
-	}
-	if (_iosComposeBtn) {
-		const auto showCompose = iosFullHeader && (narrowRatio < 0.35);
-		_iosComposeBtn->setVisible(showCompose);
-		if (showCompose) {
-			_iosComposeBtn->setGeometry(ratiow - 42, 4, 36, 36);
-			_iosComposeBtn->raise();
-		}
-	}
-
 	auto mainMenuLeft = anim::interpolate(
-		iosFullHeader ? 6 : st::dialogsFilterPadding.x(),
+		st::dialogsFilterPadding.x(),
 		(_narrowWidth - _mainMenu.toggle->width()) / 2,
 		narrowRatio);
-	const auto mainMenuTop = iosFullHeader
-		? anim::interpolate(4, st::dialogsFilterPadding.y(), narrowRatio)
-		: st::dialogsFilterPadding.y();
-	_mainMenu.toggle->moveToLeft(mainMenuLeft, mainMenuTop);
+	_mainMenu.toggle->moveToLeft(mainMenuLeft, st::dialogsFilterPadding.y());
 	_mainMenu.under->setGeometry(
 		0,
 		0,
-		iosFullHeader
-			? (_mainMenu.toggle->x() + _mainMenu.toggle->width() + 4)
-			: activeFilterLeft,
+		filterLeft,
 		_mainMenu.toggle->y()
 			+ _mainMenu.toggle->height()
 			+ st::dialogsFilterPadding.y());
@@ -5170,9 +4866,9 @@ void Widget::updateControlsGeometry() {
 		narrowRatio);
 	_searchForNarrowLayout->moveToLeft(
 		searchLeft,
-		mainMenuTop);
+		st::dialogsFilterPadding.y());
 
-	auto right = activeFilterLeft + activeFilterWidth;
+	auto right = filterLeft + filterWidth;
 	_cancelSearch->moveToLeft(right - _cancelSearch->width(), _search->y());
 	right -= _jumpToDate->width();
 	_jumpToDate->moveToLeft(right, _search->y());
@@ -5193,14 +4889,9 @@ void Widget::updateControlsGeometry() {
 					- st::dialogsStories.photoLeft),
 				_narrowWidth,
 				narrowRatio)
-			: iosFullHeader
-			? (ratiow - (_iosComposeBtn ? 46 : 12))
-			: (activeFilterLeft + activeFilterWidth);
-		const auto storiesTop = iosFullHeader
-			? (4 + (36 - storiesHeight) / 2)
-			: (filterTop + added);
+			: (filterLeft + filterWidth);
 		_stories->setLayoutConstraints(
-			{ storiesLeft, storiesTop },
+			{ storiesLeft, filterTop + added },
 			inFolderTitle ? style::al_left : style::al_right,
 			{ 0, expandedStoriesTop, barw, st::dialogsStoriesFull.height });
 	}
@@ -5215,23 +4906,6 @@ void Widget::updateControlsGeometry() {
 	updateTopBarActionsPosition();
 
 	auto bottomSkip = 0;
-	if (_iosTabBar) {
-		const auto showTabBar = !_showAnimation
-			&& (narrowRatio < 0.5)
-			&& !_childList
-			&& (barw >= 180);
-		_iosTabBar->setVisible(showTabBar);
-		if (showTabBar) {
-			constexpr auto kIosTabBarHeight = 58;
-			bottomSkip += kIosTabBarHeight;
-			_iosTabBar->setGeometry(
-				0,
-				height() - bottomSkip,
-				barw,
-				kIosTabBarHeight);
-			_iosTabBar->raise();
-		}
-	}
 	const auto putBottomButton = [&](auto &button) {
 		if (button && !button->isHidden()) {
 			const auto buttonHeight = button->height();
@@ -5321,13 +4995,57 @@ void Widget::updateControlsGeometry() {
 		if (tabsSkip) {
 			_suggestions->setGeometry(0, scrollTop, scrollWidth, tabsSkip);
 		}
-		const auto scrollHeight = height() - scrollTop - tabsSkip - bottomSkip;
+		const auto overlayHeight = scrollTop + tabsSkip;
+		const auto fullBleedGlass = (_layout != Layout::Child)
+			&& !_childList
+			&& !_frozenAccountBar
+			&& !_moreChatsBar
+			&& !_forumGroupCallBar
+			&& !_forumRequestsBar
+			&& !_forumReportBar
+			&& !tabsSkip
+			&& (!_stories || _aboveScrollAdded == 0)
+			&& _widthAnimationCache.isNull()
+			&& (narrowRatio == 0.);
+		const auto targetScrollTop = fullBleedGlass ? 0 : overlayHeight;
+		const auto targetInset = fullBleedGlass ? overlayHeight : 0;
+		const auto scrollHeight = height() - targetScrollTop - bottomSkip;
 		const auto wasScrollHeight = _scroll->height();
 		_scroll->setGeometry(
 			0,
-			scrollTop + tabsSkip,
+			targetScrollTop,
 			scrollWidth,
 			scrollHeight);
+		if (_inner->property("xgTopOverlayInset").toInt() != targetInset) {
+			_inner->setProperty("xgTopOverlayInset", targetInset);
+			_inner->refresh();
+		}
+		if (!_topBarSuggestion && !_communityRequests) {
+			_scroll->setBarTopInset(targetInset);
+		}
+		_scroll->lower();
+		if (_chatFilters) {
+			_chatFilters->raise();
+		}
+		_searchControls->raise();
+		if (_subsectionTopBar) {
+			_subsectionTopBar->raise();
+		}
+		if (_stories) {
+			_stories->raise();
+		}
+		if (_suggestions) {
+			_suggestions->raise();
+		}
+		if (_connecting) {
+			_connecting->raise();
+		}
+		if (_childList) {
+			_childList->raise();
+			if (_childListShadow) {
+				_childListShadow->raise();
+			}
+		}
 		if (_chatsFilterSlideCanvas) {
 			_chatsFilterSlideCanvas->setGeometry(_scroll->geometry());
 		}

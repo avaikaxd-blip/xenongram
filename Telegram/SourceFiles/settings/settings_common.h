@@ -253,7 +253,6 @@ private:
 	not_null<const style::icon*> _icon;
 	std::optional<Ui::RoundRect> _background;
 	std::optional<std::pair<int, QBrush>> _backgroundBrush;
-	bool _iosSquircle = false;
 
 };
 

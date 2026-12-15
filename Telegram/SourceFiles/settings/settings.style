@@ -12,8 +12,8 @@ using "boxes/boxes.style";
 
 settingsButton: SettingsButton(infoProfileButton) {
 	style: boxTextStyle;
-	padding: margins(60px, 11px, 28px, 11px);
-	iconLeft: 16px;
+	padding: margins(60px, 10px, 22px, 10px);
+	iconLeft: 20px;
 }
 settingsButtonRightLabelSpoiler: SettingsButton(settingsButton) {
 	rightLabel: FlatLabel(defaultSettingsRightLabel) {
@@ -23,7 +23,7 @@ settingsButtonRightLabelSpoiler: SettingsButton(settingsButton) {
 	}
 }
 settingsButtonNoIcon: SettingsButton(settingsButton) {
-	padding: margins(18px, 11px, 28px, 11px);
+	padding: margins(22px, 10px, 22px, 8px);
 }
 settingsButtonLight: SettingsButton(settingsButton) {
 	textFg: lightButtonFg;
@@ -89,7 +89,7 @@ settingsButtonDisabledWithIcon: SettingsButton(settingsButton) {
 	textFg: windowSubTextFg;
 	textFgOver: windowSubTextFg;
 }
-settingsButtonRightSkip: 32px;
+settingsButtonRightSkip: 23px;
 settingsScalePadding: margins(60px, 7px, 22px, 4px);
 settingsBigScalePadding: margins(21px, 7px, 21px, 4px);
 settingsSlider: SettingsSlider(defaultSettingsSlider) {
@@ -470,7 +470,7 @@ settingsUsernameLeft: settingsNameLeft;
 settingsUsernameTop: 58px;
 settingsPeerToPeerSkip: 9px;
 
-settingsIconRadius: 7px;
+settingsIconRadius: 6px;
 
 settingsReactionRightIcon: 20px;
 settingsReactionsIslandPadding: margins(12px, 12px, 12px, 4px);

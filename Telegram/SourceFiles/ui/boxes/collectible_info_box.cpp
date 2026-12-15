@@ -22,6 +22,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/dynamic_image.h"
 #include "ui/painter.h"
 #include "xenongram/xenongram_rent_checker.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_boxes.h"
 #include "styles/style_chat_helpers.h"
@@ -281,10 +282,14 @@ void CollectibleInfoBox(
 		rentCard->paintRequest() | rpl::on_next([=] {
 			QPainter p(rentCard);
 			p.setRenderHint(QPainter::Antialiasing, true);
-			const auto r = QRectF(rentCard->rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-			p.setPen(QPen(st::shadowFg->c, 1.0));
-			p.setBrush(st::windowBgOver->c);
-			p.drawRoundedRect(r, 12., 12.);
+			const auto r = QRectF(rentCard->rect());
+			Xenongram::Theme::LiquidGlassStyle gs;
+			gs.radius = 12.;
+			gs.baseAlpha = 128;
+			gs.floatingShadow = false;
+			gs.drawCaustic = true;
+			gs.drawCrimsonEdge = false;
+			Xenongram::Theme::PaintLiquidGlassSurface(p, r, rentCard, gs);
 
 			QColor accent(106, 178, 255, 220);
 			if (!state->loading) {

@@ -44,6 +44,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_message.h"
 #include "xenongram/xenongram_settings.h"
+#include "xenongram/xenongram_theme.h"
 #include "history/view/history_view_read_metrics_tracker.h"
 #include "history/view/history_view_reply.h"
 #include "history/view/history_view_reply_button.h"
@@ -291,6 +292,23 @@ void KeyboardStyle::paintButtonBg(
 				r,
 				normal ? sti->msgServiceBg : colored.color(),
 				corners);
+			const auto rf = QRectF(r).adjusted(0.5, 0.5, -0.5, -0.5);
+			const auto &path = _cachedOutline[key];
+			auto hq = PainterHighQualityEnabler(painter);
+			const auto isDark = (st::windowBg->c.lightness() < 128);
+			auto sheen = QLinearGradient(rf.topLeft(), QPointF(rf.left(), rf.top() + rf.height() * 0.45));
+			sheen.setColorAt(0.0, QColor(255, 255, 255, isDark ? 34 : 74));
+			sheen.setColorAt(1.0, QColor(255, 255, 255, 0));
+			painter.setPen(Qt::NoPen);
+			painter.setBrush(sheen);
+			painter.drawPath(path);
+
+			auto rim = QLinearGradient(rf.topLeft(), rf.bottomRight());
+			rim.setColorAt(0.0, QColor(255, 255, 255, isDark ? 68 : 148));
+			rim.setColorAt(1.0, isDark ? QColor(255, 255, 255, 26) : QColor(0, 0, 0, 16));
+			painter.setBrush(Qt::NoBrush);
+			painter.setPen(QPen(QBrush(rim), 1.0));
+			painter.drawPath(path);
 		}
 	}
 	p.drawImage(rect.topLeft(), cachedBg.image);

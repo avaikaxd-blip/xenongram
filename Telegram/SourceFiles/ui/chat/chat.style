@@ -15,14 +15,14 @@ msgMaxWidth: 430px;
 msgFont: font(fsize);
 msgNameFont: semiboldFont;
 msgNameStyle: semiboldTextStyle;
-msgServiceFont: font(12px semibold);
-msgServiceNameFont: font(12px semibold);
+msgServiceFont: semiboldFont;
+msgServiceNameFont: semiboldFont;
 msgServicePhotoWidth: 100px;
-msgDateFont: font(12px);
+msgDateFont: font(13px);
 msgMinWidth: 160px;
 msgPhotoSize: 33px;
 msgPhotoSkip: 40px;
-msgPadding: margins(12px, 7px, 12px, 7px);
+msgPadding: margins(11px, 8px, 11px, 8px);
 msgTagBadgePadding: margins(5px, -1px, 5px, 0px);
 msgTagBadgeBoostSkip: 2px;
 

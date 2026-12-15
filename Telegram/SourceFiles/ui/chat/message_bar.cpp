@@ -538,10 +538,6 @@ void MessageBar::ensureGradientsCreated(int size) {
 
 void MessageBar::paintLeftBar(Painter &p) {
 	const auto state = countBarState();
-	const auto gradientSize = int(std::ceil(state.size * 2.5));
-	if (_content.count > 4) {
-		ensureGradientsCreated(gradientSize);
-	}
 
 	const auto scroll = _animation
 		? _animation->barScroll.value(state.scroll)
@@ -556,7 +552,6 @@ void MessageBar::paintLeftBar(Painter &p) {
 	const auto single = state.size + state.skip;
 
 	const auto barSkip = st::msgReplyPadding.top() + st::msgReplyBarPos.y();
-	const auto fullHeight = barSkip + height + barSkip;
 	const auto bar = QRect(
 		st::msgReplyBarSkip + st::msgReplyBarPos.x(),
 		barSkip,
@@ -570,21 +565,43 @@ void MessageBar::paintLeftBar(Painter &p) {
 		_content.count);
 
 	p.setPen(Qt::NoPen);
-	const auto activeBrush = QBrush(st::msgInReplyBarColor);
-	const auto inactiveBrush = QBrush(QColor(
-		st::msgInReplyBarColor->c.red(),
-		st::msgInReplyBarColor->c.green(),
-		st::msgInReplyBarColor->c.blue(),
-		st::msgInReplyBarColor->c.alpha() / 3));
+	const auto activeColor = st::msgInReplyBarColor->c;
+	const auto inactiveAlpha = activeColor.alpha() / 3;
 	const auto radius = line / 2.;
 	auto hq = PainterHighQualityEnabler(p);
-	p.setClipRect(bar.x(), 0, bar.width(), fullHeight);
+	// Clip strictly inside the bar's vertical slot [barSkip, barSkip + height]
+	// so multi-pin lines NEVER protrude outside the Liquid Glass capsule border.
+	const auto clipTop = barSkip;
+	const auto clipBottom = barSkip + height;
+	p.setClipRect(bar.x(), clipTop, bar.width(), height);
+	const auto edgeFade = [&](float64 segTop, float64 segBottom) -> float64 {
+		if (_content.count <= 4) {
+			return 1.;
+		}
+		const auto center = barSkip + (segTop + segBottom) * 0.5;
+		const auto fadeBand = std::max(4., state.size * 0.75);
+		const auto dTop = std::clamp((center - clipTop) / fadeBand, 0.22, 1.);
+		const auto dBot = std::clamp((clipBottom - center) / fadeBand, 0.22, 1.);
+		return std::min(dTop, dBot);
+	};
 	for (auto i = paintFrom; i != paintTill; ++i) {
 		const auto top = i * single - scroll;
 		const auto bottom = top + state.size;
+		if (barSkip + bottom <= clipTop || barSkip + top >= clipBottom) {
+			continue;
+		}
 		const auto active = (top == activeFrom);
-		p.setBrush(active ? activeBrush : inactiveBrush);
-		p.drawRoundedRect(bar.translated(0, top), radius, radius);
+		const auto fade = edgeFade(top, bottom);
+		auto c = activeColor;
+		c.setAlpha(std::clamp(
+			int(std::lround((active ? activeColor.alpha() : inactiveAlpha) * fade)),
+			0,
+			255));
+		p.setBrush(c);
+		p.drawRoundedRect(
+			QRectF(bar.x(), barSkip + top, line, state.size),
+			radius,
+			radius);
 		if (active
 			|| bottom - line <= activeFrom
 			|| top + line >= activeTill) {
@@ -592,41 +609,15 @@ void MessageBar::paintLeftBar(Painter &p) {
 		}
 		const auto partFrom = std::max(top, activeFrom);
 		const auto partTill = std::min(bottom, activeTill);
-		p.setBrush(activeBrush);
+		auto ac = activeColor;
+		ac.setAlpha(std::clamp(int(std::lround(activeColor.alpha() * fade)), 0, 255));
+		p.setBrush(ac);
 		p.drawRoundedRect(
-			QRect(bar.x(), bar.y() + partFrom, line, partTill - partFrom),
+			QRectF(bar.x(), barSkip + partFrom, line, partTill - partFrom),
 			radius,
 			radius);
 	}
 	p.setClipping(false);
-	if (_content.count > 4) {
-		const auto firstScroll = countBarState(2).scroll;
-		const auto gradientTop = (scroll >= firstScroll)
-			? 0
-			: anim::interpolate(-gradientSize, 0, scroll / firstScroll);
-		const auto lastScroll = countBarState(_content.count - 3).scroll;
-		const auto largestScroll = countBarState(_content.count - 1).scroll;
-		const auto gradientBottom = (scroll <= lastScroll)
-			? fullHeight
-			: anim::interpolate(
-				fullHeight,
-				fullHeight + gradientSize,
-				(scroll - lastScroll) / (largestScroll - lastScroll));
-		if (gradientTop > -gradientSize) {
-			p.drawPixmap(
-				QRect(bar.x(), gradientTop, bar.width(), gradientSize),
-				_topBarGradient);
-		}
-		if (gradientBottom < fullHeight + gradientSize) {
-			p.drawPixmap(
-				QRect(
-					bar.x(),
-					gradientBottom - gradientSize,
-					bar.width(),
-					gradientSize),
-				_bottomBarGradient);
-		}
-	}
 }
 
 } // namespace Ui

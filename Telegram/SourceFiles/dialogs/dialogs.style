@@ -88,25 +88,25 @@ dialogsTextStyle: defaultTextStyle;
 dialogsDateFont: font(13px);
 dialogsDateSkip: 5px;
 
-dialogsRowHeight: 74px;
+dialogsRowHeight: 62px;
 dialogsFilterPadding: point(7px, 7px);
 dialogsFilterSkip: 4px;
 
 defaultDialogRow: DialogRow {
 	height: dialogsRowHeight;
-	padding: margins(12px, 10px, 12px, 10px);
-	photoSize: 54px;
-	nameLeft: 76px;
-	nameTop: 11px;
-	textLeft: 76px;
-	textTop: 37px;
+	padding: margins(10px, 8px, 10px, 8px);
+	photoSize: 46px;
+	nameLeft: 68px;
+	nameTop: 10px;
+	textLeft: 68px;
+	textTop: 34px;
 }
 communityRequestableListItem: PeerListItem(defaultPeerListItem) {
-	height: dialogsRowHeight;            // == st::defaultDialogRow.height (74px)
-	photoSize: 54px;                     // == st::defaultDialogRow.photoSize
-	photoPosition: point(12px, 10px);    // == st::defaultDialogRow.padding left/top (12,10)
-	namePosition: point(76px, 11px);     // == st::defaultDialogRow.nameLeft / nameTop
-	statusPosition: point(76px, 37px);   // == st::defaultDialogRow.textLeft / textTop
+	height: dialogsRowHeight;            // == st::defaultDialogRow.height (62px)
+	photoSize: 46px;                     // == st::defaultDialogRow.photoSize
+	photoPosition: point(10px, 8px);     // == st::defaultDialogRow.padding left/top (10,8)
+	namePosition: point(68px, 10px);     // == st::defaultDialogRow.nameLeft / nameTop
+	statusPosition: point(68px, 34px);   // == st::defaultDialogRow.textLeft / textTop
 }
 communityRequestableList: PeerList(defaultPeerList) {
 	item: communityRequestableListItem;
@@ -286,15 +286,15 @@ dialogEmptyButtonLabel: FlatLabel(defaultFlatLabel) {
 }
 
 dialogsMenuToggle: IconButton {
-	width: 40px;
-	height: 40px;
+	width: 36px;
+	height: 36px;
 
 	icon: icon {{ "dialogs/dialogs_menu", dialogsMenuIconFg }};
 	iconOver: icon {{ "dialogs/dialogs_menu", dialogsMenuIconFgOver }};
 	iconPosition: point(-1px, -1px);
 
-	rippleAreaPosition: point(0px, 0px);
-	rippleAreaSize: 40px;
+	rippleAreaPosition: point(2px, 2px);
+	rippleAreaSize: 32px;
 	ripple: defaultRippleAnimationBgOver;
 }
 
@@ -314,29 +314,29 @@ dialogsSearchFrom: IconButton(dialogsCalendar) {
 
 dialogsFilter: InputField(defaultInputField) {
 	textBg: filterInputInactiveBg;
-	textBgActive: filterInputInactiveBg;
-	textMargins: margins(32px, 8px, 30px, 5px);
+	textBgActive: filterInputActiveBg;
+	textMargins: margins(12px, 8px, 30px, 5px);
 
 	placeholderFg: placeholderFg;
 	placeholderFgActive: placeholderFgActive;
 	placeholderFgError: placeholderFgActive;
-	placeholderMargins: margins(2px, 0px, 2px, 0px);
+	placeholderMargins: margins(5px, 0px, 2px, 0px);
 	placeholderScale: 0.;
 	placeholderShift: -50px;
 	placeholderFont: normalFont;
 
 	borderFg: filterInputInactiveBg;
-	borderFgActive: filterInputInactiveBg;
+	borderFgActive: windowBgRipple;
 	borderFgError: activeLineFgError;
 
-	border: 0px;
-	borderActive: 0px;
+	border: 3px;
+	borderActive: 2px;
 	borderRadius: 18px;
 	borderDenominator: 2;
 
 	style: defaultTextStyle;
 
-	heightMin: 36px;
+	heightMin: 35px;
 }
 dialogsCancelSearchInPeer: IconButton(dialogsMenuToggle) {
 	icon: icon {{ "dialogs/dialogs_cancel_search", dialogsMenuIconFg }};

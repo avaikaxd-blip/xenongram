@@ -1242,17 +1242,17 @@ historyToDownBelowOver: icon {
 	{ "history_down_circle", historyToDownBgOver },
 };
 historyToDown: TwoIconButton {
-	width: 52px;
-	height: 62px;
+	width: 46px;
+	height: 54px;
 
 	iconBelow: historyToDownBelow;
 	iconBelowOver: historyToDownBelowOver;
 	iconAbove: historyToDownAbove;
 	iconAboveOver: historyToDownAboveOver;
-	iconPosition: point(0px, historyToDownPaddingTop);
+	iconPosition: point(-1px, -1px);
 
-	rippleAreaPosition: point(5px, 15px);
-	rippleAreaSize: 42px;
+	rippleAreaPosition: point(5px, 10px);
+	rippleAreaSize: 36px;
 	ripple: RippleAnimation(defaultRippleAnimation) {
 		color: historyToDownBgRipple;
 	}
@@ -1343,11 +1343,10 @@ historyTextStyle: TextStyle(defaultTextStyle) {
 }
 historyComposeField: InputField(defaultInputField) {
 	style: historyTextStyle;
-	textMargins: margins(14px, 7px, 6px, 7px);
+	textMargins: margins(0px, 0px, 0px, 0px);
 	textAlign: align(left);
 	textFg: historyComposeAreaFg;
 	textBg: transparent;
-	textBgActive: transparent;
 	heightMin: 36px;
 	heightMax: 72px;
 	placeholderFg: placeholderFg;
@@ -1369,14 +1368,15 @@ historySendPadding: 9px;
 // historyMinHeight: 56px;
 
 historyAttach: IconButton(defaultIconButton) {
-	width: 44px;
-	height: 46px;
+	width: 38px;
+	height: 42px;
 
 	icon: icon {{ "chat/input_attach", historyComposeIconFg }};
 	iconOver: icon {{ "chat/input_attach", historyComposeIconFgOver }};
+	iconPosition: point(-1px, -1px);
 
-	rippleAreaPosition: point(2px, 3px);
-	rippleAreaSize: 40px;
+	rippleAreaPosition: point(2px, 4px);
+	rippleAreaSize: 34px;
 	ripple: defaultRippleAnimationBgOver;
 }
 
@@ -1467,7 +1467,7 @@ boxAttachEmojiTop: 20px;
 
 historySendIcon: icon {{ "chat/input_send", historySendIconFg }};
 historySendIconOver: icon {{ "chat/input_send", historySendIconFgOver }};
-historySendSize: size(44px, 46px);
+historySendSize: size(42px, 42px);
 historyScheduleIcon: icon {{ "chat/input_schedule", historyComposeAreaBg }};
 historyScheduleIconPosition: point(7px, 8px);
 historyEditSaveIcon: icon {{ "chat/input_save", historySendIconFg }};
@@ -1485,7 +1485,7 @@ historyMessagesTTLLabel: FlatLabel(defaultFlatLabel) {
 
 historyCharsLimitationLabel: FlatLabel(defaultFlatLabel) {
 	// The same as a width of the historySendSize.
-	minWidth: 44px;
+	minWidth: 42px;
 	align: align(center);
 	textFg: attentionButtonFg;
 }
@@ -1635,11 +1635,14 @@ defaultRecordBar: RecordBar {
 }
 
 historySend: SendButton {
-	sendIconPosition: point(10px, 11px);
-	sendIconFillPadding: 6px;
+	sendIconPosition: point(-1px, -1px);
 	inner: IconButton(historyAttach) {
+		width: 42px;
+		height: 42px;
 		icon: historySendIcon;
 		iconOver: historySendIconOver;
+		rippleAreaPosition: point(3px, 3px);
+		rippleAreaSize: 36px;
 	}
 	stars: RoundButton(defaultActiveButton) {
 		height: 28px;
@@ -1647,10 +1650,10 @@ historySend: SendButton {
 		textTop: 5px;
 		width: -8px;
 	}
-	recordSize: size(26px, 26px);
+	recordSize: size(24px, 24px);
 	sendDisabledFg: historyComposeIconFg;
 	sendIconFg: historySendIconFg;
-	stopSize: size(14px, 14px);
+	stopSize: size(13px, 13px);
 	stopRadius: 3px;
 }
 historyAiComposeButton: IconButton(historyAttach) {
@@ -1733,9 +1736,9 @@ defaultRestrictionLabel: FlatLabel(defaultFlatLabel) {
 	align: align(top);
 }
 defaultSendAsButton: SendAsButton {
-	width: 44px;
-	height: 46px;
-	size: 28px;
+	width: 38px;
+	height: 42px;
+	size: 26px;
 	activeBg: activeButtonBg;
 	activeFg: activeButtonFg;
 	cross: CrossAnimation {
@@ -1770,8 +1773,8 @@ defaultChooseSendAs: ChooseSendAs {
 }
 defaultComposeControls: ComposeControls {
 	bg: historyComposeAreaBg;
-	radius: 0px;
-	padding: margins(historySendRight, historySendPadding, historySendRight, historySendPadding);
+	radius: 22px;
+	padding: margins(16px, 6px, 16px, 10px);
 
 	field: historyComposeField;
 	send: historySend;

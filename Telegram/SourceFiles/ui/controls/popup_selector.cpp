@@ -10,6 +10,7 @@
 #include "ui/platform/ui_platform_utility.h"
 #include "ui/style/style_core.h"
 #include "ui/painter.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_widgets.h"
@@ -153,6 +154,10 @@ void PopupSelector::paintBackgroundToBuffer() {
 	const auto fill = _cachedRound.FillWithImage(p, rect(), frame);
 	if (!fill.isEmpty()) {
 		p.fillRect(fill, st::boxBg);
+	}
+	const auto inner = rect().marginsRemoved(marginsForShadow());
+	if (inner.width() > 8 && inner.height() > 8) {
+		Xenongram::Theme::PaintGlassServicePillRim(p, inner, int(radius));
 	}
 }
 

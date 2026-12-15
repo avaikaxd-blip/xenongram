@@ -47,6 +47,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_video_userpic.h"
 #include "history/view/media/history_view_gram_transfer.h"
+#include "xenongram/xenongram_theme.h"
 #include "history/view/media/history_view_media.h"
 #include "history/view/media/history_view_sticker.h"
 #include "history/view/reactions/history_view_reactions.h"
@@ -3493,12 +3494,18 @@ Ui::ChatPaintContext ListWidget::preparePaintContext(
 }
 
 bool ListWidget::markingContentsRead() const {
+	if (Xenongram::Theme::InBackdropCapture()) {
+		return false;
+	}
 	return _showFinished
 		&& !_refreshingViewer
 		&& _delegate->listMarkingContentRead();
 }
 
 bool ListWidget::countingReads() const {
+	if (Xenongram::Theme::InBackdropCapture()) {
+		return false;
+	}
 	return _showFinished
 		&& !_refreshingViewer
 		&& controller()->widget()->countingReads();
@@ -3535,16 +3542,18 @@ void ListWidget::checkActivation() {
 }
 
 void ListWidget::paintEvent(QPaintEvent *e) {
-	const auto overlapped = _delegate->listIgnorePaintEvent(this, e);
-	if (_readMetricsTracker) {
+	const auto capture = Xenongram::Theme::InBackdropCapture();
+	const auto overlapped = !capture && _delegate->listIgnorePaintEvent(this, e);
+	if (!capture && _readMetricsTracker) {
 		_readMetricsTracker->setScreenActive(countingReads());
 	}
 	if (overlapped) {
 		return;
-	} else if (_translateTracker) {
+	} else if (!capture && _translateTracker) {
 		_translateTracker->startBunch();
 	}
-	const auto metricsStale = _readMetricsTracker
+	const auto metricsStale = !capture
+		&& _readMetricsTracker
 		&& base::take(_readMetricsStale);
 	if (metricsStale) {
 		_readMetricsTracker->startBatch(_visibleTop, _visibleBottom);
@@ -3553,10 +3562,13 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 	auto readContents = base::flat_set<not_null<HistoryItem*>>();
 	auto startEffects = base::flat_set<not_null<const Element*>>();
 	auto startInteractions = base::flat_set<not_null<const Element*>>();
-	const auto markingAsViewed = markingMessagesRead();
-	const auto markingContentRead = markingContentsRead();
+	const auto markingAsViewed = !capture && markingMessagesRead();
+	const auto markingContentRead = !capture && markingContentsRead();
 	const auto interactionsWindow = controllerOrNull();
 	const auto guard = gsl::finally([&] {
+		if (capture) {
+			return;
+		}
 		if (_translateTracker) {
 			_delegate->listAddTranslatedItems(_translateTracker.get());
 			_translateTracker->finishBunch();
@@ -3683,9 +3695,15 @@ void ListWidget::paintEvent(QPaintEvent *e) {
 			context.messageSelection = selection.messageSelection;
 			context.highlight = _highlighter.state(item);
 			view->draw(p, context);
-			if (view == keptToPaint) {
+			if (!capture && view == keptToPaint) {
 				markKeptPainted();
 			}
+		}
+		if (capture) {
+			top += height;
+			context.translate(0, -height);
+			p.translate(0, height);
+			continue;
 		}
 		if (_translateTracker) {
 			_translateTracker->add(view);

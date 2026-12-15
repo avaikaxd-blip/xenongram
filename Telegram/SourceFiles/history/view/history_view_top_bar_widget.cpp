@@ -69,6 +69,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_columns.h"
 #include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "xenongram/xenongram_theme.h"
 
 #include "styles/style_chat.h"
 #include "styles/style_dialogs.h"
@@ -135,8 +136,6 @@ TopBarWidget::TopBarWidget(
 , _menuToggle(this, st::topBarMenuToggle)
 , _titlePeerText(st::windowMinWidth / 3)
 , _onlineUpdater([=] { updateOnlineDisplay(); }) {
-	setAttribute(Qt::WA_OpaquePaintEvent);
-
 	_clear->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_forward->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
 	_sendNow->setTextTransform(Ui::RoundButtonTextTransform::ToUpper);
@@ -530,7 +529,7 @@ bool TopBarWidget::eventFilter(QObject *obj, QEvent *e) {
 }
 
 int TopBarWidget::resizeGetHeight(int newWidth) {
-	return st::topBarHeight;
+	return st::topBarHeight + 12;
 }
 
 void TopBarWidget::paintEvent(QPaintEvent *e) {
@@ -547,10 +546,60 @@ void TopBarWidget::paintEvent(QPaintEvent *e) {
 		: -st::topBarHeight;
 	const auto slidingTop = std::max(selectedButtonsTop, searchFieldTop);
 
-	p.fillRect(QRect(0, 0, width(), st::topBarHeight), st::topBarBg);
-	p.fillRect(QRectF(0., st::topBarHeight - 0.5, width(), 0.5), st::shadowFg);
+	const auto topPad = 5;
+	const auto sidePad = (_narrowRatio > 0.5) ? 4 : 10;
+	const auto pillRect = QRectF(
+		sidePad,
+		topPad,
+		std::max(0, width() - 2 * sidePad),
+		st::topBarHeight);
+	auto *srcInner = qobject_cast<QWidget*>(
+		property("xgBackdropInner").value<QObject*>());
+	auto *srcViewport = qobject_cast<QWidget*>(
+		property("xgBackdropViewport").value<QObject*>());
+	Xenongram::Theme::LiquidGlassStyle glassStyle;
+	glassStyle.radius = pillRect.height() * 0.5;
+	glassStyle.baseAlpha = 108;
+	glassStyle.floatingShadow = true;
+	glassStyle.drawCrimsonEdge = false;
+	Xenongram::Theme::PaintLiquidGlassSurface(
+		p,
+		pillRect,
+		this,
+		glassStyle,
+		srcInner,
+		srcViewport);
+
+	if (slidingTop < -st::topBarHeight / 2 && _narrowRatio < 0.85) {
+		const auto paintButtonOrb = [&](const Ui::RpWidget *btn) {
+			if (!btn || btn->isHidden()) {
+				return;
+			}
+			const auto orb = QRectF(
+				btn->x() + (btn->width() - 32.) * 0.5,
+				btn->y() + (btn->height() - 32.) * 0.5,
+				32.,
+				32.);
+			if (pillRect.contains(orb)) {
+				Xenongram::Theme::PaintLiquidGlassOrb(
+					p,
+					orb,
+					this,
+					false,
+					0.1,
+					false);
+			}
+		};
+		paintButtonOrb(_back.data());
+		paintButtonOrb(_search.data());
+		paintButtonOrb(_call.data());
+		paintButtonOrb(_groupCall.data());
+		paintButtonOrb(_infoToggle.data());
+		paintButtonOrb(_menuToggle.data());
+	}
+
 	if (slidingTop < 0) {
-		p.translate(0, slidingTop + st::topBarHeight);
+		p.translate(0, topPad + slidingTop + st::topBarHeight);
 		paintTopBar(p);
 	}
 }
@@ -568,23 +617,6 @@ void TopBarWidget::paintTopBar(Painter &p) {
 		- nameleft
 		- st::topBarNameRightPadding;
 	auto statuswidth = namewidth;
-	const auto iosCenter = (_activeChat.section != Section::ChatsList)
-		&& !communityChatsListBar()
-		&& !_chooseForReportReason
-		&& !_activeChat.key.folder();
-	const auto safeBoxLeft = nameleft;
-	const auto safeBoxRight = nameleft + namewidth;
-	const auto centerInSafe = [&](int contentW) -> int {
-		if (!iosCenter || namewidth <= 40) {
-			return safeBoxLeft;
-		}
-		const auto cw = std::min(contentW, namewidth);
-		const auto ideal = (width() - cw) / 2;
-		return std::clamp(
-			ideal,
-			safeBoxLeft,
-			std::max(safeBoxLeft, safeBoxRight - cw));
-	};
 
 	if (_chooseForReportReason) {
 		const auto text = _chooseForReportReason->optionText;
@@ -661,13 +693,12 @@ void TopBarWidget::paintTopBar(Painter &p) {
 			if (namewidth < textWidth) {
 				text = st::historySavedFont->elided(text, namewidth);
 			}
-			const auto drawX = centerInSafe(std::min(textWidth, namewidth));
 			p.setOpacity(opacity);
 			p.setPen(st::dialogsNameFg);
 			p.setFont(st::historySavedFont);
 			p.drawTextLeft(
-				drawX,
-				(height() - st::historySavedFont->height) / 2,
+				nameleft,
+				(st::topBarHeight - st::historySavedFont->height) / 2,
 				width(),
 				text);
 			p.setOpacity(1.);
@@ -700,23 +731,6 @@ void TopBarWidget::paintTopBar(Painter &p) {
 				st::msgNameStyle,
 				TopBarNameText(namePeer, _activeChat),
 				Ui::NameTextOptions());
-		}
-		if (iosCenter) {
-			const auto extraLeft = (namePeer->botVerifyDetails()
-				|| Xenongram::IsPeerLocallyFrozen(namePeer)) ? 20 : 0;
-			const auto extraRight = (namePeer->isVerified()
-				|| namePeer->isPremium()
-				|| namePeer->isScam()
-				|| namePeer->isFake()) ? 20 : 0;
-			const auto estNameW = _title.maxWidth() + extraLeft + extraRight;
-			nameleft = centerInSafe(estNameW);
-			namewidth = std::max(0, safeBoxRight - nameleft);
-			const auto estStatusW = (_activeChat.section == Section::Replies
-				|| _activeChat.section == Section::SavedSublist)
-				? st::dialogsTextFont->width(_customTitleText)
-				: _titlePeerText.maxWidth();
-			statusleft = centerInSafe(estStatusW);
-			statuswidth = std::max(0, safeBoxRight - statusleft);
 		}
 		if (const auto info = namePeer->botVerifyDetails()) {
 			if (!_titleBadge.ready(info)) {
@@ -908,15 +922,6 @@ QRect TopBarWidget::getMembersShowAreaGeometry() const {
 	int membersTextTop = st::topBarHeight - st::topBarArrowPadding.bottom() - st::dialogsTextFont->height;
 	int membersTextWidth = _titlePeerText.maxWidth();
 	int membersTextHeight = st::topBarHeight - membersTextTop;
-	const auto avail = width() - _rightTaken - _leftTaken - st::topBarNameRightPadding;
-	if (_activeChat.section != Section::ChatsList && avail > 40) {
-		const auto cw = std::min(membersTextWidth, avail);
-		const auto ideal = (width() - cw) / 2;
-		membersTextLeft = std::clamp(
-			ideal,
-			_leftTaken,
-			std::max(_leftTaken, _leftTaken + avail - cw));
-	}
 
 	return myrtlrect(membersTextLeft, membersTextTop, membersTextWidth, membersTextHeight);
 }
@@ -1223,13 +1228,9 @@ void TopBarWidget::updateInfoButtonVisibility() {
 	if (!_info) {
 		return;
 	}
-	const auto isRegularChat = (_activeChat.section != Section::ChatsList)
-		&& (_activeChat.key.peer() != nullptr);
 	const auto shown = (communityChatsListBar() && !rootChatsListBar())
 		? communityUserpicShown()
-		: (isRegularChat
-			|| _controller->adaptive().isOneColumn()
-			|| !_primaryWindow);
+		: (_controller->adaptive().isOneColumn() || !_primaryWindow);
 	_info->setVisible(!_chooseForReportReason && shown);
 }
 
@@ -1246,13 +1247,19 @@ void TopBarWidget::updateControlsGeometry() {
 		_jumpToDate.destroy();
 		_chooseFromUser.destroy();
 	}
+	const auto kPillTopPad = 5;
+	const auto kPillSidePad = (_narrowRatio > 0.5) ? 0 : 10;
 	auto searchFieldTop = _searchField
 		? countSelectedButtonsTop(_searchShown.value(_searchMode ? 1. : 0.))
 		: -st::topBarHeight;
 	const auto otherButtonsTop = std::max(selectedButtonsTop, searchFieldTop)
-		+ st::topBarHeight;
-	const auto backButtonTop = selectedButtonsTop + st::topBarHeight;
+		+ st::topBarHeight
+		+ kPillTopPad;
+	const auto backButtonTop = selectedButtonsTop
+		+ st::topBarHeight
+		+ kPillTopPad;
 	auto buttonsLeft = st::topBarActionSkip
+		+ kPillSidePad
 		+ (_controller->adaptive().isOneColumn() ? 0 : st::lineWidth);
 	auto buttonsWidth = (_forward->isHidden() ? 0 : _forward->contentWidth())
 		+ (_sendNow->isHidden() ? 0 : _sendNow->contentWidth())
@@ -1261,14 +1268,14 @@ void TopBarWidget::updateControlsGeometry() {
 	buttonsWidth += buttonsLeft + st::topBarActionSkip * 3;
 
 	auto widthLeft = std::min(
-		width() - buttonsWidth,
+		width() - buttonsWidth - kPillSidePad,
 		-2 * st::defaultActiveButton.width);
 	auto buttonFullWidth = std::min(-(widthLeft / 2), 0);
 	_forward->setFullWidth(buttonFullWidth);
 	_sendNow->setFullWidth(buttonFullWidth);
 	_delete->setFullWidth(buttonFullWidth);
 
-	selectedButtonsTop += (height() - _forward->height()) / 2;
+	selectedButtonsTop += kPillTopPad + (st::topBarHeight - _forward->height()) / 2;
 
 	_forward->moveToLeft(buttonsLeft, selectedButtonsTop);
 	if (!_forward->isHidden()) {
@@ -1311,27 +1318,23 @@ void TopBarWidget::updateControlsGeometry() {
 			button->setCornerRadii(left, right, left, right);
 		}
 	}
-	_clear->moveToRight(st::topBarActionSkip, selectedButtonsTop);
+	_clear->moveToRight(st::topBarActionSkip + kPillSidePad, selectedButtonsTop);
 
 	if (!_cancelChoose->isHidden()) {
-		_leftTaken = 0;
+		_leftTaken = kPillSidePad;
 		_cancelChoose->moveToLeft(_leftTaken, otherButtonsTop);
 		_leftTaken += _cancelChoose->width();
 	} else if (_back->isHidden()) {
-		_leftTaken = st::topBarArrowPadding.right();
+		_leftTaken = kPillSidePad + st::topBarArrowPadding.right();
 	} else {
 		_leftTaken = anim::interpolate(
-			0,
+			kPillSidePad,
 			(_narrowWidth - _back->width()) / 2,
 			_narrowRatio);
 		_back->moveToLeft(_leftTaken, backButtonTop);
 		_leftTaken += _back->width();
 	}
-	const auto iosRightAvatar = _info
-		&& !_info->isHidden()
-		&& (_activeChat.section != Section::ChatsList)
-		&& !communityChatsListBar();
-	if (_info && !_info->isHidden() && !iosRightAvatar) {
+	if (_info && !_info->isHidden()) {
 		if (_back->isHidden() && _narrowRatio > 0.) {
 			const auto &infoSt = infoButtonStyle();
 			const auto middle = (_narrowWidth - infoSt.photoSize) / 2;
@@ -1349,11 +1352,13 @@ void TopBarWidget::updateControlsGeometry() {
 
 	if (_searchField) {
 		const auto fieldLeft = _back->isHidden()
-			? st::topBarArrowPadding.right()
+			? (kPillSidePad + st::topBarArrowPadding.right())
 			: _leftTaken;
-		const auto fieldTop = searchFieldTop
-			+ (height() - _searchField->height()) / 2;
-		const auto fieldRight = st::dialogsFilterSkip
+		const auto fieldTop = kPillTopPad
+			+ searchFieldTop
+			+ (st::topBarHeight - _searchField->height()) / 2;
+		const auto fieldRight = kPillSidePad
+			+ st::dialogsFilterSkip
 			+ st::dialogsFilterPadding.x();
 		const auto fieldWidth = width() - fieldLeft - fieldRight;
 		_searchField->setGeometryToLeft(
@@ -1376,19 +1381,14 @@ void TopBarWidget::updateControlsGeometry() {
 		updateSearchJumpToDateVisibility();
 	}
 
-	_rightTaken = 0;
-	if (iosRightAvatar) {
-		_rightTaken = 8;
-		_info->moveToRight(_rightTaken, otherButtonsTop);
-		_rightTaken += _info->width() + 2;
-	}
+	_rightTaken = kPillSidePad;
 	if (rootChatsListBar() && _activeChat.key.folder()) {
 		const auto &toggle = st::topBarMenuToggle;
 		const auto narrowLeft = (_narrowWidth - toggle.icon.width()) / 2
 			- toggle.iconPosition.x();
 		_menuToggle->moveToLeft(
 			anim::interpolate(
-				width() - _menuToggle->width(),
+				width() - _menuToggle->width() - kPillSidePad,
 				narrowLeft,
 				_narrowRatio),
 			otherButtonsTop);
@@ -1427,7 +1427,6 @@ void TopBarWidget::finishAnimating() {
 void TopBarWidget::setAnimatingMode(bool enabled) {
 	if (_animatingMode != enabled) {
 		_animatingMode = enabled;
-		setAttribute(Qt::WA_OpaquePaintEvent, !_animatingMode);
 		finishAnimating();
 	} else if (!enabled) {
 		finishAnimating();

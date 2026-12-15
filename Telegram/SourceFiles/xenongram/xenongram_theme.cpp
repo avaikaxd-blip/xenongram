@@ -1032,10 +1032,57 @@ void DrawSpecularBorder(
 } // namespace
 
 void LoadThemePreferences(const QString &workingDir) {
-	Q_UNUSED(workingDir);
+	auto &paths = PrefsPathsStorage();
+	if (!workingDir.isEmpty()) {
+		paths.binPath = workingDir + QStringLiteral("tdata/xenongram_settings.bin");
+		paths.legacyJsonPath = workingDir + QStringLiteral("tdata/xenon_accent.json");
+	}
+	if (paths.binPath.isEmpty()) {
+		return;
+	}
+	const QByteArray binUtf8 = paths.binPath.toUtf8();
+	const bool loadedBin = xg_settings_load(binUtf8.constData());
+	// Seamless one-time migration from legacy v10 tdata/xenon_accent.json if binary store didn't exist yet.
+	if (!loadedBin && !paths.legacyJsonPath.isEmpty()) {
+		QFile file(paths.legacyJsonPath);
+		if (file.open(QIODevice::ReadOnly)) {
+			const auto doc = QJsonDocument::fromJson(file.readAll());
+			if (doc.isObject()) {
+				const auto obj = doc.object();
+				if (const auto hex = obj.value(QStringLiteral("accent")).toString();
+						!hex.isEmpty()) {
+					const QColor parsed(hex);
+					if (parsed.isValid()) {
+						xg_cfg_set_accent_argb(uint32_t(parsed.toRgb().rgba()), true);
+					}
+				}
+				if (obj.contains(QStringLiteral("transparency"))) {
+					xg_cfg_set_glass_transparency(
+						int32_t(obj.value(QStringLiteral("transparency")).toInt(64)));
+				}
+				if (obj.contains(QStringLiteral("glow"))) {
+					xg_cfg_set_glass_glow(
+						int32_t(obj.value(QStringLiteral("glow")).toInt(75)));
+				}
+				SaveThemePreferences();
+			}
+		}
+	}
+	paths.lastOpticsSig = CurrentOpticsSignature();
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
 }
 
 void SaveThemePreferences() {
+	const auto &paths = PrefsPathsStorage();
+	if (paths.binPath.isEmpty()) {
+		return;
+	}
+	QDir().mkpath(QFileInfo(paths.binPath).absolutePath());
+	const QByteArray binUtf8 = paths.binPath.toUtf8();
+	xg_settings_save(binUtf8.constData());
 }
 
 bool IsDarkPalette() {
@@ -1043,15 +1090,26 @@ bool IsDarkPalette() {
 }
 
 QColor DefaultAccentColor() {
-	return IsDarkPalette() ? QColor(10, 132, 255) : QColor(0, 122, 255);
+	return kIosSystemBlue;
 }
 
 QColor AccentColor() {
-	const auto paletteAccent = st::windowBgActive->c;
-	if (paletteAccent.isValid() && paletteAccent.alpha() > 0) {
-		return paletteAccent;
+	QColor base = kIosSystemBlue;
+	if (xg_cfg_has_explicit_accent()) {
+		const QColor parsed = QColor::fromRgba(QRgb(xg_cfg_accent_argb()));
+		if (parsed.isValid() && parsed.alpha() > 0) {
+			base = parsed;
+		}
+	} else {
+		const auto paletteAccent = st::windowBgActive->c;
+		if (paletteAccent.isValid() && paletteAccent.alpha() > 0) {
+			base = paletteAccent;
+		}
 	}
-	return DefaultAccentColor();
+	if (const QRgb adaptive = AdaptiveWallpaperAccent(); adaptive != 0) {
+		return MixColors(base, QColor::fromRgba(adaptive), 0.36);
+	}
+	return base;
 }
 
 AccentPalette CurrentAccentPalette() {
@@ -1059,34 +1117,93 @@ AccentPalette CurrentAccentPalette() {
 }
 
 void SetAccentColor(const QColor &color, bool persist) {
-	Q_UNUSED(color);
-	Q_UNUSED(persist);
+	if (!color.isValid()) {
+		return;
+	}
+	xg_cfg_set_accent_argb(uint32_t(color.toRgb().rgba()), true);
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
+	if (persist) {
+		SaveThemePreferences();
+	}
+	TrimCachedBackdrops(true);
+	RepaintAllWindows();
 }
 
 void ResetAccentColor(bool persist) {
-	Q_UNUSED(persist);
+	xg_cfg_reset_design_defaults();
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
+	if (persist) {
+		SaveThemePreferences();
+	}
+	TrimCachedBackdrops(true);
+	RepaintAllWindows();
 }
 
 int GlassTransparencyPercent() {
-	return 64;
+	return int(xg_cfg_glass_transparency());
 }
 
 void SetGlassTransparencyPercent(int percent, bool persist) {
-	Q_UNUSED(percent);
-	Q_UNUSED(persist);
+	const auto clamped = int32_t(std::clamp(percent, 15, 85));
+	if (xg_cfg_glass_transparency() == clamped) {
+		return;
+	}
+	xg_cfg_set_glass_transparency(clamped);
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
+	if (persist) {
+		SaveThemePreferences();
+	}
+	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
+	DialogRowCacheStorage().clear();
+	RepaintAllWindows();
 }
 
 int GlassGlowPercent() {
-	return 75;
+	return int(xg_cfg_glass_glow());
 }
 
 void SetGlassGlowPercent(int percent, bool persist) {
-	Q_UNUSED(percent);
-	Q_UNUSED(persist);
+	const auto clamped = int32_t(std::clamp(percent, 35, 160));
+	if (xg_cfg_glass_glow() == clamped) {
+		return;
+	}
+	xg_cfg_set_glass_glow(clamped);
+	Ui::SetLiquidGlassParams(
+		AccentColor().rgba(),
+		int(xg_cfg_glass_transparency()),
+		int(xg_cfg_glass_glow()));
+	if (persist) {
+		SaveThemePreferences();
+	}
+	gThemeEpoch.fetch_add(1, std::memory_order_relaxed);
+	BubbleRimCacheStorage().clear();
+	DialogRowCacheStorage().clear();
+	RepaintAllWindows();
 }
 
 void RepaintAllWindows() {
-	TrimCachedBackdrops(false);
+	auto &paths = PrefsPathsStorage();
+	const auto sig = CurrentOpticsSignature();
+	const bool opticsChanged = (paths.lastOpticsSig != sig);
+	paths.lastOpticsSig = sig;
+	if (opticsChanged) {
+		Ui::SetLiquidGlassParams(
+			AccentColor().rgba(),
+			int(xg_cfg_glass_transparency()),
+			int(xg_cfg_glass_glow()));
+		TrimCachedBackdrops(true);
+	} else {
+		TrimCachedBackdrops(false);
+	}
 	for (auto *w : QApplication::topLevelWidgets()) {
 		if (w && w->isVisible()) {
 			w->update();
