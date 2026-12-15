@@ -208,17 +208,18 @@ void BackdropIconButton::setBackdropColor(std::optional<QColor> color) {
 }
 
 void BackdropIconButton::paintEvent(QPaintEvent *e) {
-	if (_bgColor) {
+	const auto shown = _backdropColor
+		? _overAnimation.value(isOver() ? 1. : 0.)
+		: 0.;
+	if (shown > 0.) {
 		auto p = QPainter(this);
 		auto hq = PainterHighQualityEnabler(p);
+		p.setOpacity(shown);
 		p.setPen(Qt::NoPen);
-		p.setBrush(*_bgColor);
-		p.setOpacity(anim::interpolateF(
-			st::infoProfileTopBarBackdropOpacity,
-			st::infoProfileTopBarBackdropOverOpacity,
-			_overAnimation.value(isOver() ? 1. : 0.)));
-		const auto radius = std::min(width(), height()) / 2.;
-		p.drawEllipse(QRectF(rect()).marginsRemoved(QMarginsF(2, 2, 2, 2)));
+		p.setBrush(_rippleColor.color());
+		p.drawEllipse(QRect(
+			st().rippleAreaPosition,
+			QSize(st().rippleAreaSize, st().rippleAreaSize)));
 	}
 	Ui::IconButton::paintEvent(e);
 }
@@ -919,7 +920,7 @@ void TopBar::finalizeActions(
 			const auto buttonRect = button->geometry().translated(
 				extend.left(),
 				extend.top());
-			shadow->paint(p, buttonRect, 16, opacity);
+			shadow->paint(p, buttonRect, 12, opacity);
 		}
 	}, shadowRaw->lifetime());
 
@@ -2144,7 +2145,11 @@ void TopBar::paintEdges(
 }
 
 void TopBar::paintEdges(QPainter &p, const QRect &clip) const {
-	paintEdges(p, clip, _solidBg ? *_solidBg : st::boxDividerBg->c);
+	if (!_solidBg) {
+		paintEdges(p, clip, st::boxDividerBg);
+	} else {
+		paintEdges(p, clip, *_solidBg);
+	}
 }
 
 int TopBar::titleMostLeft() const {
