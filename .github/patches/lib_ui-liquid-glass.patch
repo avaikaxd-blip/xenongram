@@ -1167,10 +1167,18 @@ index 948271f..a3acb91 100644
  
  void BoxContentDivider::paintTop(QPainter &p, int skip) {
 diff --git a/ui/widgets/buttons.cpp b/ui/widgets/buttons.cpp
-index bac6449..ddff42f 100644
+index bac6449..fac5b16 100644
 --- a/ui/widgets/buttons.cpp
 +++ b/ui/widgets/buttons.cpp
-@@ -944,6 +944,13 @@ void SettingsButton::setToggleLocked(bool locked) {
+@@ -16,6 +16,7 @@
+ #include "ui/rect.h"
+ #include "ui/qt_object_factory.h"
+ #include "ui/round_rect.h"
++#include "styles/palette.h"
+ 
+ #include <QtGui/QtEvents>
+ 
+@@ -944,6 +945,13 @@ void SettingsButton::setToggleLocked(bool locked) {
  	}
  }
  
@@ -1184,7 +1192,7 @@ index bac6449..ddff42f 100644
  rpl::producer<bool> SettingsButton::toggledChanges() const {
  	if (_toggle) {
  		return _toggle->checkedChanges();
-@@ -993,19 +1000,61 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
+@@ -993,19 +1001,61 @@ void SettingsButton::paintEvent(QPaintEvent *e) {
  	Painter p(this);
  
  	const auto paintOver = (isOver() || isDown()) && !isDisabled();
