@@ -445,7 +445,7 @@ protected:
 		}
 	}
 
-	void leaveEvent(QEvent *e) override {
+	void leaveEventHook(QEvent *e) override {
 		if (_hoverTab != -1) {
 			_hoverTab = -1;
 			update();
