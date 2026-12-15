@@ -95,7 +95,7 @@ ContentWidget::ContentWidget(
 		const auto isIosGrouped =
 			(_controller->section().type() == Section::Type::Profile)
 			|| (_controller->section().type() == Section::Type::Settings
-				&& _controller->section().settingsType() == Settings::MainId());
+				&& _controller->section().settingsType() == ::Settings::MainId());
 		_bg = isIosGrouped
 			? st::boxDividerBg
 			: (value == Wrap::Layer)
